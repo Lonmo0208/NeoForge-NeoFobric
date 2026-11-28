@@ -366,6 +366,14 @@ public class ClientHooks {
         return event.getDistance();
     }
 
+    /// {@return an arrow component for a page button}
+    /// This accounts for bidirectional text mirroring in the current language.
+    ///
+    /// @param left whether the arrow should point left on screen
+    public static Component getPageButtonComponent(boolean left) {
+        return Component.literal(left != Language.getInstance().isDefaultRightToLeft() ? "<" : ">");
+    }
+
     public static void renderMainMenu(TitleScreen gui, GuiGraphicsExtractor guiGraphics, Font font, int width, int height, int alpha) {
         switch (NeoForgeVersion.getBuildType()) {
             case NeoForgeBuildType.PULL_REQUEST -> {
