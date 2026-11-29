@@ -11,13 +11,23 @@
 
 ## 这是什么
 
-**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.3** 的 fork，当前版本 **`26.3.0.117`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
+**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.3** 的 fork，当前版本 **`26.3.0.120`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
 
 ## 现状：请当作「能玩但别当真」的测试版
 
 bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAPI（Forgified Fabric API）一起用**（见下）。**服务端可以用** ✓ —— 进程内专服与生产安装出来的专服都实测过：能起到 `Done`，模组正常加载；**带上 bclib/wover 全系的专服**也起来了（这曾撞上一个注册表冻结窗口问题，已修）。**其他设备理论都能装**：凡是能装 NeoForge 26.3 + Fabric 的环境（Windows / Linux / macOS，各种启动器）理论上都可以 —— **但我们只在开发机上验证过，没有做多设备验证**，请你自己试。**机械动力·飞跃版（Create Fly）的部分特性可以正常使用**，但肯定还有我们不知道的 bug；**voxy（含 voxy-extra）可玩**，**「Fabric 钠 + NeoForge Iris」与「NeoForge 钠 + Fabric Iris」两种混搭也都实测可进世界**；**其他 Fabric 模组同理**：能进游戏 ≠ 每个功能都对；**NeoForge 模组也可能被连锁效应波及**（桥改的是两边共用的那一层）。
 
-### 26.3（`26.3.0.117`，2026-11-25）
+### 26.3（`26.3.0.120`，2026-11-29）
+
+- **26.3.0.120（2026-11-29）**：修复 **ScalableLux × The Sift 的读档光照丢失**。
+  - The Sift 的 `SiftChunkSerializerMixin` 在 `SerializableChunkData.read` 的 RETURN 注入里**无条件**调用 `setReturnValue`（即使只是原样返回同一个区块）。该注入是 cancellable，设置返回值即取消注入点，排在它后面的 RETURN handler 全部跳过 —— 其中就有 ScalableLux 的读档光照恢复钩子（把存档里的方块光/天光贴回区块）。
+  - 症状：放光源、挖掉重放都正常，**退出存档再进**光源就不亮了（方块本身还在），再放/挖一下才临时恢复；只开 ScalableLux 时出现，4 件套（ScalableLux + Sodium + Iris + Fabric API）不会。
+  - 现在桥在 `compbridlnk/TheSiftCompat` 里把这个调用重定向到一个 helper：只有 `SiftTerrainUpgrade.load()` **真的换出一个新 ProtoChunk** 时才调用 `setReturnValue`；其余三个注入（`parse`/`copyOf`/`write`，即 The Sift 自己维度的 `the_sift:terrain_generation` / `surface_transition` 记账）原样保留。
+  - 验证：96 件固定闭包集 + The Sift 重进存档光照正常；Sift 维度新存档 **270/270** 区块仍带 `the_sift:terrain_generation`（记账没丢）；改写后的 mixin 用 `-Xverify:all` 单独加载通过。
+- **26.3.0.119（2026-11-27）**：**Continuity 连接纹理恢复** + **退出世界时的 JVM 原生崩溃修复**。
+  - CTM：桥把 `<init>` selector 改指到真实构造器时只写了描述符、丢了方法名，后续清理把 Fabric 的 `ModelBakeryMixin.onReturnInit` 当成失效 handler 删掉 → 所有 CTM 定义照常解析但模型不被包装。探针从 wrapped 0 / transform 0 恢复到 **wrapped 145,157 / transform 638,625**。
+  - 退出世界：`SDLEventHandler` 在闭包里惰性读取已释放、会被复用的 SDL 事件缓冲 → `EXCEPTION_ACCESS_VIOLATION`。现在投递到渲染线程前同步快照，退出流程无 hs_err。
+- **26.3.0.118（2026-11-26）**：**自定义地图数据修复**（暮色森林魔法地图空白：渲染期补色 + 登录/换维度后 10/30/60 秒补发整图）；另记录 ImmediatelyFast 的 `map_atlas` 图集冲突（地形被压到左上角，改用其 fork 的修复构建）。
 
 - **26.3.0.117（2026-11-25）**：.116 之后的热修与上游合并。
   - **新世界不再卡在 Selecting global world spawn**：Fabric 的流体行为查询（每次都扫描全部 Fabric 模组、失败结果不缓存）改为按模组集缓存，并复用 foreign-mod 类加载器 —— 用户的 427 件实例集新建世界从「卡在 spawn 选择」降到约 21 秒进世界。
@@ -669,13 +679,23 @@ cd NeoFobric
 
 ## What this is
 
-**A bridge built inside the NeoForge loader so Fabric can run alongside it.** The base is NeoForge (**this repository is a fork of NeoForge 26.3**, current version **`26.3.0.117`**): FML stays the host — it boots, it owns the game, the module layer and its own mods. The bridge pulls the **real fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, and Fabric mods load the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers, Fabric mixin configs. **There is no Forge here** — the dead old Forge is not part of any step. **With no Fabric mods installed it is a plain NeoForge loader.** When picking mods, **prefer the NeoForge build**; use a Fabric build only when there is no NeoForge one. Compatibility here means "it runs", not "it is guaranteed".
+**A bridge built inside the NeoForge loader so Fabric can run alongside it.** The base is NeoForge (**this repository is a fork of NeoForge 26.3**, current version **`26.3.0.120`**): FML stays the host — it boots, it owns the game, the module layer and its own mods. The bridge pulls the **real fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, and Fabric mods load the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers, Fabric mixin configs. **There is no Forge here** — the dead old Forge is not part of any step. **With no Fabric mods installed it is a plain NeoForge loader.** When picking mods, **prefer the NeoForge build**; use a Fabric build only when there is no NeoForge one. Compatibility here means "it runs", not "it is guaranteed".
 
 ## Current state: a playable-but-don't-trust-it beta
 
 There are probably still plenty of bugs, compatibility may still be rough, and it **cannot be installed together with FFAPI (Forgified Fabric API)** (see below). **The server side works** ✓ — both an in-process dedicated server and a production-installed one reach `Done` with mods loaded; a **dedicated server carrying the whole bclib/wover family** boots too (it used to hit a registry freeze window — fixed). **Other machines should work in theory** — anything that can run NeoForge 26.3 + Fabric (Windows / Linux / macOS, any launcher) ought to be fine, **but we only ever verified on the development machine; there is no multi-device testing**, so please try it yourself. **Parts of Create Fly work correctly**, but there are certainly bugs we do not know about; **voxy (including voxy-extra) is playable**, and **both mixed pairs — Fabric Sodium + NeoForge Iris and NeoForge Sodium + Fabric Iris — reach the world**; **the same goes for other Fabric mods**: launching is not the same as every feature working; **NeoForge mods can be hit by knock-on effects too** (the bridge touches the layer both loaders share).
 
-### 26.3 (`26.3.0.117`, 2026-11-25)
+### 26.3 (`26.3.0.120`, 2026-11-29)
+
+- **26.3.0.120 (2026-11-29)**: fixes the **lost light after reloading a world with ScalableLux + The Sift**.
+  - The Sift's `SiftChunkSerializerMixin` injects at RETURN into `SerializableChunkData.read` and unconditionally calls `setReturnValue` — even when it just hands back the same chunk. That call cancels the cancellable injection point, so every later RETURN handler on `read` is skipped, including ScalableLux's light restore, which is what copies the saved block/sky light back onto the chunk.
+  - Symptom: placing a light works, breaking and re-placing works, but **quitting to the menu and re-entering the world** leaves the light gone (the block is still there); a block update relights it until the next save. It only happens with ScalableLux enabled; the four-mod set (ScalableLux + Sodium + Iris + Fabric API) is fine.
+  - The bridge now redirects that one call, in `compbridlnk/TheSiftCompat`, to a helper that sets the return value only when `SiftTerrainUpgrade.load()` actually returned a different `ProtoChunk`. The other three injections (`parse`/`copyOf`/`write` — The Sift's own `the_sift:terrain_generation` / `surface_transition` bookkeeping for its dimension) are untouched.
+  - Verified: the 96-mod fixed closure + The Sift keeps its light across re-entry; a fresh Sift-dimension save still has `the_sift:terrain_generation` on **270/270** chunks; the rewritten mixin class loads under `-Xverify:all`.
+- **26.3.0.119 (2026-11-27)**: **Continuity connected textures restored** and the **native JVM crash when leaving a world** fixed.
+  - CTM: rewriting the `<init>` selector to the real constructor kept only the descriptor and dropped the method name; the later cleanup treated Fabric's `ModelBakeryMixin.onReturnInit` as a dead handler and removed it, so every CTM definition still parsed but no model was wrapped. The probe went from wrapped 0 / transform 0 to **wrapped 145,157 / transform 638,625**.
+  - Leaving a world: `SDLEventHandler` read a released, reused SDL event buffer lazily from a closure → `EXCEPTION_ACCESS_VIOLATION`. It now snapshots before dispatching to the render thread; the exit flow ends cleanly with no hs_err.
+- **26.3.0.118 (2026-11-26)**: **custom map data fixes** (Twilight Forest's magic map came up blank: colours are patched during rendering, and the whole map is re-sent 10/30/60 seconds after login or a dimension change); also records the ImmediatelyFast `map_atlas` conflict (terrain squeezed into the top-left corner, fixed by its fork build).
 
 - **26.3.0.117 (2026-11-25)**: hotfixes since .116 plus an upstream merge.
   - **A new world no longer hangs at "Selecting global world spawn"**: Fabric's fluid-behaviour lookup scanned every Fabric mod on every query and never cached a failed result. It is now cached per mod set and reuses the foreign-mod class loader — the user's 427-mod instance went from hanging at spawn selection to entering the world in about 21 seconds.
