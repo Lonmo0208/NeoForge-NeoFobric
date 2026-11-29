@@ -122,7 +122,7 @@
              speed *= (float)this.getAttribute(Attributes.SUBMERGED_MINING_SPEED).getValue();
          }
  
-@@ -607,9 +_,16 @@
+@@ -607,13 +_,26 @@
              speed /= 5.0F;
          }
  
@@ -130,15 +130,25 @@
          return speed;
      }
  
-+    public boolean hasCorrectToolForDrops(BlockState state, Level level, BlockPos pos) {
-+        return net.neoforged.neoforge.event.EventHooks.doPlayerHarvestCheck(this, state, level, pos);
-+    }
-+
 +    /// @deprecated Neo: use [#hasCorrectToolForDrops(BlockState, Level, BlockPos)] instead
 +    @Deprecated
      public boolean hasCorrectToolForDrops(BlockState state) {
          return !state.requiresCorrectToolForDrops() || this.inventory.getSelectedItem().isCorrectToolForDrops(state);
      }
+ 
++    // Declared after the vanilla method on purpose. Mixin resolves a name-only selector
++    // (@Inject(method = "hasCorrectToolForDrops") without a descriptor) to the first method with
++    // that name in the class, and a handler written against the vanilla shape only fits this one.
++    // The overload below stays the one the game calls; DoPlayerHarvestCheck already uses this
++    // method for its default value, so injections into the vanilla-shaped method still take part
++    // in the real harvest check.
++    public boolean hasCorrectToolForDrops(BlockState state, Level level, BlockPos pos) {
++        return net.neoforged.neoforge.event.EventHooks.doPlayerHarvestCheck(this, state, level, pos);
++    }
++
+     @Override
+     protected void readAdditionalSaveData(ValueInput input) {
+         super.readAdditionalSaveData(input);
 @@ -686,6 +_,8 @@
          }
  
