@@ -37,6 +37,14 @@ public final class CreativeTabsScreenPage {
         return this.visibleTabs.stream().filter(CreativeModeTab::shouldDisplay).toList();
     }
 
+    /**
+     * {@return the tabs that belong to this page, without the always-visible default tabs
+     * (hotbar/search/inventory/op) that {@link #getVisibleTabs()} appends to every page}
+     */
+    public List<CreativeModeTab> getTabs() {
+        return this.tabs;
+    }
+
     public boolean isTop(CreativeModeTab tab) {
         if (!this.tabs.contains(tab))
             return CreativeModeTabRegistry.getDefaultTabs().indexOf(tab) < (CreativeModeTabRegistry.getDefaultTabs().size() / 2);
