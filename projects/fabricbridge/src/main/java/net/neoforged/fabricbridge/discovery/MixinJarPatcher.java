@@ -6608,6 +6608,15 @@ public final class MixinJarPatcher {
                     versionMoved = c2meShutdownWait;
                     patched.put(entry.getName(), versionMoved);
                 }
+                // The Sift's chunk serializer cancels its own RETURN injection point even when it did
+                // not replace the chunk, which skips the RETURN handler ScalableLux uses to restore
+                // saved light. Pointed compatibility, so it lives in compbridlnk.
+                var siftSerializer = net.neoforged.fabricbridge.compbridlnk.TheSiftCompat
+                        .keepLightRestoreHook(versionMoved, entry.getName());
+                if (siftSerializer != null) {
+                    versionMoved = siftSerializer;
+                    patched.put(entry.getName(), versionMoved);
+                }
                 // Temporary diagnostic for the connected-textures pipeline, off unless asked for with
                 // -Dneofobric.debugContinuity=true: it logs whether the CTM scan runs, how many definitions
                 // it finds, and whether any block model gets wrapped. Counters do not tell apart a listener
