@@ -6708,6 +6708,17 @@ public final class MixinJarPatcher {
                     versionMoved = siftSerializer;
                     patched.put(entry.getName(), versionMoved);
                 }
+                // c2me builds its LevelChunks without ever running ChunkStatusTasks.full, where NeoForge
+                // posts ChunkEvent.Load. Its LifecycleEventInvoker is the shared point where Fabric's
+                // chunk events are fired; route those into NeoForge's events as well, or every NeoForge
+                // listener of chunk load/unload goes silent while c2me is installed (Lootr's container
+                // conversion among them).
+                var c2meChunkEvents = net.neoforged.fabricbridge.compbridlnk.C2meChunkEventsCompat
+                        .postNeoForgeChunkEvents(versionMoved, entry.getName());
+                if (c2meChunkEvents != null) {
+                    versionMoved = c2meChunkEvents;
+                    patched.put(entry.getName(), versionMoved);
+                }
                 // Temporary diagnostic for the connected-textures pipeline, off unless asked for with
                 // -Dneofobric.debugContinuity=true: it logs whether the CTM scan runs, how many definitions
                 // it finds, and whether any block model gets wrapped. Counters do not tell apart a listener

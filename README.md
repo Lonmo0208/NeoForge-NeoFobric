@@ -30,6 +30,7 @@ bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAP
     - `searchMode`：`contains` / `starts` / `regex`
     - `saveLastSearch`：重开创造栏时保留上次的搜索词
   - 纯客户端功能，不改服务端行为、不写入存档。
+- **Lootr 战利品箱不替换的修复（与 c2me 同装时）**：装 c2me 后，结构里的战利品箱永远是原版箱子、Lootr 完全不生效。根因是 c2me 用自己的区块系统直接构造 `LevelChunk`，而 NeoForge 的 `ChunkEvent.Load` 发在原版 `ChunkStatusTasks.full` 里——c2me 根本不走那一步，Lootr 的「已加载区块」集合因此永远为空，它的转换队列永远等下去。桥的 c2me 兼容层现在把 c2me 触发的 Fabric 区块生命周期事件同步转成 NeoForge 的 `ChunkEvent.Load/Unload`（`compbridlnk/C2meChunkEventsCompat` + 平台侧 `ChunkEventBridge`）。实测 c2me 在场时新放的战利品箱照常变成 Lootr 箱、Lootr 进度正常触发。
 
 ### 26.3（`26.3.0.121`，2026-11-29）
 
@@ -716,6 +717,7 @@ There are probably still plenty of bugs, compatibility may still be rough, and i
     - `searchMode`: `contains` / `starts` / `regex`
     - `saveLastSearch`: keep the last query when the screen is reopened
   - Client-only: it does not change server behaviour or write to the world.
+- **Lootr chests not converting (with c2me installed)**: with c2me, structure loot chests stay vanilla chests and Lootr never engages. c2me builds its own `LevelChunk`s and never runs vanilla's `ChunkStatusTasks.full`, which is where NeoForge posts `ChunkEvent.Load`; Lootr's per-chunk "loaded" bookkeeping therefore stays empty and its conversion queue waits forever. The bridge's c2me compatibility now routes c2me's Fabric chunk lifecycle invocations into NeoForge's `ChunkEvent.Load/Unload` as well (`compbridlnk/C2meChunkEventsCompat` + the platform-side `ChunkEventBridge`). Verified with c2me installed: a freshly placed loot chest converts to a Lootr chest and Lootr's advancement fires.
 
 ### 26.3 (`26.3.0.121`, 2026-11-29)
 
