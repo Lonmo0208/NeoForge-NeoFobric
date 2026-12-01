@@ -6719,6 +6719,15 @@ public final class MixinJarPatcher {
                     versionMoved = c2meChunkEvents;
                     patched.put(entry.getName(), versionMoved);
                 }
+                // Voxy's renderer constructor calls System.gc() unconditionally. On a large instance
+                // that full collection parks the render thread for tens of seconds every time the
+                // level extractor refreshes. Only collect when the heap is actually under pressure.
+                var voxyForcedGc = net.neoforged.fabricbridge.compbridlnk.VoxyGcCompat
+                        .replaceForcedGc(versionMoved, entry.getName());
+                if (voxyForcedGc != null) {
+                    versionMoved = voxyForcedGc;
+                    patched.put(entry.getName(), versionMoved);
+                }
                 // Temporary diagnostic for the connected-textures pipeline, off unless asked for with
                 // -Dneofobric.debugContinuity=true: it logs whether the CTM scan runs, how many definitions
                 // it finds, and whether any block model gets wrapped. Counters do not tell apart a listener
