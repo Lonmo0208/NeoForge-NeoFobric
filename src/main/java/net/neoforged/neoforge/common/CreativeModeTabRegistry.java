@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.Resource;
@@ -50,6 +51,17 @@ public final class CreativeModeTabRegistry {
     private static final List<CreativeModeTab> SORTED_TABS = new ArrayList<>();
     private static final List<CreativeModeTab> SORTED_TABS_VIEW = Collections.unmodifiableList(SORTED_TABS);
     private static final List<CreativeModeTab> DEFAULT_TABS = new ArrayList<>();
+    private static final List<ResourceKey<CreativeModeTab>> VANILLA_TAB_ORDER = List.of(
+            CreativeModeTabs.BUILDING_BLOCKS,
+            CreativeModeTabs.COLORED_BLOCKS,
+            CreativeModeTabs.NATURAL_BLOCKS,
+            CreativeModeTabs.FUNCTIONAL_BLOCKS,
+            CreativeModeTabs.REDSTONE_BLOCKS,
+            CreativeModeTabs.TOOLS_AND_UTILITIES,
+            CreativeModeTabs.COMBAT,
+            CreativeModeTabs.FOOD_AND_DRINKS,
+            CreativeModeTabs.INGREDIENTS,
+            CreativeModeTabs.SPAWN_EGGS);
 
     /**
      * {@return an unmodifiable view of the sorted list of creative mode tabs in ascending order}
@@ -60,6 +72,23 @@ public final class CreativeModeTabRegistry {
 
     public static List<CreativeModeTab> getDefaultTabs() {
         return Collections.unmodifiableList(DEFAULT_TABS);
+    }
+
+    /**
+     * {@return the vanilla category tabs in their vanilla order}
+     *
+     * <p>Used by the creative screen to keep the ten vanilla tabs on a page of their own while the
+     * modded tabs are sorted alphabetically.
+     */
+    public static List<CreativeModeTab> getVanillaTabs() {
+        List<CreativeModeTab> tabs = new ArrayList<>(VANILLA_TAB_ORDER.size());
+        for (ResourceKey<CreativeModeTab> key : VANILLA_TAB_ORDER) {
+            CreativeModeTab tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(key);
+            if (tab != null) {
+                tabs.add(tab);
+            }
+        }
+        return tabs;
     }
 
     /**
