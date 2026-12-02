@@ -53,7 +53,7 @@ jobs:
           cache-read-only: false
 
       - name: Setup with Gradle
-        run: ./gradlew :neoforge:setup -PvalidateAccessTransformers
+        run: ./gradlew :neoforge:setup -PvalidateAccessTransformers --no-configuration-cache
 
       - name: Publish Maven and push to GitHub Pages
         env:
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          ./gradlew publishAllPublicationsTo
+          ./gradlew publishAllPublicationsTo --no-configuration-cache
 
           git config --global user.name "Lonmo"
           git config --global user.email "Lonmo0208@users.noreply.github.com"
