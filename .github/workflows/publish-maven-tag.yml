@@ -26,7 +26,11 @@ jobs:
         with:
           # createChangelog needs the full history and the release tags.
           fetch-depth: 0
+          fetch-tags: true
           submodules: recursive
+
+      - name: Fetch tags
+        run: git fetch --tags --force
 
       - name: Setup JDK 25
         uses: neoforged/actions/setup-java@main
