@@ -1,5 +1,6 @@
 plugins {
     id 'java-library'
+    id 'maven-publish'
 }
 
 base {
@@ -101,4 +102,21 @@ dependencies {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
+}
+
+// The installer embeds this jar under maven/net/neoforged/fabricbridge/<version>/, so a local maven
+// export of the platform must publish it under the same coordinates. Without this publication
+// `publishAllPublicationsTo...Repository` produces the neoforge/testframework artifacts only and
+// the fabricbridge POM/jar are missing from the exported repository.
+publishing {
+    publications.create('FabricBridge', MavenPublication) {
+        groupId = project.group
+        artifactId = project.name
+        version = project.version
+
+        from components.java
+    }
+    repositories {
+        maven rootProject.gradleutils.getPublishingMaven()
+    }
 }
