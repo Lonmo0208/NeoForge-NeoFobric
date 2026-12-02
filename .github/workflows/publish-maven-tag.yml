@@ -1,0 +1,107 @@
+# Publish the exported Maven repository to the personal GitHub Pages repo
+# (https://Lonmo0208.github.io/Neofobric/) whenever a version tag is pushed.
+name: Publish Maven on tag
+
+on:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maven-pages-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-maven:
+    # Only the canonical repository publishes to the personal Maven repository.
+    if: ${{ github.repository == 'Lonmo0208/NeoForge-NeoFobric' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: neoforged/actions/checkout@main
+
+      - name: Setup JDK 25
+        uses: neoforged/actions/setup-java@main
+        with:
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Setup with Gradle
+        run: ./gradlew :neoforge:setup -PvalidateAccessTransformers
+
+      - name: Publish Maven and push to GitHub Pages
+        env:
+          MAVEN_REPO_TOKEN: ${{ secrets.MAVEN_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # createChangelog needs the full tag history; publish a placeholder instead
+          mkdir -p projects/neoforge/build
+          touch projects/neoforge/build/changelog.txt
+          ./gradlew publishAllPublicationsTo -x :neoforge:createChangelog
+
+          git config --global user.name "Lonmo"
+          git config --global user.email "Lonmo0208@users.noreply.github.com"
+
+          rm -rf /tmp/neofobric-maven
+          git clone --depth 1 --branch gh-pages \
+            "https://x-access-token:${MAVEN_REPO_TOKEN}@github.com/Lonmo0208/Neofobric.git" \
+            /tmp/neofobric-maven
+
+          rm -rf /tmp/neofobric-maven/net
+          cp -a repo/net /tmp/neofobric-maven/net
+
+          # GitHub Pages serves files only; generate a directory listing page
+          # for every directory so the Maven repository stays browsable.
+          make_index() {
+            local dir="$1"
+            local rel="${dir#/tmp/neofobric-maven/}"
+            {
+              echo '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+              echo "<title>${rel}</title>"
+              echo '<style>body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:2rem}h1{font-size:1.2rem}ul{list-style:none;padding:0}li{padding:.15rem 0}small{color:#777}</style></head><body>'
+              echo "<h1>${rel}</h1>"
+              [ "$dir" = "/tmp/neofobric-maven" ] || echo '<p><a href="../">../</a></p>'
+              echo '<ul>'
+              for sub in "$dir"/*/; do
+                [ -d "$sub" ] || continue
+                name="$(basename "$sub")"
+                echo "<li><a href=\"${name}/\">${name}/</a></li>"
+              done
+              for file in "$dir"/*; do
+                [ -f "$file" ] || continue
+                name="$(basename "$file")"
+                [ "$name" = "index.html" ] && continue
+                echo "<li><a href=\"${name}\">${name}</a> <small>$(stat -c%s "$file") bytes</small></li>"
+              done
+              echo '</ul></body></html>'
+            } > "$dir/index.html"
+          }
+
+          while IFS= read -r -d '' dir; do
+            make_index "$dir"
+          done < <(find /tmp/neofobric-maven/net -type d -print0)
+
+          cd /tmp/neofobric-maven
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No Maven changes to publish."
+            exit 0
+          fi
+          git commit -m "publish maven ${GITHUB_REF_NAME}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin gh-pages
+            if git push origin gh-pages; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
