@@ -165,7 +165,7 @@
 +        this.setFluidMovement(0.95F);
 +    }
 +
-+    private void setFluidMovement(double multiplier) {
++    public void setFluidMovement(double multiplier) {
 +        net.minecraft.world.phys.Vec3 movement = this.getDeltaMovement();
 +        this.setDeltaMovement(movement.x * multiplier, movement.y + (movement.y < 0.06F ? 5.0E-4F : 0.0F), movement.z * multiplier);
 +    }
