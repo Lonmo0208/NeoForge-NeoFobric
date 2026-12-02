@@ -19,6 +19,10 @@
 
 bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAPI（Forgified Fabric API）一起用**（见下）。**本版本验证过的范围**：Fabric API 自己的两套测试（服务端 100/100 全绿、客户端 `BUILD SUCCESSFUL`）；**432 个 26.1.2 模组**（NeoForge + Fabric 混装）实机进世界，集成服务器加载 3.9 秒，无黑屏、无断线，樱花林世界与 HUD 正常渲染（截图确认）。**生产安装链**（安装器装出来的独立专服 / 客户端）本轮没有单独实测，请自行验证。**其他设备理论都能装**：凡是能装 NeoForge 26.1.2 + Fabric 的环境（Windows / Linux / macOS，各种启动器）理论上都可以 —— **但我们只在开发机上验证过，没有做多设备验证**。**能进游戏 ≠ 每个功能都对；NeoForge 模组也可能被连锁效应波及**（桥改的是两边共用的那一层）。
 
+### 26.1.2（未发布，2026-12-03）
+
+- **创造模式物品栏：标签排序 + 搜索**（回移 26.3）：面板下方新增搜索框，按显示名或注册名过滤标签页；其余标签页按显示名排序、10 个一页，原版 10 个标签页保留第一页；配置 `config/neofobric-creative-tabs.json`。注册表补了 `getVanillaTabs()` 与原版顺序表，页对象补了 `getTabs()`，屏幕补丁用 `genPatches` 重生成并加了中英 lang 键。本支构建通过，本轮未重跑 439 件实机。
+
 ### 26.1.2（`26.1.2.139`，2026-11-29）
 
 - **26.1.2.137 → 26.1.2.139（2026-11-29）**：上游 26.1.x 回移合并（#3735、#3415、#2647 与 fancy_mod_loader 升级；`ClientHooks` 的 RTL 翻页按钮按新上游形状修复）；**桥**：把 26.3 的 **The Sift × ScalableLux 读档光照修复**（`compbridlnk/TheSiftCompat`，只在区块真被替换时才取消 RETURN 注入点，不再跳过 ScalableLux 的光照恢复处理器）回移到本支。The Sift 目前只有 26.3 构建，本支为待命状态。本轮未重跑 439 件实机。
@@ -117,6 +121,7 @@ FML stays the host: it starts, it owns the game, and it keeps loading its own mo
 
 **What changed on 26.1.2**
 
+- **Unreleased (2026-12-03)**: the 26.3 **creative inventory tab sorting + search** is backported (`CreativeTabSearch` / `CreativeTabSearchConfig`, `config/neofobric-creative-tabs.json`, the search box below the panel and persistent page buttons). The tab registry gained `getVanillaTabs()` and the vanilla order list, the page class gained `getTabs()`, and the screen patch was regenerated with `genPatches` (en_us/zh_cn keys added). The branch builds; the 439-mod set was not re-run this round.
 - **26.1.2.137 → 26.1.2.139 (2026-11-29)**: upstream 26.1.x backport merges (#3735, #3415, #2647 and the fancy_mod_loader bump; the `ClientHooks` RTL page button repaired against the new upstream shape). Bridge: the 26.3 **The Sift × ScalableLux saved-light fix** (`compbridlnk/TheSiftCompat`, which cancels the RETURN injection point only when the chunk was really replaced, so ScalableLux's light-restore handler is not skipped) is backported. The Sift only ships a 26.3 build today, so it lies dormant here. The 439-mod set was not re-run this round.
 - **26.1.2.128 → 26.1.2.136 (2026-11-25)**: cumulative updates since .127. Upstream 26.1.x: the mod list overhaul #3473 (the new screen has a search sidebar and A-Z sort, Fabric rows with loader chips and folded child mods; the title/pause-screen Mods buttons open it), jigsaw junctions for `PieceBeardifierModifier` pieces #3736, and the empty-list-after-search-while-scrolled fix #3686. The bridge no longer claims top-level jars carrying `neoforge.mods.toml`, which had made `player_animation_library`/`fullbrightnesstoggle` disappear from FML and left Better Combat without its dependency. Carries the Fabric-shaped recipe/payload backports and the Java4Shell mitigation, plus the post-.143 hotfixes (`RegistryAttribute.SYNCED`, id-0 `equals/hashCode`, block-entity type lag warning, no-program uniform guard, ReGlass blit/read-buffer, fluid-behaviour cache, flower-pot/Jade getter redirect). Verified this round: the 439-mod set reaches the main menu (FML lists `player_animation_library`, `fullbrightnesstoggle` and `glowingtorchflower`; Fabric starts 585 mods), and the new mod list screen was checked in-game (Fabric rows, `[Fabric]`/`[NeoForge]` chips, child indentation). The production installer chain was not separately tested.
 - Backported the bridge: the four Fabric API mixin landing points, the content-registry hooks, the game-test boot path, and 26.1.2's own shape differences.
