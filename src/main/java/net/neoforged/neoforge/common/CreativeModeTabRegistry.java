@@ -64,6 +64,23 @@ public final class CreativeModeTabRegistry {
     }
 
     /**
+     * {@return the vanilla category tabs in their vanilla order}
+     *
+     * <p>Used by the creative screen to keep the ten vanilla tabs on a page of their own while the
+     * modded tabs are sorted alphabetically.
+     */
+    public static List<CreativeModeTab> getVanillaTabs() {
+        List<CreativeModeTab> tabs = new ArrayList<>(VANILLA_TAB_ORDER.size());
+        for (ResourceKey<CreativeModeTab> key : VANILLA_TAB_ORDER) {
+            CreativeModeTab tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(key);
+            if (tab != null) {
+                tabs.add(tab);
+            }
+        }
+        return tabs;
+    }
+
+    /**
      * {@return the {@linkplain CreativeModeTab} with the given name, or null}
      *
      * @param name the name to look up

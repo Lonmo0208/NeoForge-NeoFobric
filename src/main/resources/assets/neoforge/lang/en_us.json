@@ -300,5 +300,7 @@
 
   "neoforge.modifier.plus": "+%s %s",
   "neoforge.modifier.take": "%s %s",
-  "neoforge.modifier.bool": "%s %s"
+  "neoforge.modifier.bool": "%s %s",
+  "neoforge.creative_tab_search": "Creative tab search",
+  "neoforge.creative_tab_search.hint": "Search tabs…"
 }
