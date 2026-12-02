@@ -32,6 +32,16 @@ jobs:
       - name: Fetch tags
         run: git fetch --tags --force
 
+      - name: Ensure fabric-loader checkout
+        run: |
+          # Some branches carry the fabric-loader checkout as a plain directory
+          # instead of a git submodule; CI starts clean, so create it here.
+          if [ ! -f fabric-loader/gradlew ]; then
+            rm -rf fabric-loader
+            git clone https://github.com/Lonmo0208/fabric-loader.git fabric-loader
+            git -C fabric-loader checkout 3232eb6829d817e02f2a1a25e7ba2f0d9881f628
+          fi
+
       - name: Setup JDK 25
         uses: neoforged/actions/setup-java@main
         with:
