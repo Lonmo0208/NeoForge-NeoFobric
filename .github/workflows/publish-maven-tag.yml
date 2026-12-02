@@ -22,7 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: neoforged/actions/checkout@main
+        uses: actions/checkout@v4
+        with:
+          # createChangelog needs the full history and the release tags.
+          fetch-depth: 0
+          submodules: recursive
 
       - name: Setup JDK 25
         uses: neoforged/actions/setup-java@main
@@ -43,10 +47,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # createChangelog needs the full tag history; publish a placeholder instead
-          mkdir -p projects/neoforge/build
-          touch projects/neoforge/build/changelog.txt
-          ./gradlew publishAllPublicationsTo -x :neoforge:createChangelog
+          ./gradlew publishAllPublicationsTo
 
           git config --global user.name "Lonmo"
           git config --global user.email "Lonmo0208@users.noreply.github.com"
