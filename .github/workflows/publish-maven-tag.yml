@@ -61,8 +61,10 @@ jobs:
             "https://x-access-token:${MAVEN_REPO_TOKEN}@github.com/Lonmo0208/Neofobric.git" \
             /tmp/neofobric-maven
 
-          rm -rf /tmp/neofobric-maven/net
-          cp -a repo/net /tmp/neofobric-maven/net
+          # Merge this ref's artifacts into the existing repository, so publishing
+          # 26.2 / 26.1.2 / w14a does not delete the other branches' versions.
+          mkdir -p /tmp/neofobric-maven/net
+          cp -a repo/net/. /tmp/neofobric-maven/net/
 
           # GitHub Pages serves files only; generate a directory listing page
           # for every directory so the Maven repository stays browsable.
