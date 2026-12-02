@@ -52,6 +52,9 @@ jobs:
         with:
           cache-read-only: false
 
+      - name: Apply NeoForge patches
+        run: ./gradlew :neoforge:applyPatches :neoforge:setupCommon :neoforge:setupClient
+
       - name: Setup with Gradle
         run: ./gradlew :neoforge:setup -PvalidateAccessTransformers
 
