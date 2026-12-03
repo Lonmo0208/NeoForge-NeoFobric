@@ -263,6 +263,50 @@ public final class FabricBridge {
      * already defined the class keeps its marker, FML refuses the extension, and the mod's enum constants are
      * missing (WilderWild's grass colour modifier then fails to parse out of its own biome JSON).
      */
+    /**
+     * Replaces FML's Mixin feature validator with {@code ALLOW_ALL} for installs carrying Fabric mods.
+     *
+     * <p>FML refuses Mixin's enum-extension feature on any game enum carrying NeoForge's
+     * {@code IExtensibleEnum} marker, which takes the whole launch down while Mixin prepares the configs.
+     * The class tweaker above strips that marker from the targets it knows about, but a Fabric mod can
+     * extend an enum from a mixin without declaring it in a class tweaker, and the target class may have
+     * been loaded before the jar patcher noticed the mixin. Replacing the validator is the only hook that
+     * is early and unconditional enough for that race: Fabric mixins then extend enums exactly as they
+     * do on Fabric. A NeoForge mod that misuses the feature loses the diagnostic, which is a fair
+     * trade-off for not refusing every Fabric mod that touches a recipe-book enum.
+     */
+    public static void allowFabricEnumExtensions() {
+        if (!hasFabricMods()) {
+            return;
+        }
+        try {
+            var service = org.spongepowered.asm.service.MixinService.getService();
+            var field = findField(service.getClass(), "featureValidator");
+            if (field == null) {
+                LOGGER.warn("[NeoFobric] Mixin service has no featureValidator field; Fabric enum extensions may be rejected");
+                return;
+            }
+            field.setAccessible(true);
+            var previous = field.get(service);
+            field.set(service, org.spongepowered.asm.service.IFeatureValidator.ALLOW_ALL);
+            LOGGER.info("[NeoFobric] Mixin feature validator replaced ({} -> ALLOW_ALL) so Fabric enum extensions apply",
+                    previous == null ? "null" : previous.getClass().getName());
+        } catch (Throwable t) {
+            LOGGER.warn("[NeoFobric] Could not allow Fabric enum extensions; an enum-extending mod may still abort startup", t);
+        }
+    }
+
+    private static java.lang.reflect.Field findField(Class<?> type, String name) {
+        for (var current = type; current != null; current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                // keep walking
+            }
+        }
+        return null;
+    }
+
     private static void registerEnumExtensionTargets() {
         var extensions = FabricLoaderImpl.INSTANCE.getClassTweaker().getAllEnumExtensions();
         for (var target : extensions.keySet()) {
