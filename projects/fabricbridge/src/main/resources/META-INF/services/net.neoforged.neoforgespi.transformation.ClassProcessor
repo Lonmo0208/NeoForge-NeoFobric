@@ -1,2 +1,4 @@
 net.neoforged.fabricbridge.transform.FabricBootstrapProcessor
 net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor
+net.neoforged.fabricbridge.transform.FabricVisibilityDeferrerProcessor
+net.neoforged.fabricbridge.transform.FabricMethodWidenerProcessor
