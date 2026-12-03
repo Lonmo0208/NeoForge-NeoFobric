@@ -547,6 +547,24 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
     private static final Map<String, Set<String>> WIDEN_PRIVATE_MEMBERS = buildPinnedWidenMembers();
 
     /**
+     * Game classes some Fabric mixin config targets. Their method visibility is deferred past Mixin (see
+     * {@link #deferMethodVisibility}).
+     */
+    private static final Set<String> MIXIN_TARGETS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Method access flags as they should look after Mixin, keyed by owner and {@code name + desc}. */
+    private static final Map<String, Map<String, Integer>> DEFERRED_METHOD_ACCESS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Method access flags as they were before this processor applied any access rule, keyed by owner and
+     * {@code name + desc}. Recorded at the start of {@code processClass}, which runs before NeoForge's
+     * access transformers.
+     */
+    private static final Map<String, Map<String, Integer>> ORIGINAL_METHOD_ACCESS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * Private fields NeoForge's own coremods own.
      *
      * <p>{@code ReplaceFieldWithGetterAccess} rewrites the field's internal reads into getter calls and
@@ -615,6 +633,14 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
             }
         });
     }
+    /**
+     * Notes every class a Fabric mixin applies to, so its method visibility can be deferred past Mixin.
+     * Called by {@link MixinAccessScanner} while the game layer is built.
+     */
+    public static void registerMixinTargets(java.util.Collection<String> targets) {
+        MIXIN_TARGETS.addAll(targets);
+    }
+
     private static final String SEND_INITIAL_REGISTRATION = "sendInitialChannelRegistrationPacket";
 
     private static final Set<String> RESOURCE_IMPL_CANDIDATES = Set.of(
@@ -648,6 +674,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 || FABRIC_BLOCK_STATE_MODEL.equals(name) || FABRIC_BLOCK_STATE.equals(name) || FABRIC_BLOCK.equals(name)
                 || FABRIC_ITEM_STACK.equals(name)
                 || WIDEN_PRIVATE_MEMBERS.containsKey(name)
+                || MIXIN_TARGETS.contains(name)
                 || InjectedInterfaceSource.get().containsKey(name)
                 || ENUM_EXTENSION_TARGETS.contains(name)
                 || net.neoforged.fabricbridge.compbridlnk.OwoCompat.handlesClass(name)
@@ -660,6 +687,11 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
 
     @Override
     public ComputeFlags processClass(TransformationContext context) {
+        // Record before this processor (or the access transformer that follows it) widens anything.
+        // Every handled class is recorded, not only the Fabric mixin targets: a Fabric access widener
+        // can widen a method (fabric-api's PoiTypes#register) that a NeoForge mod's mixin then selects
+        // with local capture, and that mixin needs the same original flags.
+        recordOriginalMethodAccess(context.node());
         // Whichever of the bridge's processors sees a class first asks Mixin to prepare the Fabric configs;
         // until that has happened, a config's target class would keep no mixins from it, silently. See
         // FabricBootstrapProcessor#forceMixinPreparationIfPending.
@@ -747,6 +779,10 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                         unfinalised, node.name.replace('/', '.'));
             }
         }
+        // Fabric access wideners applied above are deferred past Mixin for the same reason as the
+        // access transformers the separate deferrer processor handles: Mixin's ClassInfo still has the
+        // file's original flags. This call is a no-op when nothing was widened.
+        changed |= deferMethodVisibility(node);
         var addedMethods = false;
         var duckFallback = DUCK_FALLBACKS.get(context.node().name);
         if (duckFallback != null || ACCESSOR_FIELDS.containsKey(context.node().name)) {
@@ -971,6 +1007,35 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 LOGGER.debug("[NeoFobric] Widened field {}#{} to public", node.name.replace('/', '.'), field.name);
             }
         }
+        return changed;
+    }
+
+    /**
+     * {@return whether this class has private methods a Fabric class reaches directly}
+     *
+     * <p>These are widened by {@code FabricMethodWidenerProcessor}, not here: Mixin builds its
+     * {@code ClassInfo} metadata from the class file before any widening, and a mixin that selects a
+     * widened method through {@code @ModifyVariable}/{@code @Local} then cannot find that method's
+     * metadata - {@code LVTGeneratorError} and a dead launch (measured with {@code Entity#collide},
+     * {@code TranslatableContents#decomposeTemplate} and {@code ComponentSerialization#createCodec}).
+     * Widening after Mixin leaves Mixin's view consistent and still gives the calling mod the public
+     * method it needs in the final class.
+     */
+    static boolean hasScannedMethods(String internalName) {
+        return WIDEN_PRIVATE_MEMBERS.containsKey(internalName);
+    }
+
+    /**
+     * Widens the private methods the access scan found. Runs after Mixin (see {@link #hasScannedMethods});
+     * fields and the class itself are widened earlier, because Mixin's method metadata is the thing that
+     * has to stay in agreement.
+     */
+    static boolean widenScannedMethods(ClassNode node) {
+        var members = WIDEN_PRIVATE_MEMBERS.get(node.name);
+        if (members == null) {
+            return false;
+        }
+        var changed = false;
         for (var method : node.methods) {
             if (members.contains(method.name) && (method.access & Opcodes.ACC_PUBLIC) == 0) {
                 method.access = (method.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) | Opcodes.ACC_PUBLIC;
@@ -981,6 +1046,109 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         return changed;
     }
 
+    /** {@return whether a Fabric mixin applies to this class} */
+    static boolean isMixinTarget(String internalName) {
+        return MIXIN_TARGETS.contains(internalName);
+    }
+
+    /** {@return whether this class passed through the class tweaker, so its original access is known} */
+    static boolean hasOriginalMethodAccess(String internalName) {
+        return ORIGINAL_METHOD_ACCESS.containsKey(internalName);
+    }
+
+    private static void recordOriginalMethodAccess(ClassNode node) {
+        ORIGINAL_METHOD_ACCESS.computeIfAbsent(node.name, key -> {
+            var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+            for (var method : node.methods) {
+                map.put(method.name + method.desc, method.access);
+            }
+            return map;
+        });
+    }
+
+    /** {@return whether this class has method visibility waiting to be restored after Mixin} */
+    static boolean hasDeferredMethodAccess(String internalName) {
+        return DEFERRED_METHOD_ACCESS.containsKey(internalName);
+    }
+
+    /**
+     * Restores the widened visibility recorded by {@link #deferMethodVisibility}. Runs after Mixin, so
+     * the final class is exactly as wide as the access transformer/widener asked for while Mixin's
+     * {@code ClassInfo} still saw the original flags.
+     */
+    static boolean applyDeferredMethodAccess(ClassNode node) {
+        var deferred = DEFERRED_METHOD_ACCESS.remove(node.name);
+        if (deferred == null) {
+            return false;
+        }
+        var mask = Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED | Opcodes.ACC_PRIVATE;
+        var changed = false;
+        for (var method : node.methods) {
+            var access = deferred.get(method.name + method.desc);
+            if (access != null) {
+                method.access = (method.access & ~mask) | (access & mask);
+                changed = true;
+                LOGGER.debug("[NeoFobric] Restored the widened visibility of {}#{}",
+                        node.name.replace('/', '.'), method.name);
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Hands every method whose visibility was widened by an access transformer or widener its original
+     * flags back, remembering the widened flags for {@link #applyDeferredMethodAccess}.
+     *
+     * <p>Mixin's {@code ClassInfo} is built from the class file as it exists on disk, not from the node
+     * being transformed. A mixin using {@code @ModifyVariable}/{@code @Local} looks the method up in
+     * that metadata; when the node says public but ClassInfo says private, the lookup fails and the
+     * whole launch dies with {@code LVTGeneratorError}. With the original flags in place during Mixin
+     * the lookup succeeds, and the late processor widens the method in the class that is finally loaded.
+     *
+     * @return whether any method was changed
+     */
+    static boolean deferMethodVisibility(ClassNode node) {
+        var originalAccess = ORIGINAL_METHOD_ACCESS.get(node.name);
+        if (originalAccess == null) {
+            return false;
+        }
+        var mask = Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED | Opcodes.ACC_PRIVATE;
+        var changed = false;
+        for (var method : node.methods) {
+            var original = originalAccess.get(method.name + method.desc);
+            if (original == null) {
+                continue;
+            }
+            var currentVisibility = method.access & mask;
+            var originalVisibility = original & mask;
+            if (visibilityRank(currentVisibility) <= visibilityRank(originalVisibility)) {
+                continue;
+            }
+            DEFERRED_METHOD_ACCESS
+                    .computeIfAbsent(node.name, key -> new java.util.concurrent.ConcurrentHashMap<>())
+                    .put(method.name + method.desc, method.access);
+            method.access = (method.access & ~mask) | originalVisibility;
+            changed = true;
+            LOGGER.debug("[NeoFobric] Deferred the widened visibility of {}#{} until after Mixin",
+                    node.name.replace('/', '.'), method.name);
+        }
+        return changed;
+    }
+
+    private static int visibilityRank(int access) {
+        if ((access & Opcodes.ACC_PUBLIC) != 0) {
+            return 3;
+        }
+        if ((access & Opcodes.ACC_PROTECTED) != 0) {
+            return 2;
+        }
+        if ((access & Opcodes.ACC_PRIVATE) != 0) {
+            return 0;
+        }
+        return 1;
+    }
+
+    /** {@return the class file as it was before access transformers, or {@code null} when unreadable} */
     /**
      * Adds the interfaces NeoForge declares for this class but that its runtime tree is missing.
      *
