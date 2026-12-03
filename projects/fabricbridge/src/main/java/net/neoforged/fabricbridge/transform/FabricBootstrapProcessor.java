@@ -113,6 +113,14 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
 
     @Override
     public void link(LinkContext context) {
+        // FML's own mixin facade may prepare the Fabric configs before the first class is transformed;
+        // install the permissive enum-extension validator while the service is being linked, then again
+        // in forceMixinPreparationIfPending for the paths where the service was not ready yet.
+        try {
+            net.neoforged.fabricbridge.FabricBridge.allowFabricEnumExtensions();
+        } catch (Throwable ignored) {
+            // The service is not up yet; the forced preparation path retries it.
+        }
         // Register the bridged fabric launcher as early as possible: Minecraft's own early
         // hooks (registry-sync's server Main mixin) query fabric-loader's launcher long before
         // the full loader boot runs in CommonModLoader.
@@ -681,6 +689,10 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
             var processorClass = Class.forName("org.spongepowered.asm.mixin.transformer.MixinProcessor");
 
             var service = MixinService.getService();
+            // The service exists now, and select() below is what prepares the Fabric configs. Let Fabric
+            // enum extensions through before that: FML's validator would refuse a target still carrying
+            // the platform's IExtensibleEnum marker, and the marker removal races with class loading.
+            net.neoforged.fabricbridge.FabricBridge.allowFabricEnumExtensions();
             var transformer = service.getClass().getMethod("getMixinTransformer").invoke(service);
             Object processor = null;
             for (Class<?> type = transformer.getClass(); type != null && processor == null; type = type.getSuperclass()) {
