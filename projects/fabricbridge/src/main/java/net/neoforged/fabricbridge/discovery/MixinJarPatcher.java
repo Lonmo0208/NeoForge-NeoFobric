@@ -6096,6 +6096,20 @@ public final class MixinJarPatcher {
                 if (entry.isDirectory()) {
                     continue;
                 }
+                // NeoFobric: a Fabric mod's partial assets/minecraft/font/default.json replaces the
+                // vanilla font when Fabric API's resource loader registers the mod pack, dropping
+                // unifont and turning every CJK glyph into a box (YACL 3.9.7 ships one that only
+                // adds a reset icon). Keep files that still reference unifont (a full font
+                // replacement); drop the partial ones from the patched copy.
+                if (entry.getName().equals("assets/minecraft/font/default.json")
+                        && !Boolean.getBoolean("neofobric.keepFabricDefaultFont")) {
+                    var fontJson = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    if (!fontJson.contains("unifont")) {
+                        LOGGER.info("[NeoFobric] Dropped {} from {} so it cannot replace the vanilla font",
+                                entry.getName(), jarPath.getFileName());
+                        continue;
+                    }
+                }
                 entries.add(entry.getName());
                 // The bridge's own sugar-free extra-model feed. Fabric's extra-model collector (and
                 // Create's partial-model collector) target ModelManager.discoverModelDependencies by
