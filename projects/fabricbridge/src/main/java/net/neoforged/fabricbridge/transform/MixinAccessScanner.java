@@ -16,6 +16,7 @@ import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -39,9 +40,14 @@ import org.slf4j.LoggerFactory;
  * {@code RenderBuffersMixin} reaches {@code SectionBufferBuilderPool} exactly this way.</li>
  * </ul>
  *
- * <p>When a class is referenced at all, every private member it declares is reported. A class name in an
- * annotation says nothing about which member is used, and widening a member that turns out to be unused
- * is harmless, whereas guessing wrong means another crash per startup.
+ * <p>Only members <em>instructions</em> reference are reported. Widening more was the earlier behaviour
+ * and it is not harmless: Mixin builds its {@code ClassInfo} metadata from the class file before this
+ * widening, so a mixin that selects a widened method through {@code @ModifyVariable}/{@code @Local}
+ * (owo's and language-reload's text mixins are the measured cases) can no longer find that method's
+ * metadata and aborts the launch with {@code LVTGeneratorError}. Annotation strings still count as a
+ * <em>class</em> reference - the class has to be public for the merged bytecode to resolve it - but they
+ * do not name a member to widen. A member a mixin reaches through its own target class needs no widening
+ * either: Mixin merges the mixin into that class, so private access there is legal.
  */
 public final class MixinAccessScanner {
     private static final Logger LOGGER = LoggerFactory.getLogger(MixinAccessScanner.class);
@@ -84,8 +90,18 @@ public final class MixinAccessScanner {
             java.util.function.Function<String, byte[]> gameClasses,
             Map<String, Set<String>> platformOverwrites) {
         var referenced = new TreeSet<String>();
+        var referencedMembers = new TreeMap<String, Set<String>>();
         for (var bytes : mixinClasses) {
-            collectReferences(bytes, referenced);
+            // A mixin's own target class is merged with the mixin, so private members of that class are
+            // reachable without widening. Skipping them keeps Mixin's ClassInfo in agreement with the
+            // class it transforms - see the class comment. The target classes are also reported so the
+            // class tweaker can defer their method visibility past Mixin (access transformers widen them
+            // before Mixin, which breaks @ModifyVariable/@Local metadata lookup).
+            var ownTargets = mixinTargetsOf(bytes);
+            if (!ownTargets.isEmpty()) {
+                NeoFobricClassTweakerProcessor.registerMixinTargets(ownTargets);
+            }
+            collectReferences(bytes, referenced, referencedMembers, ownTargets);
         }
         // A member a mixin overwrites privately must stay private: widening it turns that overwrite into
         // "cannot reduce visibility" and Mixin refuses the whole mixin (measured with FerriteCore's
@@ -105,7 +121,15 @@ public final class MixinAccessScanner {
                 continue;
             }
             var keepPrivate = overwritten.getOrDefault(owner, Set.of());
-            var members = privateMembersOf(targetBytes);
+            // Only the members an instruction actually reaches, and only when they are private in this
+            // tree. Widening every private member of a mentioned class also widened @ModifyVariable
+            // targets, which makes Mixin's ClassInfo disagree with the class it is transforming.
+            var members = new TreeSet<String>();
+            var used = referencedMembers.get(owner);
+            if (used != null) {
+                members.addAll(used);
+                members.retainAll(privateMembersOf(targetBytes));
+            }
             if (!keepPrivate.isEmpty()) {
                 var kept = new TreeSet<>(members);
                 kept.retainAll(keepPrivate);
@@ -195,63 +219,90 @@ public final class MixinAccessScanner {
         return overwritten;
     }
 
-    /** Collects the names of every game class the mixin mentions, from instructions and annotations. */
-    private static void collectReferences(byte[] bytes, Set<String> out) {
+    /**
+     * Collects every game class the class mentions, and every game member its instructions reach.
+     *
+     * <p>{@code ownTargets} are the classes this mixin is applied to. A reference to one of them is
+     * merged into the target class and needs no widening, so it is not recorded as a member reference -
+     * recording it is what widened owo's and language-reload's {@code @ModifyVariable} targets and broke
+     * Mixin's local-variable lookup.
+     */
+    private static void collectReferences(byte[] bytes, Set<String> classes,
+            Map<String, Set<String>> members, Set<String> ownTargets) {
         try {
             new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
-                    addType(out, desc);
+                    addType(classes, desc);
                     return new FieldVisitor(Opcodes.ASM9) {
                         @Override
                         public AnnotationVisitor visitAnnotation(String annDesc, boolean visible) {
-                            return scanning(out);
+                            return scanning(classes);
                         }
                     };
                 }
 
                 @Override
                 public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
-                    return scanning(out);
+                    return scanning(classes);
                 }
 
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
-                    addType(out, desc);
+                    addType(classes, desc);
                     return new MethodVisitor(Opcodes.ASM9) {
                         @Override
                         public AnnotationVisitor visitAnnotation(String annDesc, boolean visible) {
-                            return scanning(out);
+                            return scanning(classes);
                         }
 
                         @Override
                         public AnnotationVisitor visitParameterAnnotation(int parameter, String annDesc, boolean visible) {
-                            return scanning(out);
+                            return scanning(classes);
                         }
 
                         @Override
                         public void visitFieldInsn(int opcode, String owner, String name, String desc) {
-                            addInternal(out, owner);
-                            addType(out, desc);
+                            addInternal(classes, owner);
+                            addType(classes, desc);
+                            member(members, ownTargets, owner, name);
                         }
 
                         @Override
                         public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
-                            addInternal(out, owner);
-                            addType(out, desc);
+                            addInternal(classes, owner);
+                            addType(classes, desc);
+                            member(members, ownTargets, owner, name);
+                        }
+
+                        @Override
+                        public void visitInvokeDynamicInsn(String name, String desc, Handle bsm, Object... args) {
+                            addType(classes, desc);
+                            member(members, ownTargets, bsm.getOwner(), bsm.getName());
+                            for (var arg : args) {
+                                if (arg instanceof Handle handle) {
+                                    member(members, ownTargets, handle.getOwner(), handle.getName());
+                                    addType(classes, handle.getDesc());
+                                } else if (arg instanceof Type type) {
+                                    addType(classes, type);
+                                }
+                            }
                         }
 
                         @Override
                         public void visitTypeInsn(int opcode, String type) {
-                            addInternal(out, type);
+                            addInternal(classes, type);
                         }
 
                         @Override
                         public void visitLdcInsn(Object value) {
                             if (value instanceof String text) {
-                                collectFromText(text, out);
+                                collectFromText(text, classes);
                             } else if (value instanceof Type type) {
-                                addType(out, type.getDescriptor());
+                                addType(classes, type.getDescriptor());
+                            } else if (value instanceof Handle handle) {
+                                member(members, ownTargets, handle.getOwner(), handle.getName());
+                                addType(classes, handle.getDesc());
                             }
                         }
                     };
@@ -387,6 +438,59 @@ public final class MixinAccessScanner {
         if (sort == Type.OBJECT || sort == Type.ARRAY) {
             addType(out, type.getDescriptor());
         }
+    }
+
+    /** Records a game member an instruction reaches, unless the owner is the mixin's own target. */
+    private static void member(Map<String, Set<String>> out, Set<String> ownTargets,
+            String owner, String name) {
+        if (name == null || name.startsWith("<") || !isGameClass(owner) || ownTargets.contains(owner)) {
+            return;
+        }
+        out.computeIfAbsent(owner, key -> new TreeSet<>()).add(name);
+    }
+
+    /** {@return the classes the {@code @Mixin} annotation of this class applies to} */
+    private static Set<String> mixinTargetsOf(byte[] bytes) {
+        var targets = new TreeSet<String>();
+        try {
+            new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                    if (!"Lorg/spongepowered/asm/mixin/Mixin;".equals(desc)) {
+                        return null;
+                    }
+                    return new AnnotationVisitor(Opcodes.ASM9) {
+                        @Override
+                        public AnnotationVisitor visitArray(String name) {
+                            if (!"value".equals(name) && !"targets".equals(name)) {
+                                return null;
+                            }
+                            return new AnnotationVisitor(Opcodes.ASM9) {
+                                @Override
+                                public void visit(String ignored, Object value) {
+                                    if (value instanceof Type type) {
+                                        targets.add(type.getInternalName());
+                                    } else if (value instanceof String text) {
+                                        targets.add(text.replace('.', '/'));
+                                    }
+                                }
+                            };
+                        }
+
+                        @Override
+                        public void visit(String name, Object value) {
+                            if (value instanceof Type type) {
+                                targets.add(type.getInternalName());
+                            }
+                        }
+                    };
+                }
+            }, ClassReader.SKIP_CODE);
+        } catch (Throwable ignored) {
+            // An unreadable mixin contributes no target exclusions; the old, wider behaviour is safer
+            // than skipping a widening a mixin really needs.
+        }
+        return targets;
     }
 
     /** {@return the names of the private fields and methods the class declares} */
