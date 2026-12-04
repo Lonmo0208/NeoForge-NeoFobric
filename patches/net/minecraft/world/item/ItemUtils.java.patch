@@ -1,0 +1,22 @@
+--- a/net/minecraft/world/item/ItemUtils.java
++++ b/net/minecraft/world/item/ItemUtils.java
+@@ -3,6 +_,7 @@
+ import java.util.stream.Stream;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
++import net.minecraft.world.entity.item.ItemEntity;
+ import net.minecraft.world.entity.livingblock.LivingBlock;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.level.Level;
+@@ -44,5 +_,11 @@
+         if (!level.isClientSide()) {
+             contents.forEach(stack -> LivingBlock.createStack(level, container.blockPosition(), null, stack));
+         }
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 the container was an ItemEntity; 26w14a widened the parameter to LivingBlock, which ItemEntity extends.
++    public static void onContainerDestroyed(ItemEntity container, Stream<ItemStack> contents) {
++        onContainerDestroyed((LivingBlock)container, contents);
+     }
+ }

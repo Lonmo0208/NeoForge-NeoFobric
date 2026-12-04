@@ -23,7 +23,7 @@
          Direction direction = source.direction();
          ServerLevel level = source.level();
          Vec3 center = source.center();
-@@ -28,27 +_,36 @@
+@@ -28,31 +_,47 @@
          double spawnY = center.y() + direction.getStepY() * 1.125F;
          double spawnZ = center.z() + direction.getStepZ() * justOutsideDispenser;
          BlockPos frontPos = source.pos().relative(direction);
@@ -68,3 +68,14 @@
      }
  
      @Override
+     protected void playSound(DispenseSource source) {
+         source.level().levelEvent(1000, source.pos(), 0);
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 playSound took a BlockSource; 26w14a widened the parameter to DispenseSource.
++    @Override
++    protected void playSound(BlockSource source) {
++        this.playSound((DispenseSource)source);
+     }
+ }

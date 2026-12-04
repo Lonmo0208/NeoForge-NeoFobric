@@ -210,3 +210,15 @@
                  this.hurt(damageSource, dmg);
                  return true;
              } else {
+@@ -1185,7 +_,10 @@
+         return !this.hasMovementTarget() && !this.isAttacking();
+     }
+ 
+-    public @Nullable Player getOwner() {
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 ItemEntity.getOwner() returned an Entity and mods (PickUpNotifier, alexsmobs) call that descriptor, and a
++    // mod's item entity overrides it with that return type. The value is unchanged: the owner still is a player or null.
++    public @Nullable Entity getOwner() {
+         return EntityReference.getLivingEntity(this.entityData.get(DATA_OWNER).orElse(null), this.level()) instanceof Player player ? player : null;
+     }
+ 

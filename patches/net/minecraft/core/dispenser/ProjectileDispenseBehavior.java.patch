@@ -1,6 +1,6 @@
 --- a/net/minecraft/core/dispenser/ProjectileDispenseBehavior.java
 +++ b/net/minecraft/core/dispenser/ProjectileDispenseBehavior.java
-@@ -41,6 +_,11 @@
+@@ -41,7 +_,19 @@
      }
  
      @Override
@@ -11,4 +11,12 @@
 +    @Override
      protected void playSound(DispenseSource source) {
          source.level().levelEvent(this.dispenseConfig.overrideDispenseEvent().orElse(1002), source.pos(), 0);
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 playSound took a BlockSource; 26w14a widened the parameter to DispenseSource.
++    @Override
++    protected void playSound(BlockSource source) {
++        this.playSound((DispenseSource)source);
      }
+ }

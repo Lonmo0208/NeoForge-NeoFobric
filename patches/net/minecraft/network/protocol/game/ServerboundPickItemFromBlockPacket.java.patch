@@ -1,6 +1,6 @@
 --- a/net/minecraft/network/protocol/game/ServerboundPickItemFromBlockPacket.java
 +++ b/net/minecraft/network/protocol/game/ServerboundPickItemFromBlockPacket.java
-@@ -1,23 +_,31 @@
+@@ -1,23 +_,37 @@
  package net.minecraft.network.protocol.game;
  
 +import net.minecraft.core.BlockPos;
@@ -20,6 +20,12 @@
  
 +    public ServerboundPickItemFromBlockPacket(BlockPos pos, boolean includeData) {
 +        this(new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false), includeData, false);
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 the packet was (BlockPos pos, boolean includeData); 26w14a carries the whole hit result instead.
++    public BlockPos pos() {
++        return this.hitResult.getBlockPos();
 +    }
 +
      private ServerboundPickItemFromBlockPacket(FriendlyByteBuf input) {

@@ -9,7 +9,23 @@
      private static final Map<String, TreeGrower> GROWERS = new Object2ObjectArrayMap<>();
      public static final Codec<TreeGrower> CODEC = Codec.stringResolver(g -> g.name, GROWERS::get);
      public static final TreeGrower OAK = new TreeGrower(
-@@ -131,6 +_,9 @@
+@@ -124,13 +_,24 @@
+         return this.secondaryMegaTree.isPresent() && random.nextFloat() < this.secondaryChance ? this.secondaryMegaTree.get() : this.megaTree.orElse(null);
+     }
+ 
+-    public TreeGrower.GrowthResult growTree(ServerLevel level, ChunkGenerator generator, BlockPos pos, BlockState state, RandomSource random) {
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 growTree returned whether a tree was placed; 26w14a returns what came out, because a living sapling has
++    // to know whether a mega tree grew. The 26.1.2 shape stays the overridable entry point, and the 26w14a behaviour calls
++    // the detailed one directly.
++    public boolean growTree(ServerLevel level, ChunkGenerator generator, BlockPos pos, BlockState state, RandomSource random) {
++        return this.growTreeWithResult(level, generator, pos, state, random) != TreeGrower.GrowthResult.NONE;
++    }
++
++    public TreeGrower.GrowthResult growTreeWithResult(ServerLevel level, ChunkGenerator generator, BlockPos pos, BlockState state, RandomSource random) {
+         ResourceKey<ConfiguredFeature<?, ?>> megaFeatureKey = this.getConfiguredMegaFeature(random);
+         if (megaFeatureKey != null) {
+             Holder<ConfiguredFeature<?, ?>> featureHolder = level.registryAccess()
                  .lookupOrThrow(Registries.CONFIGURED_FEATURE)
                  .get(megaFeatureKey)
                  .orElse(null);

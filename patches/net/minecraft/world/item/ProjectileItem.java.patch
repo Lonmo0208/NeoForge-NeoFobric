@@ -1,0 +1,22 @@
+--- a/net/minecraft/world/item/ProjectileItem.java
++++ b/net/minecraft/world/item/ProjectileItem.java
+@@ -3,6 +_,7 @@
+ import java.util.OptionalInt;
+ import net.minecraft.core.Direction;
+ import net.minecraft.core.Position;
++import net.minecraft.core.dispenser.BlockSource;
+ import net.minecraft.core.dispenser.DispenseSource;
+ import net.minecraft.world.entity.projectile.Projectile;
+ import net.minecraft.world.level.Level;
+@@ -64,5 +_,11 @@
+     @FunctionalInterface
+     public interface PositionFunction {
+         Position getDispensePosition(final DispenseSource source, final Direction direction);
++
++        // Neo: Backward compatibility for mods compiled against 26.1.2
++        // In 26.1.2 the function took a BlockSource; 26w14a widened the parameter to DispenseSource.
++        default Position getDispensePosition(BlockSource source, Direction direction) {
++            return this.getDispensePosition((DispenseSource)source, direction);
++        }
+     }
+ }

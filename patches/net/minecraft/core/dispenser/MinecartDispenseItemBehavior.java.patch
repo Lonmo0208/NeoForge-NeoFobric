@@ -50,7 +50,7 @@
                  yOffset = -0.4;
              } else {
                  yOffset = -0.9;
-@@ -57,18 +_,18 @@
+@@ -57,22 +_,29 @@
  
          Vec3 spawnPos = new Vec3(spawnX, spawnY + yOffset, spawnZ);
          AbstractMinecart minecart = AbstractMinecart.createMinecart(
@@ -74,3 +74,14 @@
      }
  
      @Override
+     protected void playSound(DispenseSource source) {
+         source.level().levelEvent(1000, source.pos(), 0);
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 playSound took a BlockSource; 26w14a widened the parameter to DispenseSource.
++    @Override
++    protected void playSound(BlockSource source) {
++        this.playSound((DispenseSource)source);
+     }
+ }

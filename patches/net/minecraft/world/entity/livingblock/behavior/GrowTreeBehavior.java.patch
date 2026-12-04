@@ -1,0 +1,11 @@
+--- a/net/minecraft/world/entity/livingblock/behavior/GrowTreeBehavior.java
++++ b/net/minecraft/world/entity/livingblock/behavior/GrowTreeBehavior.java
+@@ -38,7 +_,7 @@
+             BlockPos pos = livingSapling.blockPosition();
+             BlockState state = livingSapling.getBlockState();
+             if (sapling.isValidBonemealTarget(level, pos, state)) {
+-                switch (this.treeGrower.growTree(level, level.getChunkSource().getGenerator(), pos, state, level.getRandom())) {
++                switch (this.treeGrower.growTreeWithResult(level, level.getChunkSource().getGenerator(), pos, state, level.getRandom())) {
+                     case NORMAL:
+                         entity.discard();
+                         livingSapling.discard();

@@ -1,0 +1,16 @@
+--- a/net/minecraft/world/entity/ai/memory/NearestVisibleLivingEntities.java
++++ b/net/minecraft/world/entity/ai/memory/NearestVisibleLivingEntities.java
+@@ -29,6 +_,13 @@
+         this.lineOfSightTest = otherEntity -> cache.computeIfAbsent(otherEntity, targetTest);
+     }
+ 
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2: NearestVisibleLivingEntities(ServerLevel, LivingEntity, List<LivingEntity>); 26w14a widened both to Entity.
++    @SuppressWarnings("unchecked")
++    public NearestVisibleLivingEntities(ServerLevel level, LivingEntity body, List<LivingEntity> livingEntities) {
++        this(level, (Entity)body, (List<Entity>)(List<?>)livingEntities);
++    }
++
+     public static NearestVisibleLivingEntities empty() {
+         return EMPTY;
+     }

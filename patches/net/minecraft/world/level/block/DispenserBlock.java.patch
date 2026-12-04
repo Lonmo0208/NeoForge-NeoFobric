@@ -36,3 +36,20 @@
              int slot = blockEntity.getRandomSlot(level.getRandom());
              if (slot < 0) {
                  level.levelEvent(1001, pos, 0);
+@@ -164,6 +_,16 @@
+         Direction direction = source.direction();
+         return source.center()
+             .add(scale * direction.getStepX() + offset.x(), scale * direction.getStepY() + offset.y(), scale * direction.getStepZ() + offset.z());
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 both took a BlockSource; 26w14a widened the parameter to DispenseSource.
++    public static Position getDispensePosition(BlockSource source) {
++        return getDispensePosition((DispenseSource)source);
++    }
++
++    public static Position getDispensePosition(BlockSource source, double scale, Vec3 offset) {
++        return getDispensePosition((DispenseSource)source, scale, offset);
+     }
+ 
+     @Override

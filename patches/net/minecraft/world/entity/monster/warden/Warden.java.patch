@@ -9,7 +9,7 @@
          return this.getTargetFromBrain();
      }
  
-@@ -504,7 +_,7 @@
+@@ -504,9 +_,16 @@
  
      public void setAttackTarget(Entity target) {
          this.getBrain().eraseMemory(MemoryModuleType.ROAR_TARGET);
@@ -17,4 +17,13 @@
 +        this.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, (LivingEntity)target);
          this.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
          SonicBoom.setCooldown(this, 200);
++    }
++
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 this method took a LivingEntity; 26w14a widened the parameter to Entity. The target still always
++    // is a living entity in 26.1.2 terms, so the old shape hands over to the new one.
++    public void setAttackTarget(LivingEntity target) {
++        this.setAttackTarget((Entity)target);
      }
+ 
+     @Override

@@ -1,0 +1,11 @@
+--- a/net/minecraft/client/renderer/entity/LivingBlockRenderer.java
++++ b/net/minecraft/client/renderer/entity/LivingBlockRenderer.java
+@@ -172,7 +_,7 @@
+     }
+ 
+     private static int computeOutlineColor(LivingBlock entity) {
+-        Player owner = entity.getOwner();
++        Player owner = entity.getOwner() instanceof Player player ? player : null;
+         boolean ownedByLocal = owner instanceof LocalPlayer;
+         if (entity.isSelected()) {
+             return ownedByLocal ? -1 : -8355712;

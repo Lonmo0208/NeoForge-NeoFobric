@@ -22,5 +22,6 @@ public class NeoForgeCoreMod implements ClassProcessorProvider {
         collector.add(new MethodRedirector());
 
         collector.add(new net.neoforged.neoforge.coremods.compat.FixAnvilCraftMixin());
+        collector.add(new net.neoforged.neoforge.coremods.compat.SensorCompat());
     }
 }

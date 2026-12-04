@@ -1,6 +1,6 @@
 --- a/net/minecraft/core/dispenser/DefaultDispenseItemBehavior.java
 +++ b/net/minecraft/core/dispenser/DefaultDispenseItemBehavior.java
-@@ -14,18 +_,42 @@
+@@ -14,18 +_,63 @@
  
      @Override
      public final ItemStack dispense(DispenseSource source, ItemStack dispensed) {
@@ -39,6 +39,27 @@
 +    }
 +
 +    // Neo: extracted helper to keep execute(DispenseSource, ...) free of split(I) call,
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 dispense, playSound, playAnimation and consumeWithRemainder took a BlockSource; 26w14a widened the
++    // parameter to DispenseSource. The class has to carry dispense(BlockSource, ItemStack) itself: a 26.1.2 caller
++    // invokes it on this type, and an invokevirtual does not look at the interface's default.
++    @Override
++    public ItemStack dispense(BlockSource source, ItemStack dispensed) {
++        return this.dispense((DispenseSource)source, dispensed);
++    }
++
++    protected void playSound(BlockSource source) {
++        this.playSound((DispenseSource)source);
++    }
++
++    protected void playAnimation(BlockSource source, Direction direction) {
++        this.playAnimation((DispenseSource)source, direction);
++    }
++
++    protected ItemStack consumeWithRemainder(BlockSource source, ItemStack dispensed, ItemStack remainder) {
++        return this.consumeWithRemainder((DispenseSource)source, dispensed, remainder);
++    }
++
 +    // allowing mixins targeting execute with @At(INVOKE, target = "ItemStack.split(I)")
 +    // to match only the bridge method at the concrete BlockSource type.
 +    private ItemStack neoforge$executeSplit(DispenseSource source, Direction direction, Position position, ItemStack stack) {

@@ -1,5 +1,20 @@
 --- a/net/minecraft/core/dispenser/DispenseItemBehavior.java
 +++ b/net/minecraft/core/dispenser/DispenseItemBehavior.java
+@@ -62,6 +_,14 @@
+ 
+     ItemStack dispense(DispenseSource source, ItemStack dispensed);
+ 
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 the behaviour's method was dispense(BlockSource, ItemStack); 26w14a widened the source to DispenseSource.
++    // A behaviour written against 26.1.2 implements only the old shape, so entering through it reaches that one, and for
++    // a 26w14a behaviour this hands over to the DispenseSource shape.
++    default ItemStack dispense(BlockSource source, ItemStack dispensed) {
++        return this.dispense((DispenseSource)source, dispensed);
++    }
++
+     static void bootStrap() {
+         DispenserBlock.registerProjectileBehavior(Items.ARROW);
+         DispenserBlock.registerProjectileBehavior(Items.TIPPED_ARROW);
 @@ -94,6 +_,11 @@
  
                      return dispensed;

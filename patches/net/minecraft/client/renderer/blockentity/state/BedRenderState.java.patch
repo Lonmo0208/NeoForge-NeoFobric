@@ -1,0 +1,19 @@
+--- a/net/minecraft/client/renderer/blockentity/state/BedRenderState.java
++++ b/net/minecraft/client/renderer/blockentity/state/BedRenderState.java
+@@ -2,6 +_,7 @@
+ 
+ import net.minecraft.core.Direction;
+ import net.minecraft.world.item.DyeColor;
++import net.minecraft.world.level.block.state.properties.BedPart;
+ import net.neoforged.api.distmarker.Dist;
+ import net.neoforged.api.distmarker.OnlyIn;
+ 
+@@ -10,4 +_,8 @@
+     public DyeColor color = DyeColor.WHITE;
+     public Direction facing = Direction.NORTH;
+     public boolean isHead;
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 the state carried the bed part; 26w14a beds are single blocks, but mods that build on this state
++    // (comforts) still read the field. Vanilla leaves it alone.
++    public BedPart part;
+ }

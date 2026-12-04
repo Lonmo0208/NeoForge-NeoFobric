@@ -22,3 +22,14 @@
              ItemStack equip = dispensed.split(1);
              target.setItemSlot(slot, equip);
              if (target instanceof Mob targetMob) {
+@@ -33,5 +_,10 @@
+ 
+             return true;
+         }
++    }
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 dispenseEquipment took a BlockSource; 26w14a widened the parameter to DispenseSource.
++    public static boolean dispenseEquipment(BlockSource source, ItemStack dispensed) {
++        return dispenseEquipment((DispenseSource)source, dispensed);
+     }
+ }

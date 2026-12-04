@@ -1,5 +1,13 @@
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -13,6 +_,7 @@
+ import net.minecraft.world.WorldlyContainerHolder;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.EntitySelector;
++import net.minecraft.world.entity.item.ItemEntity;
+ import net.minecraft.world.entity.livingblock.LivingBlock;
+ import net.minecraft.world.entity.player.Inventory;
+ import net.minecraft.world.inventory.AbstractContainerMenu;
 @@ -82,6 +_,41 @@
          this.getItems().set(slot, itemStack);
          itemStack.limitSize(this.getMaxStackSize(itemStack));
@@ -87,6 +95,19 @@
          } else {
              boolean isBlocked = hopper.isGridAligned()
                  && blockState.isCollisionShapeFullBlock(level, blockPos)
+@@ -277,6 +_,12 @@
+         return changed;
+     }
+ 
++    // Neo: Backward compatibility for mods compiled against 26.1.2
++    // In 26.1.2 the item was an ItemEntity; 26w14a widened the parameter to LivingBlock, which ItemEntity extends.
++    public static boolean addItem(Container container, ItemEntity entity) {
++        return addItem(container, (LivingBlock)entity);
++    }
++
+     public static ItemStack addItem(@Nullable Container from, Container container, ItemStack itemStack, @Nullable Direction direction) {
+         if (container instanceof WorldlyContainer worldly && direction != null) {
+             int[] slots = worldly.getSlotsForFace(direction);
 @@ -354,6 +_,8 @@
          return level.getEntitiesOfClass(LivingBlock.class, aabb, EntitySelector.ENTITY_STILL_ALIVE);
      }
