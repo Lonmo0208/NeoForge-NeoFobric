@@ -1077,7 +1077,10 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * {@code ClassInfo} still saw the original flags.
      */
     static boolean applyDeferredMethodAccess(ClassNode node) {
-        var deferred = DEFERRED_METHOD_ACCESS.remove(node.name);
+        // Keep the record: a processor can be asked for the same class more than once (bytecode
+        // provider lookups, separate class layers). Removing it on the first pass left every later
+        // transform with the original visibility and no widening to restore.
+        var deferred = DEFERRED_METHOD_ACCESS.get(node.name);
         if (deferred == null) {
             return false;
         }
