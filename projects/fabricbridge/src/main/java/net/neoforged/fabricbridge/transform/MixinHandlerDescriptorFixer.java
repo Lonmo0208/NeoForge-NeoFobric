@@ -197,27 +197,27 @@ public final class MixinHandlerDescriptorFixer {
             return false;
         }
 
-        // Match every target parameter to a distinct handler slot holding the same type.
+        // Match every target parameter to a distinct handler position holding the same type.
         var taken = new boolean[handlerArgs.length];
-        var sourceSlot = new int[targetArgs.length];
-        Arrays.fill(sourceSlot, -1);
+        var sourcePosition = new int[targetArgs.length];
+        Arrays.fill(sourcePosition, -1);
         for (var t = 0; t < targetArgs.length; t++) {
             for (var h = 0; h < handlerArgs.length; h++) {
                 if (!taken[h] && handlerArgs[h].equals(targetArgs[t])) {
                     taken[h] = true;
-                    sourceSlot[t] = h;
+                    sourcePosition[t] = h;
                     break;
                 }
             }
-            if (sourceSlot[t] < 0) {
+            if (sourcePosition[t] < 0) {
                 // The handler does not declare this target parameter type at all: a genuine
                 // signature change, not a reordering. Leave it to Mixin.
                 return false;
             }
         }
 
-        // Any leftover handler slot inside the target's parameter range would make the meaning of a
-        // sugar parameter depend on a guess - refuse instead.
+        // Any leftover handler parameter inside the target's parameter range would make the meaning of
+        // a sugar parameter depend on a guess - refuse instead.
         for (var h = 0; h < targetArgs.length; h++) {
             if (!taken[h]) {
                 return false;
@@ -225,13 +225,13 @@ public final class MixinHandlerDescriptorFixer {
         }
 
         // The handler's parameter list must end up in the target's order, so each position takes the
-        // type that belongs there. sourceSlot[h] tells which handler position currently holds the
-        // type for target position h, i.e. it *is* the permutation to apply to the parameter list.
+        // type that belongs there. sourcePosition[h] tells which handler position currently holds the
+        // type for target position h.
         var newOrder = new Type[handlerArgs.length];
         var identity = true;
         for (var h = 0; h < targetArgs.length; h++) {
             newOrder[h] = targetArgs[h];
-            if (sourceSlot[h] != h) {
+            if (sourcePosition[h] != h) {
                 identity = false;
             }
         }
@@ -243,45 +243,77 @@ public final class MixinHandlerDescriptorFixer {
             return false;
         }
 
-        // The slots still hold what they were declared with, so the descriptor change alone would
-        // make every leading slot lie about its content. The body is written against slot numbers:
-        // the value that position h must expose currently lives in slot sourceSlot[h], so every
-        // access to that slot has to be renumbered to h.
-        var moves = new int[handlerArgs.length];
-        for (var h = 0; h < handlerArgs.length; h++) {
-            moves[h] = h;
-        }
-        for (var h = 0; h < targetArgs.length; h++) {
-            moves[sourceSlot[h]] = h;
-        }
-        var newDesc = Type.getMethodDescriptor(Type.getReturnType(handler.desc), newOrder);
-        if (!applySlotRenumbering(handler, moves, newDesc)) {
+        var oldDesc = handler.desc;
+        var newDesc = Type.getMethodDescriptor(Type.getReturnType(oldDesc), newOrder);
+        var oldSlots = slotTypesByIndex(handler.access, oldDesc);
+        var newSlots = slotTypesByIndex(handler.access, newDesc);
+        if (oldSlots.length != newSlots.length) {
+            // The reordering changes the total slot count. Locals after the parameters would move as
+            // well, and this pass only renumbers parameter slots.
             return false;
         }
-        var oldDesc = handler.desc;
+        for (var s = 0; s < oldSlots.length; s++) {
+            var from = oldSlots[s];
+            var to = newSlots[s];
+            if (from == null || to == null) {
+                continue;
+            }
+            if (from.getSize() != 1 || to.getSize() != 1) {
+                // A long/double occupies two slots; moving one would have to renumber both halves.
+                return false;
+            }
+        }
+
+        // The body addresses parameters by JVM slot, not by parameter index. Position 0 is the receiver
+        // for instance methods, and wide values advance the slot cursor by two.
+        var base = (handler.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+        var oldSlotOfPosition = new int[handlerArgs.length];
+        var newSlotOfPosition = new int[handlerArgs.length];
+        var slot = base;
+        for (var p = 0; p < handlerArgs.length; p++) {
+            oldSlotOfPosition[p] = slot;
+            slot += handlerArgs[p].getSize();
+        }
+        slot = base;
+        for (var p = 0; p < handlerArgs.length; p++) {
+            newSlotOfPosition[p] = slot;
+            slot += newOrder[p].getSize();
+        }
+
+        // moves is indexed by JVM slot: the value position h must expose sits in
+        // oldSlotOfPosition[sourcePosition[h]] before the rewrite and in newSlotOfPosition[h] after it.
+        var moves = new int[oldSlots.length];
+        for (var s = 0; s < moves.length; s++) {
+            moves[s] = s;
+        }
+        for (var h = 0; h < targetArgs.length; h++) {
+            moves[oldSlotOfPosition[sourcePosition[h]]] = newSlotOfPosition[h];
+        }
+
+        if (!applySlotRenumbering(handler, moves)) {
+            return false;
+        }
         handler.desc = newDesc;
         remapLocalVariableTypes(handler, oldDesc, newDesc);
         return true;
     }
 
     /**
-     * Renumbers the handler's variable accesses so that slot {@code h} holds the type the new
-     * descriptor declares for position {@code h}.
+     * Renumbers the handler's variable accesses so that each parameter value is read from the slot the
+     * new descriptor assigns to it.
      *
-     * <p>{@code moves[h]} is the slot that currently holds the value position {@code h} must expose.
-     * Because the handler body addresses its parameters by slot number, changing the descriptor
-     * without this pass would leave every affected slot lying about its content - exactly the state
-     * that makes the JVM reject the woven method.
+     * <p>{@code moves} is indexed by JVM slot, not by parameter index: {@code moves[s]} is the slot the
+     * value currently in slot {@code s} has to be read from after the rewrite. Because the handler body
+     * addresses its parameters by slot number, changing the descriptor without this pass would leave
+     * every affected slot lying about its content - exactly the state that makes the JVM reject the
+     * woven method. Slots after the parameters are identity-mapped and left alone.
      *
      * @return whether the body was renumbered ({@code false} when the move would be unsound)
      */
-    private static boolean applySlotRenumbering(MethodNode handler, int[] moves, String newDesc) {
-        var oldSlots = slotTypesByIndex(handler.access, handler.desc);
-        var newSlots = slotTypesByIndex(handler.access, newDesc);
-
+    private static boolean applySlotRenumbering(MethodNode handler, int[] moves) {
         var affected = false;
-        for (var h = 0; h < moves.length; h++) {
-            if (moves[h] != h) {
+        for (var s = 0; s < moves.length; s++) {
+            if (moves[s] != s) {
                 affected = true;
                 break;
             }
@@ -291,38 +323,14 @@ public final class MixinHandlerDescriptorFixer {
             return true;
         }
 
-        // Safety: a slot holding a wide value (long/double) or the receiver must never be moved, and
-        // a slot must keep the same category so the verifier keeps accepting it.
-        for (var h = 0; h < oldSlots.length; h++) {
-            var from = oldSlots[h];
-            var to = newSlots[h];
-            if (from == null || to == null) {
-                continue;
-            }
-            if (from.getSize() != to.getSize()) {
-                return false;
-            }
-            if (to.getSize() == 2) {
-                return false;
-            }
-        }
-
         for (var instruction : handler.instructions) {
             if (instruction instanceof VarInsnNode varInsn) {
                 if (varInsn.var >= 0 && varInsn.var < moves.length) {
-                    var from = oldSlots[varInsn.var];
-                    var to = newSlots[varInsn.var];
-                    if (from != null && to != null && from.getSize() == 1 && to.getSize() == 1) {
-                        varInsn.var = moves[varInsn.var];
-                    }
+                    varInsn.var = moves[varInsn.var];
                 }
             } else if (instruction instanceof IincInsnNode iinc) {
                 if (iinc.var >= 0 && iinc.var < moves.length) {
-                    var from = oldSlots[iinc.var];
-                    var to = newSlots[iinc.var];
-                    if (from != null && to != null && from.getSize() == 1 && to.getSize() == 1) {
-                        iinc.var = moves[iinc.var];
-                    }
+                    iinc.var = moves[iinc.var];
                 }
             }
         }
@@ -331,12 +339,16 @@ public final class MixinHandlerDescriptorFixer {
 
     /**
      * @return the type occupying each slot, indexed by slot number ({@code null} for the second half
-     *         of a wide value)
+     *         of a wide value). The array is sized by total slot width, not by argument count.
      */
     private static Type[] slotTypesByIndex(int access, String desc) {
         var args = Type.getArgumentTypes(desc);
         var isStatic = (access & Opcodes.ACC_STATIC) != 0;
-        var slots = new Type[Math.max(1, args.length + (isStatic ? 0 : 1))];
+        var slotCount = isStatic ? 0 : 1;
+        for (var arg : args) {
+            slotCount += arg.getSize();
+        }
+        var slots = new Type[Math.max(1, slotCount)];
         var slot = 0;
         if (!isStatic) {
             slots[slot++] = Type.getObjectType("java/lang/Object");
@@ -350,14 +362,18 @@ public final class MixinHandlerDescriptorFixer {
 
     /**
      * Keeps the debug {@code LocalVariableTable} consistent: slot numbers do not move, only the type
-     * each slot is declared with.
+     * each slot is declared with. {@code LocalVariableNode.index} is a JVM slot, so this has to use the
+     * slot-indexed view rather than parameter positions.
      */
     private static void remapLocalVariableTypes(MethodNode handler, String oldDesc, String newDesc) {
         if (handler.localVariables == null || handler.localVariables.isEmpty()) {
             return;
         }
-        var oldTypes = parameterSlotTypes(handler.access, oldDesc);
-        var newTypes = parameterSlotTypes(handler.access, newDesc);
+        var oldTypes = slotTypesByIndex(handler.access, oldDesc);
+        var newTypes = slotTypesByIndex(handler.access, newDesc);
+        if (oldTypes.length != newTypes.length) {
+            return;
+        }
         for (var local : handler.localVariables) {
             if (local.index < 0 || local.index >= oldTypes.length) {
                 continue;
@@ -368,23 +384,6 @@ public final class MixinHandlerDescriptorFixer {
                 local.desc = newType.getDescriptor();
             }
         }
-    }
-
-    /**
-     * @return the type occupying each parameter slot (index 0 is the receiver for instance methods)
-     */
-    private static Type[] parameterSlotTypes(int access, String desc) {
-        var args = Type.getArgumentTypes(desc);
-        var isStatic = (access & Opcodes.ACC_STATIC) != 0;
-        var types = new Type[args.length + (isStatic ? 0 : 1)];
-        var slot = 0;
-        if (!isStatic) {
-            types[slot++] = Type.getObjectType("java/lang/Object");
-        }
-        for (var arg : args) {
-            types[slot++] = arg;
-        }
-        return types;
     }
 
     /**
