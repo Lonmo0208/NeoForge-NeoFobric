@@ -40,8 +40,9 @@ public final class BridgeSelfCheck {
     private static final Logger LOGGER = LoggerFactory.getLogger(BridgeSelfCheck.class);
 
     /** label -> whether the listener fired (null = registration failed, the event holder was missing). */
-    private static final Map<String, Boolean> fired = new LinkedHashMap<>();
-    private static final List<String> unavailable = new ArrayList<>();
+    private static final Map<String, Boolean> fired = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Labels whose holder class is absent. Written at install time, read from the report thread. */
+    private static final List<String> unavailable = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private static volatile ClassLoader gameLoader;
     private static volatile boolean installed;

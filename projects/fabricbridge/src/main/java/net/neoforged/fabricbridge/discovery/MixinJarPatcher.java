@@ -7760,6 +7760,42 @@ public final class MixinJarPatcher {
     }
 
     /**
+     * Makes a class declared for the other environment fail at load, the way Fabric's loader refuses it.
+     *
+     * <p>Fabric's transformer throws {@code "Cannot load class X in environment type Y"} before the class
+     * is defined. The bridge cannot refuse at patch time - the class may never be loaded - so the class
+     * carries the same failure into the game: its initialiser is prepended with a throw. A class that is
+     * never referenced costs nothing, and a reference on the wrong side crashes with Fabric's message
+     * instead of failing later on a member that was stripped.
+     */
+    private static void makeUnloadable(ClassNode node, String environment, String entryName) {
+        var message = "Cannot load class " + node.name.replace('/', '.') + " in environment type "
+                + ("CLIENT".equals(environment) ? "SERVER" : "CLIENT");
+        MethodNode clinit = null;
+        for (var method : node.methods) {
+            if ("<clinit>".equals(method.name)) {
+                clinit = method;
+                break;
+            }
+        }
+        if (clinit == null) {
+            clinit = new MethodNode(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+            node.methods.add(clinit);
+        }
+        var thrower = new InsnList();
+        thrower.add(new TypeInsnNode(Opcodes.NEW, "java/lang/RuntimeException"));
+        thrower.add(new InsnNode(Opcodes.DUP));
+        thrower.add(new org.objectweb.asm.tree.LdcInsnNode(message));
+        thrower.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/RuntimeException", "<init>",
+                "(Ljava/lang/String;)V", false));
+        thrower.add(new InsnNode(Opcodes.ATHROW));
+        clinit.instructions.insert(thrower);
+        clinit.maxStack = Math.max(clinit.maxStack, 2);
+        LOGGER.info("[NeoFobric] {} is declared for the other environment - loading it now fails the way Fabric refuses it",
+                entryName.replace('/', '.'));
+    }
+
+    /**
      * Mirrors the Fabric loader's environment stripping (EnvironmentStrippingData + ClassStripper) for a
      * patched jar: members a mod declares for the other side are removed before the class reaches this
      * environment, exactly as the loader does at class-load time.
@@ -7781,6 +7817,16 @@ public final class MixinJarPatcher {
             new ClassReader(classBytes).accept(node, 0);
         } catch (Throwable t) {
             return null;
+        }
+        if (declaredForOtherEnvironment(node.visibleAnnotations, environment)
+                || declaredForOtherEnvironment(node.invisibleAnnotations, environment)) {
+            // Fabric refuses the class outright on the wrong side: FabricTransformer throws
+            // "Cannot load class X in environment type Y". The bridge cannot refuse at patch time -
+            // the class may never be loaded - so the class carries the same failure into the game and
+            // throws it from its initialiser the moment it is really used. Removing only its members,
+            // as before, left a hollow class that failed far away with NoSuchMethodError.
+            makeUnloadable(node, environment, entryName);
+            return writeClass(node);
         }
         var fields = new ArrayList<String>();
         var methods = new ArrayList<String>();

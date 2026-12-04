@@ -63,6 +63,12 @@ public final class ContinuityCompat {
         if (!CTM_MODEL_CLASS.equals(entryName)) {
             return null;
         }
+        // Without the helper in Continuity's jar the added override would resolve to a missing class at
+        // render time (NoClassDefFoundError from collectParts). Leaving the model as it was keeps the
+        // renderer working with the old path instead.
+        if (helperClass() == null) {
+            return null;
+        }
         ClassNode node;
         try {
             node = new ClassNode();
