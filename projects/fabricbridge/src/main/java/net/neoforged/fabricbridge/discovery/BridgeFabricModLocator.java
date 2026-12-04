@@ -144,7 +144,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                                 && !jarJarDeclared.contains(name)) {
                             continue;
                         }
-                        var bytes = zip.getInputStream(entry).readAllBytes();
+                        byte[] bytes;
+                        try (var in = zip.getInputStream(entry)) {
+                            bytes = in.readAllBytes();
+                        }
                         try (var nestedZip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
                             collectDeclaredMixinConfigsStream(nestedZip, configs);
                         } catch (IOException ignored) {
@@ -520,7 +523,9 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     context.addLocated(libraryJar);
                     LOGGER.info("[NeoFobric] Integrated {} into the Fabric game library for mixin support", libraryJar.getFileName());
                 } catch (Exception e) {
-                    LOGGER.error("[NeoFobric] Failed to integrate {} into the Fabric game library", libraryJar, e);
+                    // Without this jar in the game layer, every mixin into it silently does nothing.
+                    throw new RuntimeException(
+                            "NeoFobric failed to integrate " + libraryJar + " into the Fabric game library", e);
                 }
             }
         }
@@ -1900,11 +1905,16 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     if (entry.getName().equals("META-INF/neoforge.mods.toml")) {
                         out.write(relaxed.bytes());
                     } else if (entry.getName().endsWith(".class")) {
-                        var bytes = zip.getInputStream(entry).readAllBytes();
+                        byte[] bytes;
+                        try (var in = zip.getInputStream(entry)) {
+                            bytes = in.readAllBytes();
+                        }
                         out.write(net.neoforged.fabricbridge.compbridlnk.SodiumLoaderLayoutLink
                                 .retargetForFabricBuild(entry.getName(), bytes, loadedFabricIds));
                     } else {
-                        zip.getInputStream(entry).transferTo(out);
+                        try (var in = zip.getInputStream(entry)) {
+                            in.transferTo(out);
+                        }
                     }
                     out.closeEntry();
                 }
@@ -1989,10 +1999,14 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         continue;
                     }
                     if (entryName.startsWith("META-INF/jarjar/") && entryName.endsWith(".jar")) {
-                        innerBytes = zip.getInputStream(entry).readAllBytes();
+                        try (var in = zip.getInputStream(entry)) {
+                            innerBytes = in.readAllBytes();
+                        }
                         continue;
                     }
-                    outerEntries.put(entryName, zip.getInputStream(entry).readAllBytes());
+                    try (var in = zip.getInputStream(entry)) {
+                        outerEntries.put(entryName, in.readAllBytes());
+                    }
                 }
                 if (innerBytes == null) {
                     LOGGER.warn("[NeoFobric] The emitter gate found no nested code jar in {} - the original "
@@ -2459,8 +2473,22 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // the cache, so it still triggers a fresh extraction and a fresh realignment pass.
         if (!Files.exists(target)
                 || Files.getLastModifiedTime(parentPath).toMillis() > Files.getLastModifiedTime(target).toMillis()) {
-            // Defaults are CREATE + TRUNCATE_EXISTING + WRITE, i.e. a replace.
-            Files.write(target, nestedBytes);
+            // Write beside the target and move into place: a kill mid-write left a truncated cached jar
+            // whose fresh mtime made the check above skip re-extraction forever.
+            var temporary = Files.createTempFile(targetDir, fileName, ".tmp");
+            try {
+                Files.write(temporary, nestedBytes);
+                try {
+                    Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException
+                        | java.nio.file.FileAlreadyExistsException e) {
+                    Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException e) {
+                Files.deleteIfExists(temporary);
+                throw e;
+            }
         }
         return target;
     }
@@ -3335,7 +3363,17 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 var target = realignedJars.get(parent);
                 if (target == null) {
                     target = MixinJarPatcher.realignedPath(parent);
-                    Files.copy(parent, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    // Copy beside the destination and move into place, so a crash never leaves a
+                    // half-written parent jar where the cache stamp expects a complete one.
+                    var copy = target.resolveSibling(target.getFileName() + ".copying");
+                    Files.copy(parent, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    try {
+                        Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                    } catch (java.nio.file.AtomicMoveNotSupportedException
+                            | java.nio.file.FileAlreadyExistsException e) {
+                        Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
                 }
                 var replaced = replaceNestedEntries(target, replacements);
                 if (replaced > 0) {
@@ -3345,7 +3383,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                             target.getFileName());
                 }
             } catch (Exception e) {
-                LOGGER.warn("[NeoFobric] Could not carry the rewritten nested jars of {} along", parent, e);
+                // Continuing here loaded the parent with its original nested jars - every rewrite made
+                // for those mods silently missing, with the resulting failure far from this point.
+                throw new RuntimeException(
+                        "NeoFobric could not carry the rewritten nested jars of " + parent + " along", e);
             }
         }
         if (injected > 0) {
@@ -3398,12 +3439,20 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     Files.copy(patched, out);
                     replaced++;
                 } else if (!entry.isDirectory()) {
-                    zip.getInputStream(entry).transferTo(out);
+                    try (var in = zip.getInputStream(entry)) {
+                        in.transferTo(out);
+                    }
                 }
                 out.closeEntry();
             }
         }
-        Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try {
+            Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException
+                | java.nio.file.FileAlreadyExistsException e) {
+            Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
         return replaced;
     }
 

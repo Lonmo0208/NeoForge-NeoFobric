@@ -1381,11 +1381,15 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                                 | org.objectweb.asm.ClassReader.SKIP_FRAMES);
                 var methods = new java.util.HashSet<String>();
                 for (var method : probe.methods) {
-                    // "<init>" never comes from an interface, and a static initialiser is not a method
-                    // an implementor provides.
-                    if (!"<init>".equals(method.name) && !"<clinit>".equals(method.name)) {
-                        methods.add(method.name + method.desc);
+                    // "<init>" never comes from an interface, and a static initialiser, a static interface
+                    // method or a private interface method is not a method an implementor provides. The
+                    // previous check only dropped <init>/<clinit>, so a static interface method could be
+                    // synthesised as an instance method on every implementor.
+                    if ("<init>".equals(method.name) || "<clinit>".equals(method.name)
+                            || (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0) {
+                        continue;
                     }
+                    methods.add(method.name + method.desc);
                 }
                 return Set.copyOf(methods);
             } catch (Throwable t) {
@@ -1412,7 +1416,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         method.localVariables = null;
         method.instructions.add(body);
         method.maxStack = 0;
-        method.maxLocals = 1 + org.objectweb.asm.Type.getArgumentTypes(method.desc).length;
+        method.maxLocals = parameterSlotCount(method.access, method.desc);
         LOGGER.info("[NeoFobric] Suppressed {}{} so Fabric stops sending its own channel packet",
                 node.name.replace('/', '.'), method.desc);
         return true;
@@ -1529,8 +1533,17 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         }
         synthetic.instructions = body;
         synthetic.maxStack = 2;
-        synthetic.maxLocals = 1 + org.objectweb.asm.Type.getArgumentTypes(method.desc).length;
+        synthetic.maxLocals = parameterSlotCount(Opcodes.ACC_PUBLIC, method.desc);
         return synthetic;
+    }
+
+    /** {@return the JVM slot count the parameters occupy, including the receiver for instance methods} */
+    private static int parameterSlotCount(int access, String desc) {
+        var slots = (access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+        for (var arg : org.objectweb.asm.Type.getArgumentTypes(desc)) {
+            slots += arg.getSize();
+        }
+        return slots;
     }
 
     private static MethodNode accessorGetter(String owner, String methodName, String methodDesc,
@@ -1543,7 +1556,8 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         body.add(new FieldInsnNode(Opcodes.GETFIELD, owner, fieldName, fieldDesc));
         body.add(new InsnNode(returnOpcode(fieldDesc)));
         node.instructions = body;
-        node.maxStack = 1;
+        // A long/double getter pushes two stack slots; a fixed maxStack of 1 fails verification for it.
+        node.maxStack = Math.max(1, org.objectweb.asm.Type.getType(fieldDesc).getSize());
         node.maxLocals = 1;
         return node;
     }

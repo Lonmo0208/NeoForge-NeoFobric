@@ -58,7 +58,18 @@ public final class ModernfixMixinGuard {
             var active = false;
             for (int i = 0; i < linesOut.size(); i++) {
                 var trimmed = linesOut.get(i).stripLeading();
-                if (trimmed.startsWith(OPTION) && !trimmed.startsWith("#")) {
+                if (trimmed.startsWith("#")) {
+                    continue;
+                }
+                // Match the key, not a prefix: mixin.perf.attribute_supplier_dedup_extra is a
+                // different option and must not be rewritten to this one.
+                var separator = trimmed.indexOf('=');
+                var colon = trimmed.indexOf(':');
+                if (separator < 0 || (colon >= 0 && colon < separator)) {
+                    separator = colon;
+                }
+                var key = separator < 0 ? trimmed.strip() : trimmed.substring(0, separator).strip();
+                if (OPTION.equals(key)) {
                     active = true;
                     if (!trimmed.equals(OPTION + "=false")) {
                         linesOut.set(i, OPTION + "=false");

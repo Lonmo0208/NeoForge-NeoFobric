@@ -272,6 +272,25 @@ public final class FabricModJsonParser {
         var common = new ArrayList<String>();
         var client = new ArrayList<String>();
         var server = new ArrayList<String>();
+        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+            // The loader's legacy shape: {"common": [...], "client": [...], "server": [...]}. Calling
+            // beginArray() on it threw and the parse catch discarded the whole fabric.mod.json.
+            reader.beginObject();
+            while (reader.hasNext()) {
+                switch (reader.nextName()) {
+                    case "common" -> common.addAll(readStringArray(reader));
+                    case "client" -> client.addAll(readStringArray(reader));
+                    case "server" -> server.addAll(readStringArray(reader));
+                    default -> reader.skipValue();
+                }
+            }
+            reader.endObject();
+            return new MixinEntries(List.copyOf(common), List.copyOf(client), List.copyOf(server));
+        }
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue();
+            return new MixinEntries(List.of(), List.of(), List.of());
+        }
         reader.beginArray();
         while (reader.hasNext()) {
             switch (reader.peek()) {

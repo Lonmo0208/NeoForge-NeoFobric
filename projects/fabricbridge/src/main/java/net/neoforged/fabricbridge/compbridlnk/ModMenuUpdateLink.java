@@ -216,7 +216,12 @@ public final class ModMenuUpdateLink {
             body.put("hashes", new java.util.ArrayList<>(hashesByHash.keySet()));
             body.put("algorithm", "sha1");
             body.put("loaders", java.util.List.of("fabric", "quilt"));
-            body.put("game_versions", java.util.List.of(minecraftVersion()));
+            var minecraftVersion = minecraftVersion();
+            if (minecraftVersion != null) {
+                // Omit the filter when the running version cannot be determined; a hardcoded version
+                // filtered out every current release.
+                body.put("game_versions", java.util.List.of(minecraftVersion));
+            }
             body.put("version_types", java.util.List.of("release", "beta", "alpha"));
 
             var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://api.modrinth.com/v2/version_files/update"))
@@ -301,14 +306,22 @@ public final class ModMenuUpdateLink {
         }
     }
 
-    /** {@return the running Minecraft version as Modrinth names it} */
+    /** {@return the running Minecraft version as Modrinth names it, or {@code null} when unknown} */
     private static String minecraftVersion() {
+        try {
+            var versionInfo = net.neoforged.fml.loading.FMLLoader.getCurrent().getVersionInfo();
+            if (versionInfo != null && versionInfo.mcVersion() != null) {
+                return versionInfo.mcVersion();
+            }
+        } catch (Throwable ignored) {
+            // Fall through to the game class; this class may run on a loader that cannot see FML.
+        }
         try {
             var sharedConstants = Class.forName("net.minecraft.SharedConstants");
             var version = sharedConstants.getMethod("getCurrentVersion").invoke(null);
             return String.valueOf(version.getClass().getMethod("name").invoke(version));
         } catch (Throwable t) {
-            return "26.2";
+            return null;
         }
     }
 

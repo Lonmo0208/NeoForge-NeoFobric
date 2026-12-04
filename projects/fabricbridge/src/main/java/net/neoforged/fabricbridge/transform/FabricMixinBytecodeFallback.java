@@ -42,7 +42,9 @@ import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
 public final class FabricMixinBytecodeFallback implements IClassBytecodeProvider {
     private static final Logger LOGGER = LoggerFactory.getLogger(FabricMixinBytecodeFallback.class);
 
-    private static final Map<String, ZipFile> OPEN_JARS = new LinkedHashMap<>();
+    // Class loading can run on several threads (c2me workers, parallel mixin prep); the closed-jar
+    // recovery removes entries outside open()'s monitor, and a plain LinkedHashMap corrupts there.
+    private static final Map<String, ZipFile> OPEN_JARS = new java.util.concurrent.ConcurrentHashMap<>();
     private static boolean installed;
 
     private final IClassBytecodeProvider delegate;
