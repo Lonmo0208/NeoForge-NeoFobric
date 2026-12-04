@@ -2626,6 +2626,12 @@ public final class MixinJarPatcher {
                     shiftParameterAnnotations(handler.visibleParameterAnnotations, cirIndex, missing.length);
             handler.invisibleParameterAnnotations =
                     shiftParameterAnnotations(handler.invisibleParameterAnnotations, cirIndex, missing.length);
+            if (handler.visibleAnnotableParameterCount > 0 && handler.visibleParameterAnnotations != null) {
+                handler.visibleAnnotableParameterCount = handler.visibleParameterAnnotations.length;
+            }
+            if (handler.invisibleAnnotableParameterCount > 0 && handler.invisibleParameterAnnotations != null) {
+                handler.invisibleAnnotableParameterCount = handler.invisibleParameterAnnotations.length;
+            }
             if (handler.parameters != null) {
                 for (var i = 0; i < missing.length; i++) {
                     handler.parameters.add(cirIndex, new org.objectweb.asm.tree.ParameterNode(null, 0));
@@ -5157,6 +5163,16 @@ public final class MixinJarPatcher {
         var count = Type.getArgumentTypes(method.desc).length;
         method.visibleParameterAnnotations = pad(method.visibleParameterAnnotations, count);
         method.invisibleParameterAnnotations = pad(method.invisibleParameterAnnotations, count);
+        // The class file also records how many parameters its annotation tables cover
+        // (num_parameters). A table rewritten under the stale count is written back truncated,
+        // which drops trailing MixinExtras sugar annotations and makes MixinExtras reject the
+        // handler as "non-trailing sugared parameters".
+        if (method.visibleAnnotableParameterCount > 0 && method.visibleParameterAnnotations != null) {
+            method.visibleAnnotableParameterCount = method.visibleParameterAnnotations.length;
+        }
+        if (method.invisibleAnnotableParameterCount > 0 && method.invisibleParameterAnnotations != null) {
+            method.invisibleAnnotableParameterCount = method.invisibleParameterAnnotations.length;
+        }
     }
 
     /**
@@ -5168,6 +5184,16 @@ public final class MixinJarPatcher {
                 remapParameterAnnotations(method.visibleParameterAnnotations, source, count);
         method.invisibleParameterAnnotations =
                 remapParameterAnnotations(method.invisibleParameterAnnotations, source, count);
+        // The class file also records how many parameters its annotation tables cover
+        // (num_parameters). A table rewritten under the stale count is written back truncated,
+        // which drops trailing MixinExtras sugar annotations and makes MixinExtras reject the
+        // handler as "non-trailing sugared parameters".
+        if (method.visibleAnnotableParameterCount > 0 && method.visibleParameterAnnotations != null) {
+            method.visibleAnnotableParameterCount = method.visibleParameterAnnotations.length;
+        }
+        if (method.invisibleAnnotableParameterCount > 0 && method.invisibleParameterAnnotations != null) {
+            method.invisibleAnnotableParameterCount = method.invisibleParameterAnnotations.length;
+        }
         if (method.parameters != null) {
             var remapped = new java.util.ArrayList<org.objectweb.asm.tree.ParameterNode>(count);
             for (var i = 0; i < count; i++) {
