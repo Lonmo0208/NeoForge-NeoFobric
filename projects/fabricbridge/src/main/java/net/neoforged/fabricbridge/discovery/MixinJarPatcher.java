@@ -6712,6 +6712,8 @@ public final class MixinJarPatcher {
                                 + " its snippet wrapper could not be widened to this base's"
                                 + " RenderPipeline.Snippet shape; custom FabricRenderPipeline construction"
                                 + " is unavailable for this jar");
+                    }
+                }
                 // TEMPORARY DIAGNOSTIC (not for release): -Dneofobric.debugDropNoxesiumMixins=entry,entry
                 // strips listed mixin entries from the noxesium and adventure mixin configs so the
                 // chunk-load stall can be bisected to a single mixin. Runs before the client/server
