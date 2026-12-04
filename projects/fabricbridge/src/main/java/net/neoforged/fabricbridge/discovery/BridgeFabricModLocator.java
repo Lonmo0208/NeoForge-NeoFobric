@@ -599,6 +599,11 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 MixinJarPatcher.noteModSet(fabricPaths);
                 var patchingStarted = System.nanoTime();
                 var patchedJars = new java.util.concurrent.ConcurrentHashMap<Path, Path>();
+                // A jar whose patch failed must not be loaded in its original shape: the handlers that
+                // needed realigning stay broken and the game dies later, far away from the cause. Collect
+                // the failures and abort the launch after every jar has been attempted, with the real
+                // stack trace in the report.
+                var patchFailures = new java.util.concurrent.ConcurrentLinkedQueue<Throwable>();
                 // The jars are independent of each other (the accessor collisions were planned across all of
                 // them before this), and patching one is pure bytecode work on that jar, so they go through
                 // every core. One jar at a time left eleven of this machine's twelve cores idle during the
@@ -614,12 +619,19 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         LOGGER.info("[NeoFobric] Patched {} in {} ms", path.getFileName(),
                                 (System.nanoTime() - jarStarted) / 1_000_000L);
                     } catch (Throwable t) {
+                        patchFailures.add(t);
                         LOGGER.error("[NeoFobric] Failed to patch {}", path.getFileName(), t);
                     }
                 });
                 LOGGER.info("[NeoFobric] Patched {} Fabric jar(s) in {} ms wall clock on {} threads",
                         fabricPaths.size(), (System.nanoTime() - patchingStarted) / 1_000_000L,
                         Runtime.getRuntime().availableProcessors());
+                if (!patchFailures.isEmpty()) {
+                    var first = patchFailures.peek();
+                    throw new RuntimeException("NeoFobric could not patch " + patchFailures.size()
+                            + " Fabric jar(s); refusing to load them in their unpatched shape, where a"
+                            + " handler realignment the mod needs is missing", first);
+                }
                 realigned = patchedJars.size();
                 // A patched nested jar has to travel inside its parent as well: fabric-loader unpacks the
                 // copies it finds in the parent jar, so a nested mod whose classes were rewritten would
