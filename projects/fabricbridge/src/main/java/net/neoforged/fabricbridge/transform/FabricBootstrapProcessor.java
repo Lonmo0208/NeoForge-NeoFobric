@@ -183,6 +183,13 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         if (changed) {
             context.audit("neofobric.fabric_bootstrap", "injected fabric bridge hooks");
         }
+        // injectBootstrapFreeze adds two new branch targets to BuiltInRegistries.bootStrap and does not
+        // write stack map frames for them; without recomputation the class only verifies when another
+        // processor happens to request frames too. The other injections in this processor are
+        // straight-line.
+        if (changed && BUILT_IN_REGISTRIES_CLASS.equals(node.name)) {
+            return ComputeFlags.COMPUTE_FRAMES;
+        }
         return changed ? ComputeFlags.SIMPLE_REWRITE : ComputeFlags.NO_REWRITE;
     }
 
@@ -706,6 +713,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
 
             var select = processorClass.getDeclaredMethod("select", environmentClass);
             select.setAccessible(true);
+            var pendingBefore = Mixins.getConfigs().size();
             select.invoke(processor, environment);
             forcedPreparationFailures = 0;
             var pending = Mixins.getConfigs().size();
@@ -713,6 +721,11 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 mixinPrepared = true;
                 LOGGER.info("[NeoFobric] Made Mixin prepare the Fabric mixin configs before the game started");
             } else {
+                if (pending == pendingBefore) {
+                    // The old comparison read the same map twice and was always true, so every retry
+                    // claimed "kept N pending" at INFO.
+                    LOGGER.info("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending after select", pending);
+                }
                 LOGGER.debug("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending, will retry", pending);
             }
         } catch (Throwable t) {
@@ -988,23 +1001,30 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         var insertBefore = insertionPoint != null;
 
         if (insertionPoint == null) {
-            insertBefore = false;
+            // In front of the Options constructor, not after it: Fabric's key mapping API refuses to
+            // register once the options are initialised (see the method javadoc).
+            insertBefore = true;
             insertionPoint = findBeforeOptionsConstruction(target);
             anchor = "before-options";
         }
         if (insertionPoint == null) {
+            insertBefore = false;
             insertionPoint = findFieldAssignment(target, "options");
             anchor = "options-field";
         }
         if (insertionPoint == null) {
+            insertBefore = false;
             insertionPoint = findFieldAssignment(target, "window");
             anchor = "window-field";
         }
         if (insertionPoint == null) {
+            // Before the final RETURN; inserting after it puts the hand-off on unreachable code.
+            insertBefore = true;
             insertionPoint = lastReturn(target);
             anchor = "constructor-end";
         }
         if (insertionPoint == null) {
+            insertBefore = false;
             insertionPoint = findBackendLibraryLogInsn(target);
             anchor = "backend-library-log";
         }

@@ -100,12 +100,17 @@ public final class OwoCompat {
         if (!resolved) {
             synchronized (OwoCompat.class) {
                 if (!resolved) {
-                    mixinMethods = readMixinMethods();
-                    resolved = true;
+                    var found = readMixinMethods();
+                    if (found != null) {
+                        // Cache only a successful read: caching an empty list after a transient jar
+                        // failure disabled the CompoundTag patch for the whole run.
+                        mixinMethods = found;
+                        resolved = true;
+                    }
                 }
             }
         }
-        return mixinMethods;
+        return mixinMethods == null ? List.of() : mixinMethods;
     }
 
     private static List<MethodNode> readMixinMethods() {
@@ -130,8 +135,10 @@ public final class OwoCompat {
                 return List.copyOf(methods);
             } catch (Throwable t) {
                 LOGGER.debug("[NeoFobric] Could not read owo's CompoundTagMixin from {}", entry.getKey(), t);
+                // A read failure is retryable; null keeps mixinMethods() from caching the empty result.
+                return null;
             }
         }
-        return List.of();
+        return null;
     }
 }
