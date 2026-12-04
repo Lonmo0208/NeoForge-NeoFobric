@@ -1079,10 +1079,12 @@ public final class FabricBridgeHooks {
         if (fabricWindow == null) {
             return;
         }
-        pendingFabricWindow = null;
+        // Keep the window until the freeze succeeded: clearing it first made a freeze failure permanent
+        // (the tick safety net had nothing left to retry) and left the registries open.
         try {
             dropUnregisteredIntrusiveHolders();
             fabricWindow.freeze().run();
+            pendingFabricWindow = null;
             LOGGER.info("[NeoFobric] Registries frozen after the second bootstrap");
         } catch (Throwable t) {
             LOGGER.error("[NeoFobric] Failed to freeze the registries after the second bootstrap", t);
@@ -1100,8 +1102,8 @@ public final class FabricBridgeHooks {
 
         try {
             FabricLoaderImpl.INSTANCE.setGameInstance(gameInstance);
-        } catch (IllegalStateException e) {
-            // Already set; harmless.
+        } catch (IllegalStateException | UnsupportedOperationException e) {
+            // Already set (fabric-loader throws UnsupportedOperationException for that case); harmless.
             LOGGER.debug("[NeoFobric] Game instance was already set", e);
         } catch (Throwable t) {
             LOGGER.error("[NeoFobric] Failed to set the server game instance on Fabric Loader", t);
@@ -1638,13 +1640,16 @@ public final class FabricBridgeHooks {
             }
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
             var callbackInfo = Class.forName("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", false, loader);
-            var callback = callbackInfo.getConstructor(String.class, boolean.class).newInstance("bootstrap", false);
             for (var handler : handlers) {
                 try {
+                    // A fresh CallbackInfo per handler, carrying the @Inject cancellable flag: a shared
+                    // non-cancellable instance makes a handler's ci.cancel() throw CancellationException.
+                    var callback = callbackInfo.getConstructor(String.class, boolean.class)
+                            .newInstance("bootstrap", handler.cancellable());
                     // Static method: the receiver is null, and the handler's own parameters follow it.
-                    handler.invoke(null, contentTypes, callback);
+                    handler.method().invoke(null, contentTypes, callback);
                 } catch (Throwable t) {
-                    LOGGER.error("[NeoFobric] Failed to replay {} for the component types", handler, t);
+                    LOGGER.error("[NeoFobric] Failed to replay {} for the component types", handler.method(), t);
                 }
             }
             if (LOGGER.isInfoEnabled()) {
@@ -1659,7 +1664,8 @@ public final class FabricBridgeHooks {
 
     /** The bridge's own loader for the mixin classes it defines, so its classes never go through Mixin. */
     private static volatile ClassLoader replayLoader;
-    private static volatile java.util.List<java.lang.reflect.Method> replayedHandlers;
+    private static volatile java.util.List<ComponentHandler> replayedHandlers;
+    private record ComponentHandler(java.lang.reflect.Method method, boolean cancellable) {}
 
     /** {@return the type ids the mapper currently holds, for logging} */
     private static java.util.List<String> componentTypeIds(Object contentTypes) {
@@ -1677,12 +1683,12 @@ public final class FabricBridgeHooks {
      * {@return the {@code @Inject} handlers Fabric mods declare for
      * {@code ComponentSerialization#bootstrap}, ready to be invoked with that method's own arguments}
      */
-    private static java.util.List<java.lang.reflect.Method> fabricComponentHandlers() {
+    private static java.util.List<ComponentHandler> fabricComponentHandlers() {
         var cached = replayedHandlers;
         if (cached != null) {
             return cached;
         }
-        var found = new java.util.ArrayList<java.lang.reflect.Method>();
+        var found = new java.util.ArrayList<ComponentHandler>();
         var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
         var client = net.neoforged.fml.loading.FMLEnvironment.getDist() == net.neoforged.api.distmarker.Dist.CLIENT;
         for (var entry : net.neoforged.fabricbridge.discovery.FabricJarRegistry.getEntries().entrySet()) {
@@ -1728,13 +1734,14 @@ public final class FabricBridgeHooks {
      * {@code ComponentSerialization#bootstrap}, defined in the bridge's own loader.
      */
     private static void collectComponentHandlers(byte[] mixinBytes, String classPath, ClassLoader modsLoader,
-            java.util.List<java.lang.reflect.Method> found) {
+            java.util.List<ComponentHandler> found) {
         var node = new org.objectweb.asm.tree.ClassNode();
         new org.objectweb.asm.ClassReader(mixinBytes).accept(node, 0);
         if (!targetsComponentSerialization(node)) {
             return;
         }
         var handlers = new java.util.ArrayList<org.objectweb.asm.tree.MethodNode>();
+        var cancellable = new java.util.HashMap<org.objectweb.asm.tree.MethodNode, Boolean>();
         for (var method : node.methods) {
             var inject = annotation(method.invisibleAnnotations, "Lorg/spongepowered/asm/mixin/injection/Inject;");
             if (inject == null && (inject = annotation(method.visibleAnnotations,
@@ -1744,6 +1751,7 @@ public final class FabricBridgeHooks {
             var target = annotationValue(inject, "method");
             if (target != null && target.startsWith("bootstrap(")) {
                 handlers.add(method);
+                cancellable.put(method, annotationBoolean(inject, "cancellable"));
             }
         }
         if (handlers.isEmpty()) {
@@ -1761,7 +1769,7 @@ public final class FabricBridgeHooks {
                 try {
                     var candidate = defined.getDeclaredMethod(method.name, mapperType, callbackType);
                     candidate.setAccessible(true);
-                    found.add(candidate);
+                    found.add(new ComponentHandler(candidate, Boolean.TRUE.equals(cancellable.get(method))));
                 } catch (NoSuchMethodException e) {
                     LOGGER.warn("[NeoFobric] {} does not carry the handler Mixin would call ({}), skipping it",
                             classPath, method.name);
@@ -1815,6 +1823,19 @@ public final class FabricBridgeHooks {
             }
         }
         return null;
+    }
+
+    /** {@return the boolean element {@code key} of the annotation, or {@code false} when absent} */
+    private static boolean annotationBoolean(org.objectweb.asm.tree.AnnotationNode annotation, String key) {
+        if (annotation.values == null) {
+            return false;
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (key.equals(annotation.values.get(i))) {
+                return Boolean.TRUE.equals(annotation.values.get(i + 1));
+            }
+        }
+        return false;
     }
 
     /**

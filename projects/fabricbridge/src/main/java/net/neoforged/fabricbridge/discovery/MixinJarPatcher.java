@@ -308,9 +308,12 @@ public final class MixinJarPatcher {
                 // The default body lives in the interface, so `this` is typed as the interface - the
                 // call to the screen needs the cast spelled out or the verifier rejects it.
                 method.instructions.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.CHECKCAST, CREATIVE_TAB_SCREEN_OWNER));
-                for (var i = 0; i < argumentTypes.length; i++) {
-                    method.instructions.add(new VarInsnNode(argumentTypes[i].getOpcode(Opcodes.ILOAD), 1 + i));
-                    stack += argumentTypes[i].getSize();
+                // Slot, not parameter index: wide (long/double) parameters advance the cursor by two.
+                var slot = 1;
+                for (var argumentType : argumentTypes) {
+                    method.instructions.add(new VarInsnNode(argumentType.getOpcode(Opcodes.ILOAD), slot));
+                    slot += argumentType.getSize();
+                    stack += argumentType.getSize();
                 }
                 method.instructions.add(new MethodInsnNode(
                         Opcodes.INVOKEVIRTUAL, CREATIVE_TAB_SCREEN_OWNER, targetName, targetDesc, false));
@@ -380,10 +383,26 @@ public final class MixinJarPatcher {
                 method.visibleLocalVariableAnnotations = null;
                 method.invisibleLocalVariableAnnotations = null;
 
+                // The hook descriptor is all-Object, so a primitive parameter would be both loaded
+                // with the wrong opcode and passed where a reference is expected.
+                var allReferences = true;
+                var isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
+                var slotCursor = isStatic ? 0 : 1;
+                for (var argumentType : argumentTypes) {
+                    if (argumentType.getSort() < Type.ARRAY) {
+                        allReferences = false;
+                    }
+                    slotCursor += argumentType.getSize();
+                }
+                if (!allReferences) {
+                    continue;
+                }
                 var stack = 0;
-                for (var i = 0; i < argumentTypes.length; i++) {
-                    method.instructions.add(new VarInsnNode(argumentTypes[i].getOpcode(Opcodes.ILOAD), i));
-                    stack += argumentTypes[i].getSize();
+                var slot = isStatic ? 0 : 1;
+                for (var argumentType : argumentTypes) {
+                    method.instructions.add(new VarInsnNode(argumentType.getOpcode(Opcodes.ILOAD), slot));
+                    slot += argumentType.getSize();
+                    stack += argumentType.getSize();
                 }
                 // The hooks answer in Object so the bridge can compile without the game and Fabric API on
                 // its classpath; the verifier needs the cast back to Fabric's type spelled out.
@@ -392,7 +411,7 @@ public final class MixinJarPatcher {
                 method.instructions.add(new TypeInsnNode(Opcodes.CHECKCAST, returnType.getInternalName()));
                 method.instructions.add(new InsnNode(returnType.getOpcode(Opcodes.IRETURN)));
                 method.maxStack = Math.max(stack + 1, returnType.getSize());
-                method.maxLocals = java.util.Arrays.stream(argumentTypes).mapToInt(Type::getSize).sum();
+                method.maxLocals = slotCursor;
                 changed = true;
             }
             if (!changed) {
@@ -457,7 +476,7 @@ public final class MixinJarPatcher {
             try {
                 var platformBytes = resolver.platformClassBytes(internalName);
                 if (platformBytes != null && platformBytes.length > 0
-                        && extendsBeyondPlatform(platformBytes, zip.getInputStream(entry).readAllBytes())) {
+                        && extendsBeyondPlatform(platformBytes, readEntry(zip, entry))) {
                     plan.put(internalName, SHADED_PREFIX + internalName);
                 }
             } catch (Throwable t) {
@@ -1588,8 +1607,8 @@ public final class MixinJarPatcher {
             "Lorg/spongepowered/asm/mixin/injection/ModifyConstant;",
             "Lorg/spongepowered/asm/mixin/injection/ModifyVariable;",
             "Lorg/spongepowered/asm/mixin/injection/Redirect;",
-            "Lcom/llamalad7/mixinextras/injector/WrapOperation;",
-            "Lcom/llamalad7/mixinextras/injector/WrapWithCondition;");
+            "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;",
+            "Lcom/llamalad7/mixinextras/injector/wrapwithcondition/WrapWithCondition;");
 
     /**
      * Points references to a mod's loader-specific classes at the build that will actually load.
@@ -1851,7 +1870,7 @@ public final class MixinJarPatcher {
         if (!changed) {
             return null;
         }
-        var writer = new ClassWriter(0);
+        var writer = frameWriter();
         node.accept(writer);
         return writer.toByteArray();
     }
@@ -2229,7 +2248,10 @@ public final class MixinJarPatcher {
         for (var targetInternalName : targets) {
             var bytes = resolver.apply(targetInternalName);
             if (bytes == null || bytes.length == 0) {
-                continue;
+                // The documented rule fails closed: a target the resolver cannot see may well have a
+                // return at this ordinal at runtime. Deciding from the other targets lifted a RETURN
+                // ordinal to TAIL on partial evidence.
+                return false;
             }
             ClassNode target;
             try {
@@ -2330,7 +2352,7 @@ public final class MixinJarPatcher {
             if (lists == null) {
                 continue;
             }
-            for (var i = cirIndex + 1; i < lists.length && i < cirIndex + 9; i++) {
+            for (var i = cirIndex + 1; i < lists.length; i++) {
                 var list = lists[i];
                 if (list == null) {
                     continue;
@@ -2433,7 +2455,7 @@ public final class MixinJarPatcher {
             // generated into fabric-model-loading-api-v1's realigned jar). Sugar whose type is a plain class or
             // an array needs none of that - its erasure is the whole type - so those widen like any other
             // handler, with the sugar annotation index shifted along.
-            if (hasTrailingSugar(handler, cirIndex)) {
+            if (hasGenericTrailingSugar(handler, cirIndex)) {
                 continue;
             }
 
@@ -2496,6 +2518,11 @@ public final class MixinJarPatcher {
             }
 
             var targetArgs = Type.getArgumentTypes(longerTarget.desc);
+            if (targetArgs.length < prefix.length) {
+                // The bare-name branch guards this; the descriptor branch could name a method with
+                // fewer arguments and the subtraction below would throw NegativeArraySizeException.
+                continue;
+            }
             var missing = new Type[targetArgs.length - prefix.length];
             System.arraycopy(targetArgs, prefix.length, missing, 0, missing.length);
             var sugar = new Type[args.length - cirIndex - 1];
@@ -2976,7 +3003,10 @@ public final class MixinJarPatcher {
             return null;
         }
         LOGGER.info("[NeoFobric] Pointed Fabric's item damage hook at the overload NeoForge routes damage through");
-        return writeClass(node);
+        // The parameter type changed; existing StackMapTable frames still name the old type.
+        var writer = frameWriter();
+        node.accept(writer);
+        return writer.toByteArray();
     }
 
     /** Rewrites one reference parameter type of a mixin handler, descriptor and debug info together. */
@@ -3331,8 +3361,25 @@ public final class MixinJarPatcher {
         for (var type : handlerArgs) {
             oldSlotCount += type.getSize();
         }
+        // Refuse a rewrite that changes the total argument width: the handler's own locals sit right
+        // after the parameters and would have to move by the delta, which this pass does not do. The
+        // descriptor fixer refuses the same shape for the same reason.
+        var newSlotCount = handlerStatic ? 0 : 1;
+        for (var i = 0; i < callSideLength; i++) {
+            newSlotCount += handlerArgs[i].getSize();
+        }
+        for (var type : hostParams) {
+            newSlotCount += type.getSize();
+        }
+        if (newSlotCount != oldSlotCount) {
+            return false;
+        }
         var moves = new int[oldSlotCount]; // slot -> new slot; -1 = dropped
         java.util.Arrays.fill(moves, -1);
+        if (!handlerStatic) {
+            // The receiver's LVT entry must survive the remap; leaving moves[0] = -1 deleted it.
+            moves[0] = 0;
+        }
         // Which old argument each new argument keeps its (generic) signature entry from; -1 is brand-new.
         var readable = true;
         var slot = handlerStatic ? 0 : 1;
@@ -3402,6 +3449,10 @@ public final class MixinJarPatcher {
             handler.signature = rebuilt;
         }
         handler.desc = newDesc;
+        // Move each annotation to the parameter that now carries its old value, not merely pad the
+        // arrays: the captured region is rewritten by type, so a fixed index would attach @Local/@Share
+        // sugar to whatever host parameter happens to sit there. Independent of the LocalVariableTable.
+        remapParameterAnnotations(handler, sigSource, newArgs.length);
         if (handler.localVariables != null) {
             var it = handler.localVariables.iterator();
             while (it.hasNext()) {
@@ -3979,14 +4030,19 @@ public final class MixinJarPatcher {
     private static java.util.List<String> declaredHostParams(org.objectweb.asm.tree.MethodNode handler,
             String anchor, boolean callSide, String injection) {
         var types = parametersFor(handler);
+        // Value-modifying injectors hand the modified value in as the FIRST parameter (the fixer's
+        // long-standing note); only the call-side wrappers put the call's receiver and arguments first.
+        // The old code assumed the value was last and used the wrapper width for ModifyExpressionValue/
+        // ModifyReceiver/ModifyArgs, so it dropped a real host parameter or skipped host parameters.
+        var valueFirst = VALUE_MODIFYING_INJECTIONS.contains(injection);
         var skip = 0;
-        if (callSide) {
+        if (valueFirst) {
+            skip = 1;
+        } else if (callSide) {
             var wanted = parseAnchorMember(anchor);
             skip = 1 + (wanted == null || wanted.desc() == null ? 0 : countParameters(wanted.desc()));
         }
-        // A value modifier's last parameter is the value it modifies (see VALUE_MODIFYING_INJECTIONS): the
-        // parameters in front of it are the host arguments this check is about.
-        var end = VALUE_MODIFYING_INJECTIONS.contains(injection) ? types.size() - 1 : types.size();
+        var end = types.size();
         var out = new java.util.ArrayList<String>();
         for (var index = skip; index < end; index++) {
             var type = types.get(index);
@@ -4616,6 +4672,22 @@ public final class MixinJarPatcher {
             var missing = new Type[wrappedArgs.length - prefix.length];
             System.arraycopy(wrappedArgs, prefix.length, missing, 0, missing.length);
 
+            // The pass widens the descriptor for the whole handler but can grow only one argument
+            // array; a handler with several Operation.call sites would keep the others at the old
+            // arity and throw inside MixinExtras. Leave such a handler alone.
+            var operationCalls = 0;
+            for (var insn : handler.instructions) {
+                if (insn instanceof MethodInsnNode call && OPERATION_OWNER.equals(call.owner)
+                        && "call".equals(call.name) && OPERATION_CALL_DESC.equals(call.desc)) {
+                    operationCalls++;
+                }
+            }
+            if (operationCalls != 1) {
+                LOGGER.debug("[NeoFobric] Not widening @WrapOperation handler {}#{}: {} Operation.call site(s)",
+                        node.name.replace('/', '.'), handler.name, operationCalls);
+                continue;
+            }
+
             var newArgs = new Type[wrappedArgs.length + 1];
             System.arraycopy(prefix, 0, newArgs, 0, prefix.length);
             System.arraycopy(missing, 0, newArgs, prefix.length, missing.length);
@@ -4675,7 +4747,7 @@ public final class MixinJarPatcher {
         if (!changed) {
             return null;
         }
-        var writer = new ClassWriter(0);
+        var writer = frameWriter();
         node.accept(writer);
         return writer.toByteArray();
     }
@@ -4729,14 +4801,34 @@ public final class MixinJarPatcher {
         }
 
         var inserts = new org.objectweb.asm.tree.InsnList();
+        var maxExtra = 2; // DUP plus the index, at least
         for (var i = 0; i < missing.length; i++) {
-            inserts.add(new InsnNode(org.objectweb.asm.Opcodes.DUP));
+            var missingType = missing[i];
+            inserts.add(new InsnNode(Opcodes.DUP));
             inserts.add(intConstant(prefixLength + i));
-            inserts.add(new VarInsnNode(org.objectweb.asm.Opcodes.ALOAD, appendedSlots[i]));
-            inserts.add(new InsnNode(org.objectweb.asm.Opcodes.AASTORE));
+            inserts.add(new VarInsnNode(missingType.getOpcode(Opcodes.ILOAD), appendedSlots[i]));
+            // Operation.call takes Object[]; a primitive appended parameter has to be boxed, and ALOAD
+            // on a primitive slot is invalid bytecode in the first place.
+            var sort = missingType.getSort();
+            if (sort >= org.objectweb.asm.Type.BOOLEAN && sort <= org.objectweb.asm.Type.DOUBLE) {
+                var wrapper = switch (sort) {
+                    case org.objectweb.asm.Type.BOOLEAN -> "java/lang/Boolean";
+                    case org.objectweb.asm.Type.CHAR -> "java/lang/Character";
+                    case org.objectweb.asm.Type.BYTE -> "java/lang/Byte";
+                    case org.objectweb.asm.Type.SHORT -> "java/lang/Short";
+                    case org.objectweb.asm.Type.INT -> "java/lang/Integer";
+                    case org.objectweb.asm.Type.FLOAT -> "java/lang/Float";
+                    case org.objectweb.asm.Type.LONG -> "java/lang/Long";
+                    default -> "java/lang/Double";
+                };
+                inserts.add(new MethodInsnNode(Opcodes.INVOKESTATIC, wrapper, "valueOf",
+                        "(" + missingType.getDescriptor() + ")L" + wrapper + ";", false));
+            }
+            inserts.add(new InsnNode(Opcodes.AASTORE));
+            maxExtra = Math.max(maxExtra, 2 + missingType.getSize());
         }
         handler.instructions.insertBefore(call, inserts);
-        handler.maxStack += 2;   // DUP plus the loaded parameter
+        handler.maxStack += maxExtra;
         return true;
     }
 
@@ -4803,26 +4895,34 @@ public final class MixinJarPatcher {
      * the annotation's own {@code target} key finds nothing for those and the whole rewrite quietly skips.
      */
     private static String annotationDescriptor(AnnotationNode annotation) {
+        // Only @At.target describes the wrapped call. Scanning every string value returned the
+        // handler's own `method` selector first whenever it carried a descriptor, so the pass read the
+        // mixin host as the call target (or skipped widening entirely).
         if (annotation.values == null) {
             return null;
         }
-        for (var i = 1; i < annotation.values.size(); i += 2) {
-            var value = annotation.values.get(i);
-            if (value instanceof String text && text.indexOf('(') > 0 && text.indexOf(')') > 0) {
-                return text;
-            }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            var value = annotation.values.get(i + 1);
             if (value instanceof AnnotationNode nested) {
+                if ("Lorg/spongepowered/asm/mixin/injection/At;".equals(nested.desc)) {
+                    var target = readStringValue(nested, "target");
+                    if (target != null && target.indexOf('(') >= 0) {
+                        return target;
+                    }
+                }
                 var found = annotationDescriptor(nested);
                 if (found != null) {
                     return found;
                 }
-            }
-            if (value instanceof List<?> list) {
+            } else if (value instanceof List<?> list) {
                 for (var element : list) {
-                    if (element instanceof String text && text.indexOf('(') > 0 && text.indexOf(')') > 0) {
-                        return text;
-                    }
                     if (element instanceof AnnotationNode nested) {
+                        if ("Lorg/spongepowered/asm/mixin/injection/At;".equals(nested.desc)) {
+                            var target = readStringValue(nested, "target");
+                            if (target != null && target.indexOf('(') >= 0) {
+                                return target;
+                            }
+                        }
                         var found = annotationDescriptor(nested);
                         if (found != null) {
                             return found;
@@ -4834,6 +4934,71 @@ public final class MixinJarPatcher {
         return null;
     }
 
+    /**
+     * Pads a method's parameter-annotation arrays to its descriptor's parameter count.
+     *
+     * <p>ASM writes as many parameter-annotation entries as the descriptor has parameters and indexes the
+     * array for each of them; a pass that widens a method's descriptor without growing the arrays makes it
+     * throw {@code ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 1} while serialising the
+     * class, which surfaces as an opaque crash while the game class loads.
+     */
+    static void padParameterAnnotations(MethodNode method) {
+        var count = Type.getArgumentTypes(method.desc).length;
+        method.visibleParameterAnnotations = pad(method.visibleParameterAnnotations, count);
+        method.invisibleParameterAnnotations = pad(method.invisibleParameterAnnotations, count);
+    }
+
+    /**
+     * Rewrites a method's parameter-annotation arrays for a new parameter order: new position {@code i}
+     * takes the annotations of old position {@code source[i]} ({@code -1} for a brand-new parameter).
+     */
+    private static void remapParameterAnnotations(MethodNode method, int[] source, int count) {
+        method.visibleParameterAnnotations =
+                remapParameterAnnotations(method.visibleParameterAnnotations, source, count);
+        method.invisibleParameterAnnotations =
+                remapParameterAnnotations(method.invisibleParameterAnnotations, source, count);
+        if (method.parameters != null) {
+            var remapped = new java.util.ArrayList<org.objectweb.asm.tree.ParameterNode>(count);
+            for (var i = 0; i < count; i++) {
+                var old = i < source.length ? source[i] : -1;
+                remapped.add(old >= 0 && old < method.parameters.size()
+                        ? method.parameters.get(old)
+                        : new org.objectweb.asm.tree.ParameterNode(null, 0));
+            }
+            method.parameters = remapped;
+        }
+    }
+
+    private static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] remapParameterAnnotations(
+            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int[] source, int count) {
+        if (annotations == null) {
+            return null;
+        }
+        @SuppressWarnings("unchecked")
+        var remapped = (java.util.List<org.objectweb.asm.tree.AnnotationNode>[]) new java.util.List<?>[count];
+        for (var i = 0; i < count; i++) {
+            var old = i < source.length ? source[i] : -1;
+            if (old >= 0 && old < annotations.length) {
+                remapped[i] = annotations[old];
+            }
+        }
+        return remapped;
+    }
+
+    private static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] pad(
+            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int count) {
+        if (annotations == null) {
+            return null;
+        }
+        if (annotations.length == count) {
+            return annotations;
+        }
+        @SuppressWarnings("unchecked")
+        var padded = (java.util.List<org.objectweb.asm.tree.AnnotationNode>[]) new java.util.List<?>[count];
+        System.arraycopy(annotations, 0, padded, 0, Math.min(annotations.length, count));
+        return padded;
+    }
+
     private static void widenHandler(MethodNode handler, AnnotationNode inject, MethodNode delegatee, Type[] targetParams) {
         var oldArgs = Type.getArgumentTypes(handler.desc);
         var delegateeArgs = Type.getArgumentTypes(delegatee.desc);
@@ -4841,7 +5006,8 @@ public final class MixinJarPatcher {
         System.arraycopy(delegateeArgs, 0, newArgs, 0, delegateeArgs.length);
         newArgs[delegateeArgs.length] = oldArgs[oldArgs.length - 1];
 
-        var oldCISlot = 1;
+        // Slot 0 is the receiver only for instance handlers; a static handler's first parameter is slot 0.
+        var oldCISlot = (handler.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
         for (var param : targetParams) {
             oldCISlot += param.getSize();
         }
@@ -4867,6 +5033,9 @@ public final class MixinJarPatcher {
             }
         }
         handler.maxLocals += addedSlots;
+        // The old generic signature described the old parameter list; keeping it makes MixinExtras
+        // read sugar generics for parameters the new descriptor does not have.
+        handler.signature = null;
         handler.desc = Type.getMethodDescriptor(Type.VOID_TYPE, newArgs);
 
         // Point the annotation at the method the handler was widened for, by descriptor. Constructors carry
@@ -5189,9 +5358,9 @@ public final class MixinJarPatcher {
             "Lorg/spongepowered/asm/mixin/injection/ModifyConstant;",
             "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;",
             "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;",
-            "Lcom/llamalad7/mixinextras/injector/ModifyExpressionValue;",
-            "Lcom/llamalad7/mixinextras/injector/ModifyReturnValue;",
-            "Lcom/llamalad7/mixinextras/injector/ModifyReceiver;");
+            "Lcom/llamalad7/mixinextras/injector/modifyexpressionvalue/ModifyExpressionValue;",
+            "Lcom/llamalad7/mixinextras/injector/modifyreturnvalue/ModifyReturnValue;",
+            "Lcom/llamalad7/mixinextras/injector/modifyreceiver/ModifyReceiver;");
 
     private static boolean isMergeCandidate(MethodNode method) {
         if (method.name.equals("<init>") || method.name.equals("<clinit>")) {
@@ -5226,7 +5395,9 @@ public final class MixinJarPatcher {
                 new ClassReader(bytes).accept(targetNode, 0);
                 return targetNode;
             } catch (Throwable t) {
-                return null;
+                // Try the next target: aborting here skipped every later, parseable target of a
+                // multi-target @Mixin and silently disabled the constructor retarget.
+                continue;
             }
         }
         return null;
@@ -5339,9 +5510,30 @@ public final class MixinJarPatcher {
      * empty, so normal runs share one cache as before.
      */
     private static String diagnosticSwitchStamp() {
-        return System.getProperty("neofobric.debugContinuity", "") + ":"
-                + System.getProperty("neofobric.ctorRetarget", "") + ":"
-                + System.getProperty("neofobric.noTransferBridge", "");
+        // Every switch that changes the patched bytes has to be in the key. A run with one of them set
+        // writes a different jar; leaving it out let the next normal launch reuse that debug artifact
+        // (and the reverse: a normal cache hid the switch's effect).
+        var stamp = new StringBuilder();
+        for (var name : new String[] {
+                "neofobric.debugContinuity",
+                "neofobric.ctorRetarget",
+                "neofobric.noTransferBridge",
+                "neofobric.noHandlerFix",
+                "neofobric.noHandlerExtension",
+                "neofobric.noAccessorRenames",
+                "neofobric.neutralizeAccessors",
+                "neofobric.shadePlatformCopies",
+                "neofobric.keepFabricDefaultFont",
+                "neofobric.keepCreateWorldOpenFlowsMixin",
+                "neofobric.keepOwoCompoundTagMixin",
+                "neofobric.keepOwoFreezeHooks",
+                "neofobric.keepRegistrySyncBlocksMixin",
+                "neofobric.keepReglassCreativeMixin",
+                "neofobric.noIrisModPipelineFallback",
+                "neofobric.debugDropNoxesiumMixins"}) {
+            stamp.append(name).append('=').append(System.getProperty(name, "")).append(';');
+        }
+        return stamp.toString();
     }
 
     /**
@@ -5360,7 +5552,11 @@ public final class MixinJarPatcher {
         names.sort(java.util.Comparator.comparing(Path::toString));
         for (var jar : names) {
             try {
-                builder.append(jar.getFileName()).append(':').append(Files.size(jar)).append(';');
+                // The modification time belongs in the key: the accessor-collision plan is global, so
+                // replacing another jar with a same-sized build changes how this one is patched. Size
+                // alone left the cached copy from the previous build in place.
+                builder.append(jar.getFileName()).append(':').append(Files.size(jar)).append(':')
+                        .append(Files.getLastModifiedTime(jar).toMillis()).append(';');
             } catch (Throwable t) {
                 builder.append(jar.getFileName()).append(":?;");
             }
@@ -5733,7 +5929,7 @@ public final class MixinJarPatcher {
                     ClassNode node;
                     try {
                         node = new ClassNode();
-                        new ClassReader(zip.getInputStream(entry).readAllBytes()).accept(node, 0);
+                        new ClassReader(readEntry(zip, entry)).accept(node, 0);
                     } catch (Throwable t) {
                         continue;
                     }
@@ -6080,7 +6276,7 @@ public final class MixinJarPatcher {
                     }
                     try {
                         var parsed = new ClassNode();
-                        new ClassReader(zip.getInputStream(scanned).readAllBytes()).accept(parsed, 0);
+                        new ClassReader(readEntry(zip, scanned)).accept(parsed, 0);
                         if ((parsed.access & Opcodes.ACC_INTERFACE) != 0) {
                             jarInterfaces.add(parsed.name);
                         }
@@ -6103,7 +6299,7 @@ public final class MixinJarPatcher {
                 // replacement); drop the partial ones from the patched copy.
                 if (entry.getName().equals("assets/minecraft/font/default.json")
                         && !Boolean.getBoolean("neofobric.keepFabricDefaultFont")) {
-                    var fontJson = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var fontJson = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     if (!fontJson.contains("unifont")) {
                         LOGGER.info("[NeoFobric] Dropped {} from {} so it cannot replace the vanilla font",
                                 entry.getName(), jarPath.getFileName());
@@ -6123,7 +6319,7 @@ public final class MixinJarPatcher {
                 // no local capture at all.
                 if (jarPath.getFileName().toString().startsWith("fabric-model-loading-api-v1-")
                         && entry.getName().equals("fabric-model-loading-api-v1.mixins.json")) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var mixinClassPath = "net/fabricmc/fabric/mixin/client/model/loading/BridgeModelDiscoveryMixin.class";
                     if (!configText.contains("BridgeModelDiscoveryMixin") && configText.contains("\"client\"")) {
                         var withEntry = configText.replaceFirst("(\"client\"\\s*:\\s*\\[)", "$1\n    \"BridgeModelDiscoveryMixin\",");
@@ -6140,7 +6336,7 @@ public final class MixinJarPatcher {
                 if (jarPath.getFileName().toString().startsWith("reglass-")
                         && entry.getName().equals("reglass.mixins.json")
                         && !Boolean.getBoolean("neofobric.keepReglassCreativeMixin")) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll(
                             "(?m)^\\s*\"client\\.CreativeModeInventoryScreenMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
@@ -6154,7 +6350,7 @@ public final class MixinJarPatcher {
                 if (jarPath.getFileName().toString().startsWith("owo-lib-")
                         && entry.getName().equals("owo.mixins.json")
                         && !Boolean.getBoolean("neofobric.keepOwoCompoundTagMixin")) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll(
                             "(?m)^\\s*\"serialization\\.CompoundTagMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
@@ -6174,7 +6370,7 @@ public final class MixinJarPatcher {
                 if (jarPath.getFileName().toString().startsWith("fabric-registry-sync-v0-")
                         && entry.getName().equals("fabric-registry-sync-v0.mixins.json")
                         && !Boolean.getBoolean("neofobric.keepRegistrySyncBlocksMixin")) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll("(?m)^\\s*\"BlocksMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
                         patched.put(entry.getName(), filtered.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -6195,7 +6391,7 @@ public final class MixinJarPatcher {
                         && entry.getName().endsWith(".mixins.json")
                         && debugDropNoxesium != null && !debugDropNoxesium.isBlank()) {
                     var drop = new java.util.HashSet<>(java.util.Arrays.asList(debugDropNoxesium.split(",")));
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var sb = new StringBuilder();
                     var droppedCount = 0;
                     for (var configLine : configText.split("\n", -1)) {
@@ -6222,7 +6418,7 @@ public final class MixinJarPatcher {
                 if (jarPath.getFileName().toString().startsWith("owo-lib-")
                         && entry.getName().equals("owo.mixins.json")
                         && !Boolean.getBoolean("neofobric.keepOwoFreezeHooks")) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll("(?m)^\\s*\"MinecraftMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
                         patched.put(entry.getName(), filtered.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -6232,7 +6428,7 @@ public final class MixinJarPatcher {
                     }
                 }
                 if (net.neoforged.fabricbridge.compbridlnk.CreateCompat.handlesMixinConfig(entry.getName())) {
-                    var configText = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var rewritten = configText;
                     var partialModel = false;
                     var withEntry = net.neoforged.fabricbridge.compbridlnk.CreateCompat.addPartialModelMixin(rewritten);
@@ -6264,7 +6460,7 @@ public final class MixinJarPatcher {
                     // Text entries name the shaded classes too: a Fabric class tweaker injects the missing
                     // interface into the game's own lookup class by name, and it is read after this pass, so
                     // it has to move with them or the tweaker asks for a class that is gone.
-                    var textBytes = zip.getInputStream(entry).readAllBytes();
+                    var textBytes = readEntry(zip, entry);
                     var text = new String(textBytes, java.nio.charset.StandardCharsets.UTF_8);
                     var rewritten = text;
                     for (var moved : platformShading.entrySet()) {
@@ -6279,7 +6475,7 @@ public final class MixinJarPatcher {
                 if (!entry.getName().endsWith(".class")) {
                     continue;
                 }
-                var bytes = zip.getInputStream(entry).readAllBytes();
+                var bytes = readEntry(zip, entry);
                 if (!platformShading.isEmpty()) {
                     var shadedBytes = remapPlatformNamespaceReferences(bytes, platformShading);
                     if (shadedBytes != null) {
@@ -6608,8 +6804,11 @@ public final class MixinJarPatcher {
                 }
             }
         } catch (IOException e) {
-            LOGGER.error("[NeoFobric] Failed to inspect {} for Mixin handler drift", jarPath, e);
-            return jarPath;
+            // Returning the original here loaded the mod with none of the rewrites this jar needed - the
+            // crash then happened far away (or not at all, as a silently missing feature). Fail the patch;
+            // the discovery pass turns collected failures into a startup error with this cause.
+            throw new java.io.UncheckedIOException(
+                    "NeoFobric failed to inspect " + jarPath + " for Mixin handler drift", e);
         }
 
         // Report any member these mixins reach that this tree keeps private. Fabric covers those with
@@ -6628,10 +6827,16 @@ public final class MixinJarPatcher {
             }
         } catch (Throwable t) {
             // A registration that fails halfway silently loses every owner the scan found after the
-            // throw point - the game then dies with IllegalAccessError far away. Loud enough to see.
-            LOGGER.error("[NeoFobric] Failed to register the access-scan findings of {}", jarPath, t);
+            // throw point - the game then dies with IllegalAccessError far away, or a handler rewrite
+            // reads a member that was never widened. Do not continue with a partial scan.
+            throw new RuntimeException(
+                    "NeoFobric failed to register the access-scan findings of " + jarPath, t);
         }
 
+        // Stubs are a patch too: a jar whose frames mention a type that exists nowhere needs them even
+        // when nothing else changed. Generating them after the empty check returned the original jar,
+        // and Mixin still failed with "Cannot find class" at frame computation.
+        writeFrameTypeStubs(jarPath, resolver, frameStubCandidates, entries, patched);
         if (patched.isEmpty()) {
             // Nothing to realign: drop a stale copy from an earlier run so the game layer goes back
             // to the untouched jar.
@@ -6647,12 +6852,22 @@ public final class MixinJarPatcher {
         try {
             Files.createDirectories(patchedPath.getParent());
         } catch (IOException e) {
-            LOGGER.error("[NeoFobric] Failed to create the realigned-copy directory for {}", jarPath, e);
-            return jarPath;
+            throw new java.io.UncheckedIOException(
+                    "NeoFobric failed to create the realigned-copy directory for " + jarPath, e);
         }
-        writeFrameTypeStubs(jarPath, resolver, frameStubCandidates, entries, patched);
-        try (var zip = new ZipFile(jarPath.toFile());
-                var out = new ZipOutputStream(Files.newOutputStream(patchedPath))) {
+        // Write to a temporary file and move it into place only once it is complete. Writing the cache
+        // copy in place left a truncated jar behind when the process died mid-write, and the stamp from
+        // the previous successful run could still name it - the next launch then loaded a broken jar.
+        Path temporary;
+        try {
+            temporary = Files.createTempFile(patchedPath.getParent(), patchedPath.getFileName().toString(), ".tmp");
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(
+                    "NeoFobric failed to create a temporary realigned copy for " + jarPath, e);
+        }
+        try {
+            try (var zip = new ZipFile(jarPath.toFile());
+                    var out = new ZipOutputStream(Files.newOutputStream(temporary))) {
             // A patched class no longer matches the digests its manifest carries, and Mixin refuses to apply
             // a mixin whose digest does not check out ("SHA-384 digest error for ...", measured with
             // ferritecore's Fabric build, whose jar lists one for every entry). The signature files describe
@@ -6670,10 +6885,18 @@ public final class MixinJarPatcher {
                             var reader = new java.io.BufferedReader(
                                     new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
                         String line;
+                        var droppingDigest = false;
                         while ((line = reader.readLine()) != null) {
                             if (isDigestLine(line)) {
+                                // The value wraps at 72 bytes; its continuation lines start with a space
+                                // and have to go too, or they attach to the preceding attribute.
+                                droppingDigest = true;
                                 continue;
                             }
+                            if (droppingDigest && line.startsWith(" ")) {
+                                continue;
+                            }
+                            droppingDigest = false;
                             stripped.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                             stripped.write('\r');
                             stripped.write('\n');
@@ -6693,14 +6916,26 @@ public final class MixinJarPatcher {
                 if (replacement != null) {
                     out.write(replacement);
                 } else if (entry != null) {
-                    zip.getInputStream(entry).transferTo(out);
+                    try (var in = zip.getInputStream(entry)) {
+                        in.transferTo(out);
+                    }
                 }
                 out.closeEntry();
             }
+            }
+            try {
+                Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException
+                    | java.nio.file.FileAlreadyExistsException e) {
+                // Some Windows filesystems reject ATOMIC_MOVE when the target exists; a plain replace
+                // still completes before the cache stamp is written.
+                Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            LOGGER.error("[NeoFobric] Failed to write the realigned copy of {}", jarPath, e);
-            deleteQuietly(patchedPath);
-            return jarPath;
+            deleteQuietly(temporary);
+            throw new java.io.UncheckedIOException(
+                    "NeoFobric failed to write the realigned copy of " + jarPath, e);
         }
 
         for (var name : patched.keySet()) {
@@ -7109,8 +7344,19 @@ public final class MixinJarPatcher {
                         } else if (annotation.values.get(i + 1) instanceof org.objectweb.asm.Type t) {
                             targets.add(t.getInternalName());
                         }
-                    } else if ("targets".equals(key) && annotation.values.get(i + 1) instanceof String name) {
-                        targets.add(name.replace('.', '/'));
+                    } else if ("targets".equals(key)) {
+                        // @Mixin(targets = ...) is String[]; ASM stores every annotation array as a
+                        // List, so an instanceof String check missed the normal single-string form.
+                        var value = annotation.values.get(i + 1);
+                        if (value instanceof java.util.List<?> names) {
+                            for (var name : names) {
+                                if (name instanceof String text) {
+                                    targets.add(text.replace('.', '/'));
+                                }
+                            }
+                        } else if (value instanceof String text) {
+                            targets.add(text.replace('.', '/'));
+                        }
                     }
                 }
             }
@@ -7221,7 +7467,9 @@ public final class MixinJarPatcher {
         for (var field : node.fields) {
             if (declaredForOtherEnvironment(field.visibleAnnotations, environment)
                     || declaredForOtherEnvironment(field.invisibleAnnotations, environment)) {
-                fields.add(field.name);
+                // name+desc: two fields may share a name with different descriptors after remapping,
+                // and Fabric's own stripper keys the initialiser rewrite the same way.
+                fields.add(field.name + field.desc);
             }
         }
         for (var method : node.methods) {
@@ -7236,10 +7484,38 @@ public final class MixinJarPatcher {
         if (fields.isEmpty() && methods.isEmpty() && interfaces.isEmpty()) {
             return null;
         }
-        node.fields.removeIf(field -> fields.contains(field.name));
+        node.fields.removeIf(field -> fields.contains(field.name + field.desc));
         node.methods.removeIf(method -> methods.contains(method.name + method.desc));
         if (!interfaces.isEmpty()) {
             node.interfaces.removeAll(interfaces);
+        }
+        // Fabric's ClassStripper also removes the initialiser stores for a stripped field: leaving the
+        // PUTFIELD/PUTSTATIC in <init>/<clinit> makes the class throw NoSuchFieldError the moment it is
+        // initialised or constructed. Pop the value (and the receiver for PUTFIELD) instead.
+        if (!fields.isEmpty()) {
+            var strippedFields = new java.util.HashSet<>(fields);
+            for (var method : node.methods) {
+                var isClinit = "<clinit>".equals(method.name);
+                if (!isClinit && !"<init>".equals(method.name)) {
+                    continue;
+                }
+                for (var insn = method.instructions.getFirst(); insn != null; ) {
+                    var next = insn.getNext();
+                    if (insn instanceof FieldInsnNode store
+                            && store.owner.equals(node.name)
+                            && ((isClinit && store.getOpcode() == Opcodes.PUTSTATIC)
+                                    || (!isClinit && store.getOpcode() == Opcodes.PUTFIELD))
+                            && strippedFields.contains(store.name + store.desc)) {
+                        var wide = org.objectweb.asm.Type.getType(store.desc).getSize() == 2;
+                        var pop = new InsnNode(wide ? Opcodes.POP2 : Opcodes.POP);
+                        method.instructions.set(store, pop);
+                        if (store.getOpcode() == Opcodes.PUTFIELD) {
+                            method.instructions.insert(pop, new InsnNode(Opcodes.POP));
+                        }
+                    }
+                    insn = next;
+                }
+            }
         }
         LOGGER.info("[NeoFobric] Stripped {} field(s), {} method(s) and {} interface(s) declared for the {} side in {} - Fabric's loader removes them here too",
                 fields.size(), methods.size(), interfaces.size(), environment.equals("CLIENT") ? "server" : "client",
@@ -7251,6 +7527,29 @@ public final class MixinJarPatcher {
         var writer = new ClassWriter(0);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    /**
+     * A writer for passes that move local slots: the handler's existing StackMapTable frames describe
+     * the old layout, so they have to be recomputed. Loading classes for a common supertype is not
+     * possible at this layer; Object is verifier-acceptable for the merges these handlers contain.
+     */
+    private static ClassWriter frameWriter() {
+        return new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
+            @Override
+            protected String getCommonSuperClass(String type1, String type2) {
+                return "java/lang/Object";
+            }
+        };
+    }
+
+    /** Reads one zip entry, closing the inflater stream; {@code readAllBytes} alone leaks it. */
+    private static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) {
+        try (var in = zip.getInputStream(entry)) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     private static void deleteQuietly(Path path) {

@@ -28,6 +28,10 @@ public final class FabricBridge {
 
     private static final Object BOOT_LOCK = new Object();
     private static volatile boolean modsLoaded;
+    /** Set once freeze() returned; fabric-loader marks itself frozen before finishModLoading and
+     *  refuses a second call with "Already frozen!", hiding the real first failure. */
+    private static volatile boolean frozen;
+    private static volatile Throwable freezeFailure;
     private static volatile boolean booted;
     private static volatile boolean hooksInstalled;
     private static volatile boolean entrypointsInvoked;
@@ -199,13 +203,29 @@ public final class FabricBridge {
                 FabricLoaderImpl.INSTANCE.load();
                 modsLoaded = true;
             }
-            FabricLoaderImpl.INSTANCE.freeze();
         } catch (net.fabricmc.loader.impl.FormattedException e) {
             // The loader could not resolve the installed mods (a missing dependency being the everyday
             // case). Fabric's own launcher would show its error window here; report it the same way
             // and never continue with a half-booted loader.
             reportFabricLoadFailure(e);
             throw e;
+        }
+        if (freezeFailure != null) {
+            // A retry after a failed freeze: fabric-loader is already marked frozen, so calling
+            // freeze() again would surface "Already frozen!" and hide the original cause.
+            throw new IllegalStateException("Fabric Loader could not freeze the mod list", freezeFailure);
+        }
+        if (!frozen) {
+            try {
+                FabricLoaderImpl.INSTANCE.freeze();
+                frozen = true;
+            } catch (net.fabricmc.loader.impl.FormattedException e) {
+                reportFabricLoadFailure(e);
+                throw e;
+            } catch (Throwable t) {
+                freezeFailure = t;
+                throw new IllegalStateException("Fabric Loader could not freeze the mod list", t);
+            }
         }
         booted = true;
 
@@ -388,9 +408,11 @@ public final class FabricBridge {
             if (clientEntrypointsInvoked) {
                 return;
             }
-            clientEntrypointsInvoked = true;
             invokeIsolated("client", net.fabricmc.api.ClientModInitializer.class,
                     net.fabricmc.api.ClientModInitializer::onInitializeClient);
+            // Only after the stage: setting it first suppressed every client entrypoint for the rest of
+            // the process when enumeration or the stage threw.
+            clientEntrypointsInvoked = true;
             BridgePayloadProbe.installClient();
             LOGGER.info("[NeoFobric] Fabric client entrypoints invoked");
             // Second reading of the inventory: the client entrypoints are where the clientbound payloads and
@@ -406,7 +428,28 @@ public final class FabricBridge {
      * "feature unavailable" instead of taking the game down.
      */
     private static <T> void invokeIsolated(String key, Class<T> type, java.util.function.Consumer<? super T> invoker) {
-        var containers = new java.util.ArrayList<>(FabricLoaderImpl.INSTANCE.getEntrypointContainers(key, type));
+        if ("client".equals(key)) {
+            try {
+                var ids = new java.util.ArrayList<String>();
+                for (var c : FabricLoaderImpl.INSTANCE.getEntrypointContainers(key, type)) {
+                    ids.add(c.getProvider().getMetadata().getId());
+                }
+                LOGGER.info("[NeoFobric] Client entrypoint order: {}", ids);
+            } catch (Throwable t) {
+                // Diagnostic only; a broken optional entrypoint must not hide the list for everyone.
+                LOGGER.warn("[NeoFobric] Could not read the client entrypoint order", t);
+            }
+        }
+        java.util.List<net.fabricmc.loader.api.entrypoint.EntrypointContainer<T>> containers;
+        try {
+            containers = new java.util.ArrayList<>(FabricLoaderImpl.INSTANCE.getEntrypointContainers(key, type));
+        } catch (Throwable t) {
+            // fabric-loader instantiates optional entrypoints while enumerating and aggregates their
+            // failures here. This is exactly the failure the per-container isolation below exists for,
+            // but it happens before the try, so one broken optional entrypoint aborted the whole stage.
+            LOGGER.error("[NeoFobric] Could not enumerate '{}' Fabric entrypoints; skipping the stage", key, t);
+            return;
+        }
         net.neoforged.fabricbridge.compbridlnk.SodiumCompat.pinBeforeIndigo(containers);
         for (var container : containers) {
             try {
