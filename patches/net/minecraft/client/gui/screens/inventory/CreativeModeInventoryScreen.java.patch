@@ -43,15 +43,19 @@
              this.refreshSearchResults();
          } else {
              this.menu.items.addAll(displayList);
-@@ -330,6 +_,34 @@
+@@ -330,6 +_,38 @@
      protected void init() {
          if (this.minecraft.player.hasInfiniteMaterials()) {
              super.init();
 +            this.pages.clear();
 +            // Neo: sort the tabs and apply the tab search box's query (CreativeTabSearch). The
 +            // vanilla category tabs keep a page of their own unless the config includes them.
++            // The sorted list is read here, not inside CreativeTabSearch: other mods inject at this
++            // call in init (polytone filters empty tabs there), and moving it away made their
++            // required injection fail with "Scanned 0 target(s)".
++            var sortedCreativeTabs = net.neoforged.neoforge.common.CreativeModeTabRegistry.getSortedCreativeModeTabs();
 +            this.pages.addAll(net.neoforged.neoforge.client.gui.CreativeTabSearch
-+                    .buildPages(net.neoforged.neoforge.client.gui.CreativeTabSearch.getInitialSearch()));
++                    .buildPages(sortedCreativeTabs, net.neoforged.neoforge.client.gui.CreativeTabSearch.getInitialSearch()));
 +            this.currentPage = this.pages.get(0);
 +            // Neo: always create the page buttons (hidden when there is a single page): a query typed
 +            // into the search box can change the page count without recreating the screen.
