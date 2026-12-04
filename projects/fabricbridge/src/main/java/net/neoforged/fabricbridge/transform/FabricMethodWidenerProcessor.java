@@ -39,9 +39,11 @@ public final class FabricMethodWidenerProcessor implements ClassProcessor {
         if (!FabricBridge.hasFabricMods()) {
             return false;
         }
-        var name = context.type().getInternalName();
-        return NeoFobricClassTweakerProcessor.hasScannedMethods(name)
-                || NeoFobricClassTweakerProcessor.hasDeferredMethodAccess(name);
+        // Exactly the classes the deferrer may have restored, which are the classes a widening can reach
+        // (that includes every game class). Like there, the decision has to be made by name: FML asks
+        // before the pass starts, so the deferred record does not exist yet for the pass in which it is
+        // written, and the widened visibility would not be put back.
+        return NeoFobricClassTweakerProcessor.selectsForWidening(context.type().getInternalName());
     }
 
     @Override
