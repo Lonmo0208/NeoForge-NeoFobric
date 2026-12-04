@@ -169,7 +169,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             return;
         }
         try {
-            var text = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            var text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
             var inMixins = false;
             for (var rawLine : text.split("\n")) {
                 var line = rawLine.strip();
@@ -301,7 +301,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 if (entry == null) {
                     continue;
                 }
-                var bytes = zip.getInputStream(entry).readAllBytes();
+                var bytes = readEntry(zip, entry);
                 var toml = readEntryTextFromZip(bytes, "META-INF/neoforge.mods.toml");
                 if (toml == null) {
                     toml = readEntryTextFromZip(bytes, "META-INF/mods.toml");
@@ -1111,7 +1111,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         var entry = zip.getEntry("META-INF/neoforge.mods.toml");
                         if (entry != null) {
                             var propsInner = extractModPropertiesJson(new String(
-                                    zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), id);
+                                    readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8), id);
                             if (propsInner != null) {
                                 effectiveCustom = propsInner;
                             }
@@ -1156,7 +1156,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 if (!name.startsWith("META-INF/jars/") || !name.endsWith(".jar")) {
                     continue;
                 }
-                var nested = zip.getInputStream(entry).readAllBytes();
+                var nested = readEntry(zip, entry);
                 var fabricModJson = readEntryTextFromZip(nested, "fabric.mod.json");
                 if (fabricModJson == null) {
                     continue;
@@ -1291,7 +1291,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 return null;
             }
             return extractTopLevelCustomInner(
-                    new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8));
         } catch (java.io.IOException | RuntimeException e) {
             return null;
         }
@@ -1383,6 +1383,18 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         return null;
     }
 
+    /**
+     * {@return the entry's bytes, closing the stream the ZipFile hands out}
+     *
+     * <p>Reading an entry without closing its stream leaks the inflater behind it (and, on Windows, the
+     * file handle the jar is opened with) until the whole ZipFile goes away.
+     */
+    private static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) throws IOException {
+        try (var in = zip.getInputStream(entry)) {
+            return in.readAllBytes();
+        }
+    }
+
     /** {@return the UTF-8 text of a zip entry stored in the given bytes, or {@code null} when absent} */
     private static String readEntryTextFromZip(byte[] zipBytes, String wanted) {
         try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zipBytes))) {
@@ -1413,7 +1425,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             if (entry == null) {
                 return mods;
             }
-            var text = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            var text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
             mods.addAll(parseForgeModsDotToml(text));
         } catch (Exception e) {
             LOGGER.debug("[NeoFobric] Could not read neoforge.mods.toml of {}", jarPath, e);
@@ -1745,10 +1757,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             if (entry == null) {
                 return null;
             }
-            text = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
             var metaEntry = zip.getEntry("META-INF/jarjar/metadata.json");
             if (metaEntry != null) {
-                jarJarMetadata = new String(zip.getInputStream(metaEntry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                jarJarMetadata = new String(readEntry(zip, metaEntry), java.nio.charset.StandardCharsets.UTF_8);
             }
         } catch (Exception e) {
             LOGGER.debug("[NeoFobric] Could not read neoforge.mods.toml of {}", jarPath, e);
@@ -1836,6 +1848,13 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // exists in the file and refuses the whole mod otherwise. Only the [[jars]] blocks are
         // rewritten: [[accessTransformers]] uses the same "file =" key for the AT file, which the
         // copy keeps, and dropping that line left FancyMenu without its access transformers.
+        // The insertions go in first, while the recorded indexes still describe this list: the jars
+        // removal below deletes lines, and an insertion index recorded before it could land outside
+        // its dependency block once a [[jars]] block above it is gone.
+        insertions.sort(java.util.Collections.reverseOrder());
+        for (var after : insertions) {
+            lines.add(after + 1, "type = \"optional\"");
+        }
         var hadJars = false;
         var inJarsSection = false;
         for (var i = 0; i < lines.size(); i++) {
@@ -1856,10 +1875,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         }
         if (hadJars) {
             substitutions.add("nested jar declarations removed together with the dropped META-INF/jars entries");
-        }
-        insertions.sort(java.util.Collections.reverseOrder());
-        for (var after : insertions) {
-            lines.add(after + 1, "type = \"optional\"");
         }
         return new RelaxedToml(String.join("\n", lines).getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 java.util.List.copyOf(substitutions));
@@ -1946,7 +1961,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             if (entry == null) {
                 return false;
             }
-            var text = new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            var text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
             boolean inModsBlock = false;
             for (var rawLine : text.split("\n", -1)) {
                 var stripped = rawLine.strip();
@@ -2271,7 +2286,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         if (entry.isDirectory() || !entry.getName().endsWith(".class")) {
                             continue;
                         }
-                        var bytes = zip.getInputStream(entry).readAllBytes();
+                        var bytes = readEntry(zip, entry);
                         for (var marker : markers) {
                             if (containsAscii(bytes, marker)) {
                                 hit = true;

@@ -120,7 +120,7 @@ public final class BridgePayloadProbe {
                                             LOGGER.warn("[NeoFobric] Payload probe could not answer", t);
                                         }
                                     }
-                                    return null;
+                                    return objectMethod(proxy, method, args);
                                 }));
                 LOGGER.info("[NeoFobric] Payload probe registered (neofobric:probe, neofobric:probe_reply)");
             } catch (Throwable t) {
@@ -155,7 +155,7 @@ public final class BridgePayloadProbe {
                                     if (method.getName().equals("receive")) {
                                         clientSawReply = true;
                                     }
-                                    return null;
+                                    return objectMethod(proxy, method, args);
                                 }));
             } catch (Throwable t) {
                 failure = "client receiver failed: " + t;
@@ -207,6 +207,24 @@ public final class BridgePayloadProbe {
                     + (failure == null ? "" : " - " + failure);
         }
         return "fabric payload round trip not attempted - " + failure;
+    }
+
+    /**
+     * {@return the answer for a method the probe does not implement}
+     *
+     * <p>Object's methods are answered here: Fabric's receiver registries compare and print handlers, and
+     * a proxy that returns null from {@code equals}/{@code hashCode}/{@code toString} fails with an NPE
+     * the moment one of them is called (a hash-map lookup on the handler is enough).
+     */
+    private static Object objectMethod(Object proxy, java.lang.reflect.Method method, Object[] args) {
+        if (method.getDeclaringClass() == Object.class) {
+            return switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                default -> "NeoFobric payload probe handler";
+            };
+        }
+        return null;
     }
 
     private static void registerType(ClassLoader loader, Object registry, Object type, Object codec) throws Exception {

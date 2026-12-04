@@ -48,29 +48,36 @@ public final class C2meChunkEventsCompat {
         if (!INVOKER.equals(className)) {
             return null;
         }
-        var node = new ClassNode();
         try {
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var patched = false;
-        for (var method : node.methods) {
-            if ("invokeChunkLoaded".equals(method.name) && LOAD_DESC.equals(method.desc)) {
-                method.instructions.insert(call("postLoad", LOAD_DESC, true));
-                patched = true;
-            } else if ("invokeChunkUnload".equals(method.name) && UNLOAD_DESC.equals(method.desc)) {
-                method.instructions.insert(call("postUnload", UNLOAD_DESC, false));
-                patched = true;
+            var node = new ClassNode();
+            try {
+                new ClassReader(classBytes).accept(node, 0);
+            } catch (Throwable t) {
+                return null;
             }
-        }
-        if (!patched) {
+            var patched = false;
+            for (var method : node.methods) {
+                if ("invokeChunkLoaded".equals(method.name) && LOAD_DESC.equals(method.desc)) {
+                    method.instructions.insert(call("postLoad", LOAD_DESC, true));
+                    patched = true;
+                } else if ("invokeChunkUnload".equals(method.name) && UNLOAD_DESC.equals(method.desc)) {
+                    method.instructions.insert(call("postUnload", UNLOAD_DESC, false));
+                    patched = true;
+                }
+            }
+            if (!patched) {
+                return null;
+            }
+            var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            node.accept(writer);
+            LOGGER.info("[NeoFobric] c2me's chunk lifecycle invocations now also post NeoForge's ChunkEvent.Load/Unload");
+            return writer.toByteArray();
+        } catch (Throwable t) {
+            // A failure here is advisory: without the call NeoForge's chunk listeners go silent, but
+            // the launch must not lose c2me (and every other rewrite of the jar) over it.
+            LOGGER.warn("[NeoFobric] Could not route c2me's chunk lifecycle into NeoForge's chunk events", t);
             return null;
         }
-        var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
-        node.accept(writer);
-        LOGGER.info("[NeoFobric] c2me's chunk lifecycle invocations now also post NeoForge's ChunkEvent.Load/Unload");
-        return writer.toByteArray();
     }
 
     /**

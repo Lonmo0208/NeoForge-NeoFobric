@@ -47,6 +47,27 @@ public final class FabricMixinBytecodeFallback implements IClassBytecodeProvider
     private static final Map<String, ZipFile> OPEN_JARS = new java.util.concurrent.ConcurrentHashMap<>();
     private static boolean installed;
 
+    static {
+        // The cached ZipFiles hold file handles for the whole run: on Windows a mod jar then cannot be
+        // replaced or deleted while the game is open, and the handles outlive every stage that needs
+        // them. Close them when the JVM goes down (the index they feed is only needed for Mixin prep).
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(FabricMixinBytecodeFallback::closeAll, "NeoFobric fallback jar close"));
+    }
+
+    /** Closes every jar this fallback keeps open. Safe to call more than once. */
+    public static synchronized void closeAll() {
+        for (var zip : OPEN_JARS.values()) {
+            try {
+                zip.close();
+            } catch (IOException ignored) {
+                // already closed
+            }
+        }
+        OPEN_JARS.clear();
+        NESTED_INDEX.clear();
+    }
+
     private final IClassBytecodeProvider delegate;
 
     private FabricMixinBytecodeFallback(IClassBytecodeProvider delegate) {
