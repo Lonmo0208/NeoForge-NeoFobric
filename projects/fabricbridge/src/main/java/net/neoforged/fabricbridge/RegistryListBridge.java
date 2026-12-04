@@ -55,12 +55,17 @@ public final class RegistryListBridge {
         var added = 0;
         for (var entry : additions) {
             var key = registryKey(entry);
-            if (key != null && byKey.containsKey(key)) {
-                continue;
-            }
             if (key != null) {
+                if (byKey.containsKey(key)) {
+                    continue;
+                }
                 byKey.put(key, entry);
             } else {
+                // An unreadable key is stored as the entry itself (see above); dedupe the same way
+                // instead of appending an entry the base already carries.
+                if (byKey.containsKey(entry)) {
+                    continue;
+                }
                 byKey.put(entry, entry);
             }
             added++;

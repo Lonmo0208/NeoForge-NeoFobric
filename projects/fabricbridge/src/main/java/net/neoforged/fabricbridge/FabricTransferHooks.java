@@ -124,7 +124,18 @@ public final class FabricTransferHooks {
                 return null;
             }
             var depth = (int) neoTransactionClass().getMethod("depth").invoke(neo);
-            return wrapTransaction(neo, depth);
+            var state = managerState();
+            for (var existing : state.stack) {
+                // A transaction this bridge opened already has the proxy Fabric expects, at its depth.
+                if (existing != null && existing.neo == neo) {
+                    return existing.proxy;
+                }
+            }
+            // A NeoForge mod's own transaction. Fabric code has to see it, but it must not enter the
+            // Fabric stack: the bridge is not the one that closes it, and a view left in the stack
+            // would keep reporting OPEN after the mod's transaction is gone - and the next bridge
+            // transaction at that depth would then fail its "is the current transaction" check.
+            return wrapForeignTransaction(neo, depth);
         } catch (Throwable t) {
             return null;
         }
@@ -137,7 +148,13 @@ public final class FabricTransferHooks {
             var current = state.currentDepth < 0 ? null : state.stack.get(state.currentDepth);
             String name;
             if (current == null) {
-                name = state.processingRootCommit ? "OUTER_CLOSING" : "NONE";
+                var foreign = currentForeignTransaction();
+                if (foreign != null) {
+                    // A NeoForge-opened transaction is still a transaction on this thread.
+                    name = foreign.open ? "OPEN" : "CLOSING";
+                } else {
+                    name = state.processingRootCommit ? "OUTER_CLOSING" : "NONE";
+                }
             } else if (current.open) {
                 name = "OPEN";
             } else {
@@ -177,6 +194,12 @@ public final class FabricTransferHooks {
 
         final List<TransactionHandler> stack = new ArrayList<>();
         final List<Object> outerCloseCallbacks = new ArrayList<>();
+        /**
+         * Views of NeoForge transactions this bridge did not open, keyed by the NeoForge object. They are
+         * deliberately outside {@link #stack}: Fabric code may inspect or close them, but their lifetime
+         * belongs to the NeoForge mod that opened them.
+         */
+        final java.util.IdentityHashMap<Object, TransactionHandler> foreign = new java.util.IdentityHashMap<>();
         int currentDepth = -1;
         boolean processingRootCommit;
     }
@@ -193,14 +216,20 @@ public final class FabricTransferHooks {
     private static final class TransactionHandler implements InvocationHandler {
         final Object neo;
         final int depth;
+        /**
+         * Whether this bridge opened the NeoForge transaction. A view of a NeoForge mod's own
+         * transaction does not own it and must not touch the Fabric stack when it is closed.
+         */
+        final boolean managed;
         /** Fabric's {@code CloseCallback}s, run last-registered-first, matching Fabric's own order. */
         final List<Object> closeCallbacks = new ArrayList<>();
         boolean open = true;
         Object proxy;
 
-        TransactionHandler(Object neo, int depth) {
+        TransactionHandler(Object neo, int depth, boolean managed) {
             this.neo = neo;
             this.depth = depth;
+            this.managed = managed;
         }
 
         @Override
@@ -259,7 +288,8 @@ public final class FabricTransferHooks {
         private void close(boolean committed) throws Exception {
             requireOpen();
             var state = managerState();
-            if (state.currentDepth != depth || state.stack.size() <= depth || state.stack.get(depth) != this) {
+            if (managed
+                    && (state.currentDepth != depth || state.stack.size() <= depth || state.stack.get(depth) != this)) {
                 throw new IllegalStateException("Transaction is not the current transaction");
             }
             open = false;
@@ -273,7 +303,8 @@ public final class FabricTransferHooks {
 
             // The other half: this is what makes both sides commit or roll back together. The stack
             // bookkeeping has to happen even when the NeoForge commit/close throws, or the manager keeps
-            // pointing at a closed transaction and every later lifecycle/open lookup is wrong.
+            // pointing at a closed transaction and every later lifecycle/open lookup is wrong. A foreign
+            // transaction has no stack entry to maintain - it only leaves the view map.
             var type = neoTransactionClass();
             try {
                 if (committed) {
@@ -282,9 +313,13 @@ public final class FabricTransferHooks {
                     type.getMethod("close").invoke(neo);
                 }
             } finally {
-                state.stack.set(depth, null);
-                state.stack.subList(depth, state.stack.size()).clear();
-                state.currentDepth = depth - 1;
+                if (managed) {
+                    state.stack.set(depth, null);
+                    state.stack.subList(depth, state.stack.size()).clear();
+                    state.currentDepth = depth - 1;
+                } else {
+                    state.foreign.remove(neo);
+                }
             }
 
             if (depth == 0) {
@@ -354,7 +389,7 @@ public final class FabricTransferHooks {
                 return existing.proxy;
             }
         }
-        var handler = new TransactionHandler(neo, depth);
+        var handler = new TransactionHandler(neo, depth, true);
         handler.proxy = Proxy.newProxyInstance(gameLoader(), new Class<?>[] { load(FA_TRANSACTION) }, handler);
         while (state.stack.size() <= depth) {
             state.stack.add(null);
@@ -364,6 +399,36 @@ public final class FabricTransferHooks {
         state.stack.set(depth, handler);
         state.currentDepth = Math.max(state.currentDepth, depth);
         return handler.proxy;
+    }
+
+    /**
+     * {@return a Fabric view of a NeoForge transaction this bridge did not open}
+     *
+     * <p>Kept out of the Fabric stack on purpose: only the mod that opened the transaction closes it, so
+     * there is no stack entry to maintain, and putting one there used to leave the manager claiming a
+     * transaction was open long after it was gone. The view is cached per transaction so Fabric code
+     * that asks twice gets the same proxy and its close callbacks survive.
+     */
+    private static TransactionHandler wrapForeignTransaction(Object neo, int depth) throws Exception {
+        var state = managerState();
+        var existing = state.foreign.get(neo);
+        if (existing != null && existing.open) {
+            return existing;
+        }
+        var handler = new TransactionHandler(neo, depth, false);
+        handler.proxy = Proxy.newProxyInstance(gameLoader(), new Class<?>[] { load(FA_TRANSACTION) }, handler);
+        state.foreign.put(neo, handler);
+        return handler;
+    }
+
+    /** {@return this thread's view of the NeoForge transaction that is open right now, or null} */
+    private static TransactionHandler currentForeignTransaction() {
+        try {
+            var neo = neoTransactionClass().getMethod("getCurrentOpenedTransaction").invoke(null);
+            return neo == null ? null : managerState().foreign.get(neo);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static Object defaultOrObject(Object proxy, Method method, Object[] args) throws Throwable {
@@ -555,6 +620,9 @@ public final class FabricTransferHooks {
                 case "supportsExtraction0":
                     return true;
                 case "getVersion0":
+                    // 0 is Fabric's documented "no versioning" answer: the NeoForge handler behind this
+                    // view can change without telling us, so claiming a counter would make a consumer
+                    // cache a view it can no longer trust.
                     return 0L;
                 default:
                     return defaultOrObject(self, method, args);
@@ -640,6 +708,9 @@ public final class FabricTransferHooks {
                 case "supportsExtraction0":
                     return true;
                 case "getVersion0":
+                    // 0 is Fabric's documented "no versioning" answer: the NeoForge handler behind this
+                    // view can change without telling us, so claiming a counter would make a consumer
+                    // cache a view it can no longer trust.
                     return 0L;
                 case "getUnderlyingView0":
                     return self;

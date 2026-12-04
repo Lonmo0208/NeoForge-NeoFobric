@@ -396,8 +396,10 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
             scanningTransitiveInterfaces = true;
             try {
                 var collected = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                // Second accumulator for the access half of the same files.
-                var accessTweaker = net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker.newInstance();
+                // The access half of the same files, flattened into the shapes the transform pass looks up.
+                var extendableClasses = new java.util.LinkedHashSet<String>();
+                var mutableFields = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
+                var extendableMethods = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
                 for (var path : FabricJarRegistry.getPaths()) {
                     try (var jar = JarContents.ofPath(path)) {
                         jar.visitContent((name, resource) -> {
@@ -406,9 +408,14 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                             }
                             try (var in = resource.open()) {
                                 var bytes = in.readAllBytes();
+                                // One tweaker per rule file. The reader binds the namespace its header
+                                // declares, and a shared instance rejects every later file that declares a
+                                // different one - its rules were dropped at debug level, so a mod set
+                                // mixing "named" and "intermediary" files lost whole mods' widenings.
+                                var fileTweaker = net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker.newInstance();
                                 net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweakerReader.create(
                                         net.fabricmc.loader.impl.lib.classtweaker.api.visitor.ClassTweakerVisitor.forward(
-                                                accessTweaker,
+                                                fileTweaker,
                                                 new net.fabricmc.loader.impl.lib.classtweaker.api.visitor.ClassTweakerVisitor() {
                                                     @Override
                                                     public void visitInjectedInterface(String target, String iface, boolean transitive) {
@@ -418,9 +425,31 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                                                         }
                                                     }
                                                 })).read(bytes);
+                                fileTweaker.getAllAccessWideners().forEach((owner, widener) -> {
+                                    var classAccess = widener.getClassAccess();
+                                    if (classAccess != null && classAccess.isExtendable()) {
+                                        extendableClasses.add(owner);
+                                    }
+                                    widener.getAllFieldAccesses().forEach((triple, access) -> {
+                                        if (access.isMutable()) {
+                                            mutableFields
+                                                    .computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
+                                                    .add(triple.getName() + triple.getDesc());
+                                        }
+                                    });
+                                    widener.getAllMethodAccesses().forEach((triple, access) -> {
+                                        if (access.isExtendable()) {
+                                            extendableMethods
+                                                    .computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
+                                                    .add(triple.getName() + triple.getDesc());
+                                        }
+                                    });
+                                });
                             } catch (Throwable t) {
-                                LOGGER.debug("[NeoFobric] Could not read the class tweaker {} of {}", name,
-                                        path.getFileName(), t);
+                                // A dropped rule file is a real risk (its mod's widenings never apply), so
+                                // this is not debug noise any more.
+                                LOGGER.warn("[NeoFobric] Dropped the class tweaker {} of {}",
+                                        name, path.getFileName(), t);
                             }
                         });
                     } catch (Throwable t) {
@@ -433,31 +462,6 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 if (!frozen.isEmpty()) {
                     LOGGER.info("[NeoFobric] Transitive interface injections declared by the Fabric jars: {}", frozen);
                 }
-                // Flatten the access rules into the shapes the transform pass looks up.
-                var extendableClasses = new java.util.LinkedHashSet<String>();
-                var mutableFields = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                var extendableMethods = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                for (var widener : accessTweaker.getAllAccessWideners().values()) {
-                    widener.getAllFieldAccesses().forEach((triple, access) -> {
-                        if (access.isMutable()) {
-                            mutableFields.computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
-                                    .add(triple.getName() + triple.getDesc());
-                        }
-                    });
-                    widener.getAllMethodAccesses().forEach((triple, access) -> {
-                        if (access.isExtendable()) {
-                            extendableMethods.computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
-                                    .add(triple.getName() + triple.getDesc());
-                        }
-                    });
-                }
-                // Class-level rules come from the same map: the widener is keyed by its class.
-                accessTweaker.getAllAccessWideners().forEach((owner, widener) -> {
-                    var classAccess = widener.getClassAccess();
-                    if (classAccess != null && classAccess.isExtendable()) {
-                        extendableClasses.add(owner);
-                    }
-                });
                 var frozenFields = new java.util.HashMap<String, Set<String>>(mutableFields.size());
                 mutableFields.forEach((owner, members) -> frozenFields.put(owner, Set.copyOf(members)));
                 var frozenMethods = new java.util.HashMap<String, Set<String>>(extendableMethods.size());
