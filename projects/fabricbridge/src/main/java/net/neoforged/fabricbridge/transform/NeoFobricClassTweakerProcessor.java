@@ -29,6 +29,7 @@ import net.neoforged.fabricbridge.compbridlnk.PolymerCompat;
 import net.neoforged.fabricbridge.compbridlnk.SodiumCompat;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
 import net.neoforged.neoforgespi.transformation.ClassProcessor;
+import net.neoforged.neoforgespi.transformation.ClassProcessorIds;
 import net.neoforged.neoforgespi.transformation.ProcessorName;
 
 public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
@@ -556,6 +557,17 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      */
     private static final Set<String> MIXIN_TARGETS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /**
+     * {@return whether a NeoForge access transformer can plausibly widen a method of this class}
+     *
+     * <p>Every game class qualifies, whether or not a rule of ours names it. The access transformers are
+     * not ours to query, so the only state-free way to be in the pipeline before them for whatever class
+     * they touch is to take every game class - see {@link #selectsForWidening}.
+     */
+    private static boolean isGameClass(String internalName) {
+        return internalName.startsWith("net/minecraft/") || internalName.startsWith("com/mojang/");
+    }
+
     /** Method access flags as they should look after Mixin, keyed by owner and {@code name + desc}. */
     private static final Map<String, Map<String, Integer>> DEFERRED_METHOD_ACCESS =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -647,6 +659,14 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
     }
 
     @Override
+    public Set<ProcessorName> runsBefore() {
+        // The original access recorded at the start of processClass has to be the class file's, so this
+        // processor has to be ahead of the access transformer that widens it. The sort happened to put
+        // it there by name; the dependency is real and is spelled out here.
+        return Set.of(ClassProcessorIds.ACCESS_TRANSFORMERS);
+    }
+
+    @Override
     public boolean handlesClass(SelectionContext selection) {
         if (!FabricBridge.hasFabricMods()) {
             return false;
@@ -654,7 +674,37 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         if (Boolean.getBoolean("neofobric.noClassTweaker")) {
             return false;
         }
-        var name = selection.type().getInternalName();
+        return selects(selection.type().getInternalName());
+    }
+
+    /**
+     * {@return whether this processor takes part in the pass over the class} - a function of the class
+     * name alone.
+     *
+     * <p>FML asks every processor whether it handles a class before the pass over that class starts, so
+     * a processor may not decide from anything an earlier processor writes during the pass. The deferrer
+     * and the widener mirror the name-only part of this predicate, {@link #selectsForWidening}, for that
+     * reason: they used to look at the record this processor writes, which left them out of every class's
+     * first pass - the one that loads it.
+     */
+    static boolean selects(String name) {
+        return selectsForWidening(name)
+                // Any class may be a descendant of a transitive-inject-interface target; the hierarchy
+                // check in processClass is what decides, and it is cached per class name.
+                || !transitiveInterfaces().isEmpty();
+    }
+
+    /**
+     * {@return whether a rule of this processor names the class, or an access transformer, a Fabric access
+     * widener or the access scan can widen one of its methods}
+     *
+     * <p>Every game class qualifies for the second half, whether or not a rule names it. The access
+     * transformers are not ours to query, so the only state-free way to be in the pipeline before them for
+     * whatever class they touch is to take every game class. The deferrer, the widener and the original
+     * access record go no wider than this: none of them has anything to do on a class that only the
+     * descendant check of {@link #selects} brings in.
+     */
+    static boolean selectsForWidening(String name) {
         if (DUCK_FALLBACKS.containsKey(name) || ACCESSOR_FIELDS.containsKey(name)) {
             return true;
         }
@@ -670,18 +720,18 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 || ENUM_EXTENSION_TARGETS.contains(name)
                 || net.neoforged.fabricbridge.compbridlnk.OwoCompat.handlesClass(name)
                 || isFabricClassTweakerTarget(name)
-                // Any class may be a descendant of a transitive-inject-interface target; the hierarchy
-                // check in processClass is what decides, and it is cached per class name.
-                || !transitiveInterfaces().isEmpty();
+                || isGameClass(name);
     }
 
     @Override
     public ComputeFlags processClass(TransformationContext context) {
         // Record before this processor (or the access transformer that follows it) widens anything.
-        // Every handled class is recorded, not only the Fabric mixin targets: a Fabric access widener
-        // can widen a method (fabric-api's PoiTypes#register) that a NeoForge mod's mixin then selects
-        // with local capture, and that mixin needs the same original flags.
-        recordOriginalMethodAccess(context.node());
+        // Every class a widening can reach is recorded, not only the Fabric mixin targets: a Fabric access
+        // widener can widen a method (fabric-api's PoiTypes#register) that a NeoForge mod's mixin then
+        // selects with local capture, and that mixin needs the same original flags.
+        if (selectsForWidening(context.node().name)) {
+            recordOriginalMethodAccess(context.node());
+        }
         // Whichever of the bridge's processors sees a class first asks Mixin to prepare the Fabric configs;
         // until that has happened, a config's target class would keep no mixins from it, silently. See
         // FabricBootstrapProcessor#forceMixinPreparationIfPending.
@@ -990,7 +1040,8 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
     }
 
     /**
-     * {@return whether this class has private methods a Fabric class reaches directly}
+     * Widens the private methods the Fabric access scan found; fields and the class itself are widened
+     * earlier, because Mixin's method metadata is the thing that has to stay in agreement.
      *
      * <p>These are widened by {@code FabricMethodWidenerProcessor}, not here: Mixin builds its
      * {@code ClassInfo} metadata from the class file before any widening, and a mixin that selects a
@@ -999,15 +1050,8 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * {@code TranslatableContents#decomposeTemplate} and {@code ComponentSerialization#createCodec}).
      * Widening after Mixin leaves Mixin's view consistent and still gives the calling mod the public
      * method it needs in the final class.
-     */
-    static boolean hasScannedMethods(String internalName) {
-        return WIDEN_PRIVATE_MEMBERS.containsKey(internalName);
-    }
-
-    /**
-     * Widens the private methods the access scan found. Runs after Mixin (see {@link #hasScannedMethods});
-     * fields and the class itself are widened earlier, because Mixin's method metadata is the thing that
-     * has to stay in agreement.
+     *
+     * @return whether any method was changed
      */
     static boolean widenScannedMethods(ClassNode node) {
         var members = WIDEN_PRIVATE_MEMBERS.get(node.name);
@@ -1025,29 +1069,20 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         return changed;
     }
 
-    /** {@return whether a Fabric mixin applies to this class} */
-    static boolean isMixinTarget(String internalName) {
-        return MIXIN_TARGETS.contains(internalName);
-    }
-
-    /** {@return whether this class passed through the class tweaker, so its original access is known} */
-    static boolean hasOriginalMethodAccess(String internalName) {
-        return ORIGINAL_METHOD_ACCESS.containsKey(internalName);
-    }
-
     private static void recordOriginalMethodAccess(ClassNode node) {
         ORIGINAL_METHOD_ACCESS.computeIfAbsent(node.name, key -> {
             var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
             for (var method : node.methods) {
+                // A public method cannot be widened any further, so it is never deferred. Leaving it
+                // out keeps the record small - every game class has one now, not only the classes a
+                // rule names.
+                if ((method.access & Opcodes.ACC_PUBLIC) != 0) {
+                    continue;
+                }
                 map.put(method.name + method.desc, method.access);
             }
             return map;
         });
-    }
-
-    /** {@return whether this class has method visibility waiting to be restored after Mixin} */
-    static boolean hasDeferredMethodAccess(String internalName) {
-        return DEFERRED_METHOD_ACCESS.containsKey(internalName);
     }
 
     /**

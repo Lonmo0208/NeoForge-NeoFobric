@@ -13,7 +13,7 @@ import net.neoforged.neoforgespi.transformation.ClassProcessorIds;
 import net.neoforged.neoforgespi.transformation.ProcessorName;
 
 /**
- * Hands Mixin the class file's original method visibility for every class a Fabric mixin targets.
+ * Hands Mixin the class file's original method visibility for every class a widening can reach.
  *
  * <p>NeoForge access transformers and Fabric access wideners widen methods before Mixin runs. Mixin's
  * {@code ClassInfo}, however, is built from the class file on disk; a mixin using
@@ -45,12 +45,14 @@ public final class FabricVisibilityDeferrerProcessor implements ClassProcessor {
         if (!FabricBridge.hasFabricMods()) {
             return false;
         }
-        var name = context.type().getInternalName();
-        // Every class whose original access was recorded can have been widened by an access widener or
-        // transformer - not only the ones a Fabric mixin targets, because a NeoForge mod's mixin can use
-        // @ModifyVariable/@Local on the same class and needs the same consistent metadata.
-        return NeoFobricClassTweakerProcessor.isMixinTarget(name)
-                || NeoFobricClassTweakerProcessor.hasOriginalMethodAccess(name);
+        // The classes a widening can reach, by name for the same reason the class tweaker decides by name:
+        // FML asks every processor whether it handles a class before the pass over that class starts.
+        // Reading the class tweaker's record here instead answered "no" for a class's first pass - the
+        // record is written during that pass - and "yes" for every later one. The first pass is the
+        // one that loads the class: the access transformer's widening reached Mixin unopposed there and a
+        // @Local handler died with LVTGeneratorError (fusion's ModelDiscoveryMixin against modernfix's
+        // and puzzleslib's transformers), while a retried pass went through.
+        return NeoFobricClassTweakerProcessor.selectsForWidening(context.type().getInternalName());
     }
 
     @Override
