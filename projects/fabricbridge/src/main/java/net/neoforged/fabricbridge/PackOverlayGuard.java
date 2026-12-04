@@ -69,7 +69,7 @@ public final class PackOverlayGuard {
             if (isForeignBuildPack(pack)) {
                 return null;
             }
-            return findMethod(METADATA_SECTION, pack, "getMetadataSection").invoke(pack, type);
+            return findMethod(METADATA_SECTION, pack, "getMetadataSection", 1).invoke(pack, type);
         } catch (InvocationTargetException e) {
             // The pack's own failure, not the guard's: hand it on exactly as a direct call would.
             var cause = e.getCause();
@@ -99,10 +99,19 @@ public final class PackOverlayGuard {
     }
 
     /** {@return whether this pack comes from an FML mod's jar} */
+    /** Same normalization as the bridge's shell FML mod id. */
+    private static String normalizeModId(String id) {
+        var normalized = id.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
+        if (normalized.isEmpty() || normalized.charAt(0) < 'a' || normalized.charAt(0) > 'z') {
+            normalized = "fabric_" + normalized;
+        }
+        return normalized;
+    }
+
     private static boolean isForeignBuildPack(Object pack) {
         try {
             // Pack ids read "mod/<namespace>:<path>"; vanilla and file packs have no namespace to test.
-            var id = (String) findMethod(PACK_ID, pack, "packId").invoke(pack);
+            var id = (String) findMethod(PACK_ID, pack, "packId", 0).invoke(pack);
             var colon = id.indexOf(':');
             if (colon < 0) {
                 return false;
@@ -111,7 +120,13 @@ public final class PackOverlayGuard {
             var namespace = id.substring(colon + 1, slash < 0 ? id.length() : slash);
             // FML's mod list is the part of the test pure Fabric cannot make: the bridge also exposes FML
             // mods to the Fabric side (stub metadata for the mod lists), so asking fabric-loader would say
-            // "known" for both kinds of mod.
+            // "known" for both kinds of mod. But the bridge also registers a shell FML mod for every
+            // Architectury-based Fabric mod, so membership alone misclassifies those Fabric builds as
+            // foreign and drops their own overlay conditions.
+            if (net.neoforged.fabricbridge.discovery.FabricJarRegistry.getEntries().values().stream()
+                    .anyMatch(info -> normalizeModId(info.modId()).equals(normalizeModId(namespace)))) {
+                return false;
+            }
             if (ModList.get().getModContainerById(namespace).isEmpty()) {
                 return false;
             }
@@ -134,14 +149,17 @@ public final class PackOverlayGuard {
      * {@code PackResources} object than a plain {@code Class.forName} from this bridge would find), and a
      * method resolved through the wrong view rejects the receiver at invoke time.
      */
-    private static Method findMethod(Map<Class<?>, Method> cache, Object target, String name) throws ReflectiveOperationException {
+    private static Method findMethod(Map<Class<?>, Method> cache, Object target, String name, int arity)
+            throws ReflectiveOperationException {
         var cls = target.getClass();
         var cached = cache.get(cls);
         if (cached != null) {
             return cached;
         }
         for (var method : cls.getMethods()) {
-            if (method.getName().equals(name) && method.getParameterCount() <= 1) {
+            // Exact arity: a class with both getMetadataSection() and getMetadataSection(type) must
+            // not cache the no-arg overload for the one-argument call.
+            if (method.getName().equals(name) && method.getParameterCount() == arity) {
                 cache.put(cls, method);
                 return method;
             }

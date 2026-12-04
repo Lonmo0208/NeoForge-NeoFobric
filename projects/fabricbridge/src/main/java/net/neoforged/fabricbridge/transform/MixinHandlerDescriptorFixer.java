@@ -112,15 +112,20 @@ public final class MixinHandlerDescriptorFixer {
             if (injector == null) {
                 continue;
             }
-            var targetName = readTargetMethodName(injector);
-            if (targetName == null) {
+            var selector = readTargetSelector(injector);
+            if (selector == null) {
                 continue;
             }
-            var candidates = targetMethods.get(targetName);
+            var candidates = targetMethods.get(selector.name());
             if (candidates == null) {
                 continue;
             }
             for (var target : candidates) {
+                // A selector that names a descriptor pins one overload; reordering the handler to a
+                // different overload's parameter order would make Mixin weave it into the wrong method.
+                if (selector.desc() != null && !target.desc.equals(selector.desc())) {
+                    continue;
+                }
                 if (reorder(handler, target)) {
                     LOGGER.info("[NeoFobric] Realigned handler {}#{} to the parameter order of target method {}{}",
                             node.name.replace('/', '.'), handler.name, target.name, target.desc);
@@ -265,6 +270,10 @@ public final class MixinHandlerDescriptorFixer {
             return false;
         }
         handler.desc = newDesc;
+        // The generic signature still lists the types in the old order (or with the old positions);
+        // keeping it would attach sugar generics to the wrong parameters. A null signature is valid
+        // and makes Mixin fall back to the descriptor.
+        handler.signature = null;
         remapLocalVariableTypes(handler, oldDesc, newDesc);
         return true;
     }
@@ -397,9 +406,10 @@ public final class MixinHandlerDescriptorFixer {
      * with a descriptor ({@code "foo(I)V"}), a qualified form ({@code "com.example.Foo#foo"}) or an
      * array of those.
      *
-     * @return the bare target method name, or {@code null}
+     * @return the target name and, when the selector spelled one, its descriptor; {@code null} when
+     *         the annotation has no method element
      */
-    private static String readTargetMethodName(AnnotationNode injector) {
+    private static TargetSelector readTargetSelector(AnnotationNode injector) {
         var values = injector.values;
         if (values == null) {
             return null;
@@ -410,17 +420,25 @@ public final class MixinHandlerDescriptorFixer {
             }
             var value = values.get(i + 1);
             if (value instanceof String name) {
-                return bareMethodName(name);
+                return TargetSelector.of(name);
             }
             if (value instanceof List<?> list) {
                 for (var element : list) {
                     if (element instanceof String name) {
-                        return bareMethodName(name);
+                        return TargetSelector.of(name);
                     }
                 }
             }
         }
         return null;
+    }
+
+    /** A Mixin method selector: the bare name, plus the descriptor when the selector carried one. */
+    private record TargetSelector(String name, String desc) {
+        static TargetSelector of(String selector) {
+            var open = selector.indexOf('(');
+            return new TargetSelector(bareMethodName(selector), open < 0 ? null : selector.substring(open));
+        }
     }
 
     private static String bareMethodName(String target) {

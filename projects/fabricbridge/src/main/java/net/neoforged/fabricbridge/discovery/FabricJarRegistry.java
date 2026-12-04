@@ -54,9 +54,14 @@ public final class FabricJarRegistry {
     private FabricJarRegistry() {}
 
     public static void markForeignModPath(Path path) {
-        if (FOREIGN_MOD_PATHS.add(path)) {
-            FOREIGN_MOD_FILE_NAMES = null;
-            FOREIGN_MOD_GENERATION.incrementAndGet();
+        // Same monitor as foreignModFileNames(): invalidating outside it let a concurrent rebuild
+        // publish a name set built before this addition, permanently losing the new jar from the
+        // hidden-resource filter.
+        synchronized (FabricJarRegistry.class) {
+            if (FOREIGN_MOD_PATHS.add(path)) {
+                FOREIGN_MOD_FILE_NAMES = null;
+                FOREIGN_MOD_GENERATION.incrementAndGet();
+            }
         }
     }
 

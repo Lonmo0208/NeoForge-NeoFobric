@@ -166,7 +166,11 @@ final class BridgedLauncher implements FabricLauncher {
 
         @Override
         public java.net.URL getResource(String name) {
-            return isFiltered(name) ? null : delegate.getResource(name);
+            var url = delegate.getResource(name);
+            // Only the URLs of the FML-owned jars are hidden. Returning null for every fabric.mod.json
+            // as soon as one foreign mod existed hid the genuine Fabric mods from any mod that reads its
+            // own metadata through the class loader.
+            return FABRIC_MOD_JSON.equals(name) && isForeign(url) ? null : url;
         }
 
         @Override
@@ -187,7 +191,11 @@ final class BridgedLauncher implements FabricLauncher {
 
         @Override
         public InputStream getResourceAsStream(String name) {
-            return isFiltered(name) ? null : delegate.getResourceAsStream(name);
+            var url = delegate.getResource(name);
+            if (FABRIC_MOD_JSON.equals(name) && isForeign(url)) {
+                return null;
+            }
+            return delegate.getResourceAsStream(name);
         }
 
         private boolean isFiltered(String name) {
@@ -195,7 +203,17 @@ final class BridgedLauncher implements FabricLauncher {
         }
 
         private boolean isForeign(java.net.URL url) {
+            if (url == null) {
+                return false;
+            }
             var text = url.toString();
+            // The URL percent-encodes spaces and other characters in the jar path; compare the decoded
+            // form so a hidden jar whose name contains a space is still recognized.
+            try {
+                text = java.net.URLDecoder.decode(text, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException ignored) {
+                // Keep the raw form when it is not valid percent-encoding.
+            }
             for (var jarName : hiddenJarNames) {
                 if (text.contains(jarName)) {
                     return true;

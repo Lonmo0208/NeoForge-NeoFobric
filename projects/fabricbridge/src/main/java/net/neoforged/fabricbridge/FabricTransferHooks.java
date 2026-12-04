@@ -271,17 +271,21 @@ public final class FabricTransferHooks {
             }
             closeCallbacks.clear();
 
-            // The other half: this is what makes both sides commit or roll back together.
+            // The other half: this is what makes both sides commit or roll back together. The stack
+            // bookkeeping has to happen even when the NeoForge commit/close throws, or the manager keeps
+            // pointing at a closed transaction and every later lifecycle/open lookup is wrong.
             var type = neoTransactionClass();
-            if (committed) {
-                type.getMethod("commit").invoke(neo);
-            } else {
-                type.getMethod("close").invoke(neo);
+            try {
+                if (committed) {
+                    type.getMethod("commit").invoke(neo);
+                } else {
+                    type.getMethod("close").invoke(neo);
+                }
+            } finally {
+                state.stack.set(depth, null);
+                state.stack.subList(depth, state.stack.size()).clear();
+                state.currentDepth = depth - 1;
             }
-
-            state.stack.set(depth, null);
-            state.stack.subList(depth, state.stack.size()).clear();
-            state.currentDepth = depth - 1;
 
             if (depth == 0) {
                 state.processingRootCommit = true;
@@ -302,7 +306,11 @@ public final class FabricTransferHooks {
         private RuntimeException runCallback(RuntimeException failure, Object callback, String name, int arity,
                 Object... args) {
             try {
-                callback.getClass().getMethod(name, methodTypes(arity)).invoke(callback, args);
+                // Resolve on the public callback interface, not the callback's own class: callbacks are
+                // lambdas or package-private SnapshotParticipant subclasses, and invoking their declared
+                // override from this package throws IllegalAccessException - the close callback never ran.
+                var owner = "onClose".equals(name) ? load(FA_CLOSE_CALLBACK) : load(FA_OUTER_CLOSE_CALLBACK);
+                owner.getMethod(name, methodTypes(arity)).invoke(callback, args);
                 return failure;
             } catch (InvocationTargetException e) {
                 var cause = e.getCause();

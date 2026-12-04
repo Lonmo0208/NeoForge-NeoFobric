@@ -55,9 +55,14 @@ public final class InjectedInterfaceSource {
      */
     public static synchronized Map<String, List<String>> get() {
         if (interfaces == null) {
-            interfaces = load();
+            var loaded = load();
+            if (loaded != null) {
+                // Cache only a real answer; a transient read failure stays retryable instead of
+                // disabling every injected interface for the rest of the run.
+                interfaces = loaded;
+            }
         }
-        return interfaces;
+        return interfaces == null ? Map.of() : interfaces;
     }
 
     private static Map<String, List<String>> load() {
@@ -77,6 +82,8 @@ public final class InjectedInterfaceSource {
                 return parsed;
             } catch (Throwable t) {
                 LOGGER.debug("[NeoFobric] Could not read {} through {}", RESOURCE, loader, t);
+                // A read failure may be transient; null tells get() not to cache it.
+                return null;
             }
         }
         LOGGER.warn("[NeoFobric] {} not found - classes will keep whatever interfaces they already have",

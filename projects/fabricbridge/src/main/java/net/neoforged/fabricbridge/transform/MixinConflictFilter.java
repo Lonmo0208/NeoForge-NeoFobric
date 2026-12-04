@@ -224,11 +224,6 @@ public final class MixinConflictFilter {
                             NeoFobricClassTweakerProcessor.registerDuckFallback(target, duckInterfaces);
                         }
                         removals.add(mixinClass);
-                    } else {
-                        // Realign injector handler parameters that NeoForge's reshaped signatures moved
-                        // around; see MixinHandlerDescriptorFixer. The rewritten bytes are written to
-                        // the realigned jar copy by MixinJarPatcher.
-                        MixinHandlerDescriptorFixer.fix(classBytes, targetBytecode::apply);
                     }
                 } catch (Exception e) {
                     LOGGER.debug("[NeoFobric] Failed to inspect mixin class {} for conflicts", mixinClass, e);
@@ -248,8 +243,13 @@ public final class MixinConflictFilter {
             var withLeading = java.util.regex.Pattern.compile("\\s*,\\s*" + quoted);
             if (withTrailing.matcher(relaxed).find()) {
                 relaxed = withTrailing.matcher(relaxed).replaceAll("");
-            } else {
+            } else if (withLeading.matcher(relaxed).find()) {
                 relaxed = withLeading.matcher(relaxed).replaceAll("");
+            } else {
+                // The element is the only one left in its array, so there is no comma to consume. The
+                // comma-anchored patterns never matched it and the config was returned unchanged while
+                // the log claimed the mixin was dropped.
+                relaxed = java.util.regex.Pattern.compile(quoted).matcher(relaxed).replaceFirst("");
             }
             LOGGER.info("[NeoFobric] Dropped mixin {} from {} - its target method already exists in NeoForge", mixinClass, modId);
         }
@@ -389,7 +389,7 @@ public final class MixinConflictFilter {
      * Extracts a plain top-level string value (e.g. "package") from the config JSON.
      */
     private static String readTopLevelString(String text, String key) {
-        var matcher = java.util.regex.Pattern.compile("\"" + key + "\"\s*:\s*\"([^\"]*)\"").matcher(text);
+        var matcher = java.util.regex.Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(text);
         return matcher.find() ? matcher.group(1) : null;
     }
 
