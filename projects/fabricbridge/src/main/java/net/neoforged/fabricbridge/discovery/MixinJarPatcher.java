@@ -7384,7 +7384,17 @@ public final class MixinJarPatcher {
                     | java.nio.file.FileAlreadyExistsException e) {
                 // Some Windows filesystems reject ATOMIC_MOVE when the target exists; a plain replace
                 // still completes before the cache stamp is written.
-                Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AccessDeniedException denied) {
+                    patchedPath = moveAside(temporary, patchedPath);
+                }
+            } catch (java.nio.file.AccessDeniedException denied) {
+                // The previous realigned copy is still open somewhere in this process (Windows then
+                // refuses to replace it). Writing the fully patched copy next to it keeps the launch
+                // going; this is the normal state after a bridge update, when every cache entry is
+                // rebuilt at once.
+                patchedPath = moveAside(temporary, patchedPath);
             }
         } catch (IOException e) {
             deleteQuietly(temporary);
@@ -8212,5 +8222,26 @@ public final class MixinJarPatcher {
         } catch (IOException e) {
             LOGGER.debug("[NeoFobric] Failed to delete {}", path, e);
         }
+    }
+
+    /**
+     * Moves a freshly patched jar to a name that is not open, when its canonical cache path is.
+     *
+     * <p>On Windows a file held open by this process cannot be replaced, and the discovery layer keeps
+     * the realigned jars it registered open. A bridge update invalidates every cache entry at once, so
+     * the canonical path is locked exactly then. Landing the new copy beside it keeps the launch going;
+     * the stale file is replaced by a later launch that starts without it open.
+     */
+    private static Path moveAside(Path temporary, Path target) throws IOException {
+        var alternative = target.resolveSibling(target.getFileName() + ".next");
+        try {
+            Files.move(temporary, alternative, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.AccessDeniedException e) {
+            alternative = target.resolveSibling(target.getFileName() + "." + System.nanoTime() + ".jar");
+            Files.move(temporary, alternative, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        LOGGER.info("[NeoFobric] {} is open in this process; the patched copy landed as {}",
+                target.getFileName(), alternative.getFileName());
+        return alternative;
     }
 }
