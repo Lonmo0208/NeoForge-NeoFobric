@@ -19,7 +19,7 @@
 2. **26.1.2 的"伪原版"调用点** —— Cp26.1 为 26.1.2 模组的 mixin 补出的落点；NeoForge 的平台语义照旧；
 3. **Fabric 模组** —— 桥按 Fabric 的规矩加载，和 NeoForge 模组并排跑。
 
-**不装任何 Fabric 模组时，它就是带 Cp26.1 兼容的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。版本号：**`26.1.26w14a.139-26w14a-NeoFobric`**。
+**不装任何 Fabric 模组时，它就是带 Cp26.1 兼容的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。版本号：**`26.1.26w14a.140-26w14a-NeoFobric`**。
 
 ### 为什么用 26.1.2 的 Fabric API？
 
@@ -34,7 +34,7 @@ bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAP
 - **Fabric API 服务端套件**：**`All 100 required tests passed`** ✓（0.155.3+26.1.2，2026-11-03）；
 - **Fabric API 客户端套件**：**`BUILD SUCCESSFUL`** ✓（2026-11-03）—— 客户端 tag、tag 移除、专服 client tag、动态注册表同步、命令、HUD 图层截图对比（`HudTests`）、关卡渲染事件截图（`LevelRenderEventsTests`）与 PIP 渲染器用例全过。
 - **26.1.26w14a.139（2026-12-03）创造模式物品栏：标签排序 + 搜索**（回移 26.3）：面板下方搜索框按显示名/注册名过滤标签页，其余标签页按显示名排序、10 个一页，原版 10 个标签页保留第一页；配置 `config/neofobric-creative-tabs.json`。注册表补了 `getVanillaTabs()`/原版顺序表，页对象补了 `getTabs()`，屏幕补丁用 `genPatches` 重生成并加了中英 lang 键。桥还会从 Fabric 模组副本里丢掉**只含局部 glyph** 的 `assets/minecraft/font/default.json`，避免 Fabric 资源包覆盖 vanilla 默认字体把中文变成“口口”（YACL 3.9.7 Fabric 版就是这种）；仍引用 `unifont` 的完整字体替换保留。本支构建通过，本轮未重跑 439 件实机。
-- **2026-12-05（未发布）**：① **Sensor 的 26.1.2 形状**：26w14a 把 `Sensor` 泛型放宽成 `E extends Entity & Targetable`，`tick` / `doTick` 的擦除从 `LivingEntity` 变成 `Entity`。26.1.2 模组（lithium 的 `SensorHelper.enableSensor`，以及 friendsandfoes / fish_of_thieves / bagus_lib / mca / animal_feeding_trough 等只覆写 `doTick(ServerLevel, LivingEntity)` 的 sensor 子类）因此要么 `NoSuchMethodError`，要么 sensor 永远不跑（旧代码靠吞 `AbstractMethodError` 掩盖）。源码声明不出来（`E = LivingEntity` 的子类会与泛型方法同擦除、javac name clash），改由平台 coremods 的 `compat/SensorCompat` 在类文件层补：`tick(ServerLevel, LivingEntity)` 转发、abstract `doTick(ServerLevel, Entity)` 改成"instanceof LivingEntity → 调 `doTick(LivingEntity)`"的转发体（带 CHECKCAST）、补空体 `doTick(ServerLevel, LivingEntity)`。② **McApiDiff 点名的 13 处 26.1.2 重载**（发射器家族、Warden、NearestVisibleLivingEntities、ItemUtils、Hopper、BedRenderState、pick 包等）与 `TreeGrower`（布尔 `growTree` 还原为可覆写入口，26w14a 的 `growTreeWithResult` 供 living block 树苗使用）/ `LivingBlock#getOwner`（返回 `Entity`，值不变）的形状恢复。③ **LVT 选择修复**（deferrer/widener 只按类名判定）与**创造栏锚点**（`init` 仍调 `getSortedCreativeModeTabs()`）同回移。④ dev 实测：439 件套（**lithium 已装回**）进旧存档，并**新建世界 2.3 秒进入**；`NoSuchMethodError` / `VerifyError` / `LVTGeneratorError` 全 0，日志有 `sensor_compat` 处理器与 `Restored the 26.1.2 shapes …`。
+- **2026-12-05（26.1.26w14a.140）**：① **Sensor 的 26.1.2 形状**：26w14a 把 `Sensor` 泛型放宽成 `E extends Entity & Targetable`，`tick` / `doTick` 的擦除从 `LivingEntity` 变成 `Entity`。26.1.2 模组（lithium 的 `SensorHelper.enableSensor`，以及 friendsandfoes / fish_of_thieves / bagus_lib / mca / animal_feeding_trough 等只覆写 `doTick(ServerLevel, LivingEntity)` 的 sensor 子类）因此要么 `NoSuchMethodError`，要么 sensor 永远不跑（旧代码靠吞 `AbstractMethodError` 掩盖）。源码声明不出来（`E = LivingEntity` 的子类会与泛型方法同擦除、javac name clash），改由平台 coremods 的 `compat/SensorCompat` 在类文件层补：`tick(ServerLevel, LivingEntity)` 转发、abstract `doTick(ServerLevel, Entity)` 改成"instanceof LivingEntity → 调 `doTick(LivingEntity)`"的转发体（带 CHECKCAST）、补空体 `doTick(ServerLevel, LivingEntity)`。② **McApiDiff 点名的 13 处 26.1.2 重载**（发射器家族、Warden、NearestVisibleLivingEntities、ItemUtils、Hopper、BedRenderState、pick 包等）与 `TreeGrower`（布尔 `growTree` 还原为可覆写入口，26w14a 的 `growTreeWithResult` 供 living block 树苗使用）/ `LivingBlock#getOwner`（返回 `Entity`，值不变）的形状恢复。③ **LVT 选择修复**（deferrer/widener 只按类名判定）与**创造栏锚点**（`init` 仍调 `getSortedCreativeModeTabs()`）同回移。④ dev 实测：439 件套（**lithium 已装回**）进旧存档，并**新建世界 2.3 秒进入**；`NoSuchMethodError` / `VerifyError` / `LVTGeneratorError` 全 0，日志有 `sensor_compat` 处理器与 `Restored the 26.1.2 shapes …`。
 
 
 **跑客户端套件的一个前提**：它的截图模板是按**默认 70° FOV** 录的，而 `run/client/options.txt` 和日常游玩共用 —— 一旦被 zoom 模组或设置改成 75°（`fov:0.125`），世界截图整体缩成 0.91 倍（`tan 37.5° / tan 35°`），`LevelRenderEventsTests` 就会报模板不匹配，看着像渲染坏了，其实是选项漂了。复跑前把 `run/client/options.txt` 的 `fov` 固定回 `0.0`（=70°），跑完再还原即可。
@@ -104,7 +104,7 @@ git checkout 26w14aCp26-Neofobric
 
 **NeoFobric** is a bridge that lets fabric-loader run inside a NeoForge instance. This branch (`26w14aCp26-Neofobric`) sits on **Minecraft 26w14a** (this year's April-Fools snapshot, derived from 26.1.2) plus this repository's **`26w14a-Cp26.1`** compatibility line, which adds the call sites that let **26.1.2 NeoForge mods** install on 26w14a. The bridge then pulls the real **fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, so Fabric mods are loaded the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers and Fabric mixin configs.
 
-Three shapes therefore coexist here: 26w14a's own vanilla call sites and April-Fools behaviour; 26.1.2's "pseudo-vanilla" call sites added by Cp26.1 for 26.1.2 mod mixins; and the NeoForge platform semantics. With no Fabric mod installed, this is plain NeoForge with the Cp26.1 compatibility layer. Version: **`26.1.26w14a.139-26w14a-NeoFobric`**.
+Three shapes therefore coexist here: 26w14a's own vanilla call sites and April-Fools behaviour; 26.1.2's "pseudo-vanilla" call sites added by Cp26.1 for 26.1.2 mod mixins; and the NeoForge platform semantics. With no Fabric mod installed, this is plain NeoForge with the Cp26.1 compatibility layer. Version: **`26.1.26w14a.140-26w14a-NeoFobric`**.
 
 **Fabric API**: 26w14a ships 0.145.2, which is too old and too thin for 26.1.2-era mods. The bridge therefore reports the game version as **26.1.2** (`neofobric.fabricGameVersion`) to Fabric's dependency checks, and the test line targets **Fabric API 0.155.3+26.1.2**. The 0.145.2 test set is kept under `projects/neoforge/run/{client,server}/mods-145-*` for comparison runs.
 
@@ -112,7 +112,7 @@ Three shapes therefore coexist here: 26w14a's own vanilla call sites and April-F
 
 **Known gaps**: FFAPI (Forgified Fabric API) and Sinytra Connector cannot be installed alongside this bridge (same packages / same job). Use 26.1.2-built mods; do not drop 26.2/26.3 mods into it.
 
-**Install & build**: build with `./gradlew :neoforge:installerJar`, install the resulting `26.1.26w14a.139-26w14a-NeoFobric` version, then drop both Fabric and 26.1.2 NeoForge mods into `mods/`. The first launch is slow: the bridge rewrites the Fabric jars it needs (mixin anchor realignment) into `.neofobric/` and reuses that cache afterwards; any change to the mod set invalidates the cache. `-Dneofobric.noPatchCache=true` forces a rebuild for debugging.
+**Install & build**: build with `./gradlew :neoforge:installerJar`, install the resulting `26.1.26w14a.140-26w14a-NeoFobric` version, then drop both Fabric and 26.1.2 NeoForge mods into `mods/`. The first launch is slow: the bridge rewrites the Fabric jars it needs (mixin anchor realignment) into `.neofobric/` and reuses that cache afterwards; any change to the mod set invalidates the cache. `-Dneofobric.noPatchCache=true` forces a rebuild for debugging.
 
 **Licensing**: see [README-LICENSE.md](README-LICENSE.md). Our own code is `LGPL-2.1-only`; embedded Fabric API modules and fabric-loader stay `Apache-2.0`. No code was copied from FFAPI or Sinytra Connector.
 
