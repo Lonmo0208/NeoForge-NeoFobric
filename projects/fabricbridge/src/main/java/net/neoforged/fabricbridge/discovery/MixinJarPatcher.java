@@ -1637,6 +1637,19 @@ public final class MixinJarPatcher {
             "Lcom/llamalad7/mixinextras/injector/wrapwithcondition/WrapWithCondition;");
 
     /**
+     * The injectors that own an injection point outright: two of them at the same instruction cannot both
+     * run, so Mixin picks the higher priority and skips the other. {@link #lowerOptionalInjectorPriorities}
+     * makes sure an optional one never wins that contest over a required one.
+     */
+    private static final java.util.Set<String> CONFLICTING_INJECTOR_ANNOTATIONS = java.util.Set.of(
+            "Lorg/spongepowered/asm/mixin/injection/Redirect;",
+            "Lorg/spongepowered/asm/mixin/injection/ModifyArg;",
+            "Lorg/spongepowered/asm/mixin/injection/ModifyConstant;");
+
+    /** The priority an optional mixin is demoted to; the default is 1000, so a default-priority competitor wins. */
+    private static final int OPTIONAL_MIXIN_PRIORITY = 999;
+
+    /**
      * Points references to a mod's loader-specific classes at the build that will actually load.
      *
      * <p>Some mods ship the same code once per loader with the loader's own classes in a loader-named
@@ -1708,6 +1721,113 @@ public final class MixinJarPatcher {
         var writer = new ClassWriter(0);
         node.accept(writer);
         LOGGER.info("[NeoFobric] Realigned stale Mixin annotation targets in {}", entryName);
+        return writer.toByteArray();
+    }
+
+
+     /**
+     * Demotes the mixin priority of a class whose conflicting injectors are all optional.
+     *
+     * <p>Mixin allows one injector per injection point: when two mods redirect the same call, the one from
+     * the mixin with the higher <em>mixin</em> priority ({@code @Mixin(priority)}) is applied and the other
+     * is skipped with a warning. A skipped injector that was declared optional loses nothing - it exists to
+     * adjust behaviour, not to implement it - but a skipped one that is required aborts the whole launch
+     * with {@code InjectionError}. Polytone and Seamless Portals both redirect
+     * {@code Frustum.pointInFrustum} in the particle group's {@code extractRenderState}: polytone's is
+     * declared {@code require = 0}, the portal mod's is required, and with both mixins at the default
+     * priority the load order put the optional one first and the required one killed the game.
+     *
+     * <p>The demotion is one step below the default, not to the bottom: a competing default-priority mixin
+     * wins the point, which is the only outcome in which both mods can load, while this mixin keeps beating
+     * anything declared lower than the default (and its other injections keep their relative order).
+     *
+     * @return the rewritten class bytes, or {@code null} when nothing had to change
+     */
+    private static byte[] lowerOptionalInjectorPriorities(byte[] bytes, String entryName) {
+        // Cheap gate: the annotation descriptors are plain ASCII in the constant pool, so a class without
+        // any injector annotation - almost every class - costs one byte scan instead of a full parse. The
+        // gate cannot rely on the path: polytone keeps its mixins under "mixins/" (plural), which the
+        // mixin-class check does not match, and this pass has to see those classes too.
+        if (!containsAscii(bytes, "spongepowered/asm/mixin/injection/")) {
+            return null;
+        }
+        ClassNode node;
+        try {
+            node = new ClassNode();
+            new ClassReader(bytes).accept(node, 0);
+        } catch (Exception e) {
+            return null;
+        }
+        var optional = 0;
+        for (var method : node.methods) {
+            // List.of rejects nulls, and most methods carry only one of the two lists.
+            var annotationsHere = new java.util.ArrayList<AnnotationNode>(2);
+            if (method.visibleAnnotations != null) {
+                annotationsHere.addAll(method.visibleAnnotations);
+            }
+            if (method.invisibleAnnotations != null) {
+                annotationsHere.addAll(method.invisibleAnnotations);
+            }
+            for (var annotation : annotationsHere) {
+                if (annotation.desc == null || annotation.values == null
+                        || !CONFLICTING_INJECTOR_ANNOTATIONS.contains(annotation.desc)) {
+                    continue;
+                }
+                for (var i = 0; i < annotation.values.size(); i += 2) {
+                    if ("require".equals(annotation.values.get(i)) && Integer.valueOf(0).equals(annotation.values.get(i + 1))) {
+                        optional++;
+                    }
+                }
+            }
+        }
+        if (optional == 0) {
+            return null;
+        }
+        // The consumer that owns the point is compared through the mixin's priority, so that is the value
+        // to change. A mixin already declared below the default already yields.
+        AnnotationNode mixin = null;
+        var lists = new java.util.ArrayList<java.util.List<AnnotationNode>>(2);
+        if (node.visibleAnnotations != null) {
+            lists.add(node.visibleAnnotations);
+        }
+        if (node.invisibleAnnotations != null) {
+            lists.add(node.invisibleAnnotations);
+        }
+        for (var list : lists) {
+            for (var annotation : list) {
+                if ("Lorg/spongepowered/asm/mixin/Mixin;".equals(annotation.desc)) {
+                    mixin = annotation;
+                    break;
+                }
+            }
+        }
+        if (mixin == null) {
+            return null;
+        }
+        if (mixin.values == null) {
+            mixin.values = new java.util.ArrayList<>();
+        }
+        var priorityIndex = -1;
+        var priority = 1000;
+        for (var i = 0; i < mixin.values.size(); i += 2) {
+            if ("priority".equals(mixin.values.get(i)) && mixin.values.get(i + 1) instanceof Integer declared) {
+                priorityIndex = i + 1;
+                priority = declared;
+            }
+        }
+        if (priority < OPTIONAL_MIXIN_PRIORITY) {
+            return null;
+        }
+        if (priorityIndex < 0) {
+            mixin.values.add("priority");
+            mixin.values.add(OPTIONAL_MIXIN_PRIORITY);
+        } else {
+            mixin.values.set(priorityIndex, OPTIONAL_MIXIN_PRIORITY);
+        }
+        var writer = new ClassWriter(0);
+        node.accept(writer);
+        LOGGER.info("[NeoFobric] Demoted the mixin priority of {} to {} ({} optional injector(s)) so a required"
+                + " injector at the same point wins", entryName, OPTIONAL_MIXIN_PRIORITY, optional);
         return writer.toByteArray();
     }
 
@@ -5927,6 +6047,11 @@ public final class MixinJarPatcher {
         }
     }
 
+    /** Forgets the cached patched copy of this jar, so the next launch patches it again. */
+    public static void invalidatePatchCache(Path jarPath) {
+        deleteQuietly(patchCacheFile(jarPath));
+    }
+
     private static Path patchCacheFile(Path jarPath) {
         var patched = realignedPath(jarPath);
         return patched.resolveSibling(patched.getFileName() + ".neofobric-stamp");
@@ -7077,6 +7202,11 @@ public final class MixinJarPatcher {
                             patched.put(entry.getName(), withCalls);
                         }
                     }
+                    // Mods that keep their mixins outside a "mixin/" package still declare injectors here.
+                    var latePrioritized = lowerOptionalInjectorPriorities(plain, entry.getName());
+                    if (latePrioritized != null) {
+                        patched.put(entry.getName(), latePrioritized);
+                    }
                     continue;
                 }
                 // Feed the access scan every class, not just the mixins: Fabric also reaches private
@@ -7097,6 +7227,13 @@ public final class MixinJarPatcher {
                 }
                 var realigned = realignMixinTargets(versionMoved, entry.getName());
                 var source = realigned != null ? realigned : versionMoved;
+                // A redirect this mod declares optional must not take an injection point away from a
+                // required redirect another mod declares at the same call: Mixin skips the lower-priority
+                // one, and a skipped required injector aborts the launch.
+                var prioritized = lowerOptionalInjectorPriorities(source, entry.getName());
+                if (prioritized != null) {
+                    source = prioritized;
+                }
                 var leadingFixed = alignGametestBeforeFreezeHandler(source, entry.getName());
                 if (leadingFixed != null) {
                     source = leadingFixed;
@@ -7175,7 +7312,7 @@ public final class MixinJarPatcher {
                 // variant - the fixer's output, or any pass before the last one that fired - and silently
                 // drop the rest, which is how a class came out with a widened handler body under a narrow
                 // descriptor (and, in production, a method descriptor past the end of its constant pool).
-                if (realigned != null || retargeted != null || mergedList != null || stripped != null
+                if (realigned != null || prioritized != null || retargeted != null || mergedList != null || stripped != null
                         || handlerStripped != null || callSitesMoved != null || renamed != null || fixed != null
                         || returnableWidened != null || extended != null || appended != null || wrapsWidened != null
                         || trimmed != null || duckGuarded != null) {
@@ -7330,7 +7467,15 @@ public final class MixinJarPatcher {
         for (var name : patched.keySet()) {
             LOGGER.info("[NeoFobric] Realigned Mixin handler(s) in {} of {}", name, jarPath.getFileName());
         }
-        writePatchCache(jarPath, stamp, true);
+        if (patchedPath.equals(realignedPath(jarPath))) {
+            writePatchCache(jarPath, stamp, true);
+        } else {
+            // The copy landed beside the canonical path because the previous one is open in this
+            // process. Claiming the canonical path is patched would hand the next launch the stale,
+            // locked file - the one without this pass output - so no stamp is written and the next
+            // launch patches again, when the file is no longer open.
+            deleteQuietly(patchCacheFile(jarPath));
+        }
         return patchedPath;
     }
 
@@ -8003,7 +8148,7 @@ public final class MixinJarPatcher {
      * the canonical path is locked exactly then. Landing the new copy beside it keeps the launch going;
      * the stale file is replaced by a later launch that starts without it open.
      */
-    private static Path moveAside(Path temporary, Path target) throws IOException {
+    static Path moveAside(Path temporary, Path target) throws IOException {
         var alternative = target.resolveSibling(target.getFileName() + ".next");
         try {
             Files.move(temporary, alternative, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

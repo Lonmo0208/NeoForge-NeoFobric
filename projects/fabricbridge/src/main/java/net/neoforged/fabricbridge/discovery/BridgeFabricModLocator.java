@@ -3364,11 +3364,28 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                                 java.nio.file.StandardCopyOption.ATOMIC_MOVE);
                     } catch (java.nio.file.AtomicMoveNotSupportedException
                             | java.nio.file.FileAlreadyExistsException e) {
-                        Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        try {
+                            Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        } catch (java.nio.file.AccessDeniedException denied) {
+                            // The previous realigned copy is still open (Windows refuses to replace
+                            // it). The rewritten nested jars have to travel inside *some* copy, so the
+                            // new one lands beside it - see MixinJarPatcher.moveAside. Continuing with
+                            // the locked file would mean writing into a handle this process cannot get.
+                            target = MixinJarPatcher.moveAside(copy, target);
+                        }
+                    } catch (java.nio.file.AccessDeniedException denied) {
+                        target = MixinJarPatcher.moveAside(copy, target);
                     }
                 }
                 var replaced = replaceNestedEntries(target, replacements);
                 if (replaced > 0) {
+                    if (!target.equals(MixinJarPatcher.realignedPath(parent))) {
+                        // The rewritten parent landed beside the canonical (locked) copy, so the
+                        // canonical file still carries the original nested jars. The cache stamp for
+                        // the parent must not be trusted: the next launch has to redo this injection
+                        // into the file it can actually replace.
+                        MixinJarPatcher.invalidatePatchCache(parent);
+                    }
                     realignedJars.put(parent, target);
                     injected += replaced;
                     LOGGER.info("[NeoFobric] Carried {} rewritten nested jar(s) inside {}", replaced,
