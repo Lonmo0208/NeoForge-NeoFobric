@@ -11,7 +11,7 @@
 
 ## 这是什么
 
-**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.1.2** 的 fork，当前版本 **`26.1.2.140-26.1.2-NeoFobric`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
+**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.1.2** 的 fork，当前版本 **`26.1.2.141-26.1.2-NeoFobric`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
 
 `26.1.2-NeoFobric` 分支是把 26.2 的桥**回移植**到 26.1.2 上的一条线：Fabric API 在 26.1.2 上的四个 mixin 落点、内容注册表钩子、game test 启动路径、以及 26.1.2 自己的形状差异（`validate()` 一次性、资源重载的 required 包处理等）都单独对过。
 
@@ -19,13 +19,13 @@
 
 bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAPI（Forgified Fabric API）一起用**（见下）。**本版本验证过的范围**：Fabric API 自己的两套测试（服务端 100/100 全绿、客户端 `BUILD SUCCESSFUL`）；**432 个 26.1.2 模组**（NeoForge + Fabric 混装）实机进世界，集成服务器加载 3.9 秒，无黑屏、无断线，樱花林世界与 HUD 正常渲染（截图确认）。**生产安装链**（安装器装出来的独立专服 / 客户端）本轮没有单独实测，请自行验证。**其他设备理论都能装**：凡是能装 NeoForge 26.1.2 + Fabric 的环境（Windows / Linux / macOS，各种启动器）理论上都可以 —— **但我们只在开发机上验证过，没有做多设备验证**。**能进游戏 ≠ 每个功能都对；NeoForge 模组也可能被连锁效应波及**（桥改的是两边共用的那一层）。
 
+### 26.1.2（`26.1.2.141`，2026-12-05）
+
+**2026-12-05（26.1.2.141）**：① **LVT 选择修复**：`fabric_visibility_deferrer` / `scanned_method_widener` 的 `handlesClass` 原先读同趟才写入的记录，FML 在每趟开始前就问，于是每个类真正加载的那一趟它们不在，AT 抢先加宽方法后 Mixin 的 flags 对不上（`LVTGeneratorError`）；现在两者都只按类名判定（与 class tweaker 共用 `selectsForWidening`），class tweaker 同时写明 `runsBefore(ACCESS_TRANSFORMERS)`。② **创造栏锚点**：`CreativeModeInventoryScreen.init` 重新自己调 `CreativeModeTabRegistry.getSortedCreativeModeTabs()` 再交给新增的 `CreativeTabSearch.buildPages(List, String)` 重载——polytone 的 empty-tab 过滤正好注入在这处调用上。③ dev 实测：439 件套进存档，打开创造栏（1/239 页）正常，无 `InjectionError` / `MixinTransformerError` / `LVTGeneratorError`。
+
 ### 26.1.2（`26.1.2.140`，2026-12-03）
 
 - **创造模式物品栏：标签排序 + 搜索**（回移 26.3）：面板下方新增搜索框，按显示名或注册名过滤标签页；其余标签页按显示名排序、10 个一页，原版 10 个标签页保留第一页；配置 `config/neofobric-creative-tabs.json`。注册表补了 `getVanillaTabs()` 与原版顺序表，页对象补了 `getTabs()`，屏幕补丁用 `genPatches` 重生成并加了中英 lang 键。本支构建通过，本轮未重跑 439 件实机。桥还会从 Fabric 模组副本里丢掉**只含局部 glyph** 的 `assets/minecraft/font/default.json`，避免 Fabric 资源包覆盖 vanilla 默认字体把中文变成“口口”（YACL 3.9.7 Fabric 版就是这种）；仍引用 `unifont` 的完整字体替换保留。
-
-**2026-12-05（未发布）**：① **LVT 选择修复**：`fabric_visibility_deferrer` / `scanned_method_widener` 的 `handlesClass` 原先读同趟才写入的记录，FML 在每趟开始前就问，于是每个类真正加载的那一趟它们不在，AT 抢先加宽方法后 Mixin 的 flags 对不上（`LVTGeneratorError`）；现在两者都只按类名判定（与 class tweaker 共用 `selectsForWidening`），class tweaker 同时写明 `runsBefore(ACCESS_TRANSFORMERS)`。② **创造栏锚点**：`CreativeModeInventoryScreen.init` 重新自己调 `CreativeModeTabRegistry.getSortedCreativeModeTabs()` 再交给新增的 `CreativeTabSearch.buildPages(List, String)` 重载——polytone 的 empty-tab 过滤正好注入在这处调用上。③ dev 实测：439 件套进存档，打开创造栏（1/239 页）正常，无 `InjectionError` / `MixinTransformerError` / `LVTGeneratorError`。
-
-
 ### 26.1.2（`26.1.2.139`，2026-11-29）
 
 - **26.1.2.137 → 26.1.2.139（2026-11-29）**：上游 26.1.x 回移合并（#3735、#3415、#2647 与 fancy_mod_loader 升级；`ClientHooks` 的 RTL 翻页按钮按新上游形状修复）；**桥**：把 26.3 的 **The Sift × ScalableLux 读档光照修复**（`compbridlnk/TheSiftCompat`，只在区块真被替换时才取消 RETURN 注入点，不再跳过 ScalableLux 的光照恢复处理器）回移到本支。The Sift 目前只有 26.3 构建，本支为待命状态。本轮未重跑 439 件实机。
@@ -116,7 +116,7 @@ cd NeoFobric
 
 ## English
 
-**NeoFobric** is a bridge that lets fabric-loader run inside a NeoForge instance. This repository is a **NeoForge 26.1.2** fork, version **`26.1.2.140-26.1.2-NeoFobric`**; the `26.1.2-NeoFobric` branch backports the 26.2 bridge onto 26.1.2.
+**NeoFobric** is a bridge that lets fabric-loader run inside a NeoForge instance. This repository is a **NeoForge 26.1.2** fork, version **`26.1.2.141-26.1.2-NeoFobric`**; the `26.1.2-NeoFobric` branch backports the 26.2 bridge onto 26.1.2.
 
 FML stays the host: it starts, it owns the game, and it keeps loading its own mods. The bridge pulls the real **fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, so Fabric mods are loaded the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers and Fabric mixin configs. There is no Forge anywhere, and with no Fabric mod installed this is plain NeoForge.
 
