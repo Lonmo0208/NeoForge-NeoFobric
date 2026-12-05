@@ -23,6 +23,9 @@ bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAP
 
 - **创造模式物品栏：标签排序 + 搜索**（回移 26.3）：面板下方新增搜索框，按显示名或注册名过滤标签页；其余标签页按显示名排序、10 个一页，原版 10 个标签页保留第一页；配置 `config/neofobric-creative-tabs.json`。注册表补了 `getVanillaTabs()` 与原版顺序表，页对象补了 `getTabs()`，屏幕补丁用 `genPatches` 重生成并加了中英 lang 键。本支构建通过，本轮未重跑 439 件实机。桥还会从 Fabric 模组副本里丢掉**只含局部 glyph** 的 `assets/minecraft/font/default.json`，避免 Fabric 资源包覆盖 vanilla 默认字体把中文变成“口口”（YACL 3.9.7 Fabric 版就是这种）；仍引用 `unifont` 的完整字体替换保留。
 
+**2026-12-05（未发布）**：① **LVT 选择修复**：`fabric_visibility_deferrer` / `scanned_method_widener` 的 `handlesClass` 原先读同趟才写入的记录，FML 在每趟开始前就问，于是每个类真正加载的那一趟它们不在，AT 抢先加宽方法后 Mixin 的 flags 对不上（`LVTGeneratorError`）；现在两者都只按类名判定（与 class tweaker 共用 `selectsForWidening`），class tweaker 同时写明 `runsBefore(ACCESS_TRANSFORMERS)`。② **创造栏锚点**：`CreativeModeInventoryScreen.init` 重新自己调 `CreativeModeTabRegistry.getSortedCreativeModeTabs()` 再交给新增的 `CreativeTabSearch.buildPages(List, String)` 重载——polytone 的 empty-tab 过滤正好注入在这处调用上。③ dev 实测：439 件套进存档，打开创造栏（1/239 页）正常，无 `InjectionError` / `MixinTransformerError` / `LVTGeneratorError`。
+
+
 ### 26.1.2（`26.1.2.139`，2026-11-29）
 
 - **26.1.2.137 → 26.1.2.139（2026-11-29）**：上游 26.1.x 回移合并（#3735、#3415、#2647 与 fancy_mod_loader 升级；`ClientHooks` 的 RTL 翻页按钮按新上游形状修复）；**桥**：把 26.3 的 **The Sift × ScalableLux 读档光照修复**（`compbridlnk/TheSiftCompat`，只在区块真被替换时才取消 RETURN 注入点，不再跳过 ScalableLux 的光照恢复处理器）回移到本支。The Sift 目前只有 26.3 构建，本支为待命状态。本轮未重跑 439 件实机。
