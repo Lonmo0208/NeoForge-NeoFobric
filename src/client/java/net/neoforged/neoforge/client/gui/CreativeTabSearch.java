@@ -63,6 +63,18 @@ public final class CreativeTabSearch {
      * class appends to every page.
      */
     public static List<CreativeTabsScreenPage> buildPages(@Nullable String query) {
+        return buildPages(CreativeModeTabRegistry.getSortedCreativeModeTabs(), query);
+    }
+
+    /**
+     * Same as {@link #buildPages(String)}, over a tab list the caller already sorted.
+     *
+     * <p>The overload exists so the creative screen keeps the call to
+     * {@code CreativeModeTabRegistry.getSortedCreativeModeTabs()} inside its own {@code init}: other
+     * mods inject at that call (polytone's empty-tab filter does), and moving it into this class made
+     * their injection scan find no target.
+     */
+    public static List<CreativeTabsScreenPage> buildPages(List<CreativeModeTab> sortedTabs, @Nullable String query) {
         CreativeTabSearchConfig.Settings settings = CreativeTabSearchConfig.get();
         String text = query == null ? "" : query.trim();
 
@@ -77,7 +89,7 @@ public final class CreativeTabSearch {
         }
 
         List<CreativeModeTab> rest = new ArrayList<>();
-        for (CreativeModeTab tab : CreativeModeTabRegistry.getSortedCreativeModeTabs()) {
+        for (CreativeModeTab tab : sortedTabs) {
             if (!tab.hasAnyItems() || CreativeModeTabRegistry.getDefaultTabs().contains(tab)) {
                 continue;
             }
