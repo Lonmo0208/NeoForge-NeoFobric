@@ -261,7 +261,7 @@
      }
  
      public @Nullable EnderDragonFight getDragonFight() {
-@@ -1906,8 +_,14 @@
+@@ -1906,10 +_,16 @@
                  ServerLevel.this.navigatingMobs.add(mob);
              }
  
@@ -278,6 +278,8 @@
                  }
 +                }
              }
+ 
+             entity.updateDynamicGameEventListener(DynamicGameEventListener::add);
 @@ -1927,25 +_,67 @@
                  if (ServerLevel.this.isUpdatingNavigations) {
                      String message = "onTrackingStart called during navigation iteration";
