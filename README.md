@@ -11,11 +11,15 @@
 
 ## 这是什么
 
-**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.3** 的 fork，当前版本 **`26.3.0.123`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
+**在 NeoForge 加载器里搭了一座桥，让 Fabric 能一起跑。** 底座是 NeoForge（本仓库是 **NeoForge 26.3** 的 fork，当前版本 **`26.3.0.124`**）：FML 依旧是宿主 —— 它启动、它拥有游戏本体、它管模块层和它自己的模组。桥负责把 **fabric-loader 本体**（由本仓库的 `fabric-loader` 子模块现场编译）拉进同一个进程，Fabric 模组按 Fabric 自己那套规矩加载：`fabric.mod.json`、入口点、嵌套 jar、access widener / class tweaker、Fabric mixin 配置，一样不少。这里**没有 Forge** —— 已经"似"掉的那个旧 Forge 不参与任何环节。**不装任何 Fabric 模组时，它就是完完全全的 NeoForge。** 装模组时**优先选 NeoForge 版**，只有 NeoForge 版不存在时再用 Fabric 版：桥接的兼容性是"能跑"级别的，不是"保证"级别的。
 
 ## 现状：请当作「能玩但别当真」的测试版
 
 bug 可能还有很多，兼容性也可能还不够好，**甚至无法和 FFAPI（Forgified Fabric API）一起用**（见下）。**服务端可以用** ✓ —— 进程内专服与生产安装出来的专服都实测过：能起到 `Done`，模组正常加载；**带上 bclib/wover 全系的专服**也起来了（这曾撞上一个注册表冻结窗口问题，已修）。**其他设备理论都能装**：凡是能装 NeoForge 26.3 + Fabric 的环境（Windows / Linux / macOS，各种启动器）理论上都可以 —— **但我们只在开发机上验证过，没有做多设备验证**，请你自己试。**机械动力·飞跃版（Create Fly）的部分特性可以正常使用**，但肯定还有我们不知道的 bug；**voxy（含 voxy-extra）可玩**，**「Fabric 钠 + NeoForge Iris」与「NeoForge 钠 + Fabric Iris」两种混搭也都实测可进世界**；**其他 Fabric 模组同理**：能进游戏 ≠ 每个功能都对；**NeoForge 模组也可能被连锁效应波及**（桥改的是两边共用的那一层）。
+
+### 26.3（`26.3.0.124`，2026-12-05）
+
+- **26.3.0.124（2026-12-05）**：创造栏搜索恢复 `CreativeModeTabRegistry.getSortedCreativeModeTabs()` 锚点 —— 面板 `init` 自己取排序表再交给新增的 `CreativeTabSearch.buildPages(List, String)` 重载（polytone 的 empty-tab 过滤正好注入在这处调用上，搜索回移曾把调用搬走、它的 required 注入因此 0/1 崩客户端）。另把本轮四支的 dev 回归写进「我们跑了什么测试」：26.2 的 502 件套、26.1.2 的 439 件套、26w14a 的 439 件套（含 lithium）全部进存档，26w14a 新建世界 2.3 秒进入；26.2/26.1.2/26w14a 同时修掉 `fabric_visibility_deferrer`/`scanned_method_widener` 按同趟记录选择导致的 `LVTGeneratorError`，26w14a 的 cp26 层补回 26.1.2 的 `Sensor#tick/doTick(LivingEntity)` 形状与 McApiDiff 点名的 13 处重载。
 
 ### 26.3（`26.3.0.123`，2026-12-03）
 
@@ -705,11 +709,15 @@ cd NeoFobric
 
 ## What this is
 
-**A bridge built inside the NeoForge loader so Fabric can run alongside it.** The base is NeoForge (**this repository is a fork of NeoForge 26.3**, current version **`26.3.0.123`**): FML stays the host — it boots, it owns the game, the module layer and its own mods. The bridge pulls the **real fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, and Fabric mods load the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers, Fabric mixin configs. **There is no Forge here** — the dead old Forge is not part of any step. **With no Fabric mods installed it is a plain NeoForge loader.** When picking mods, **prefer the NeoForge build**; use a Fabric build only when there is no NeoForge one. Compatibility here means "it runs", not "it is guaranteed".
+**A bridge built inside the NeoForge loader so Fabric can run alongside it.** The base is NeoForge (**this repository is a fork of NeoForge 26.3**, current version **`26.3.0.124`**): FML stays the host — it boots, it owns the game, the module layer and its own mods. The bridge pulls the **real fabric-loader** (compiled from this repository's `fabric-loader` submodule) into the same process, and Fabric mods load the Fabric way: `fabric.mod.json`, entrypoints, nested jars, access wideners / class tweakers, Fabric mixin configs. **There is no Forge here** — the dead old Forge is not part of any step. **With no Fabric mods installed it is a plain NeoForge loader.** When picking mods, **prefer the NeoForge build**; use a Fabric build only when there is no NeoForge one. Compatibility here means "it runs", not "it is guaranteed".
 
 ## Current state: a playable-but-don't-trust-it beta
 
 There are probably still plenty of bugs, compatibility may still be rough, and it **cannot be installed together with FFAPI (Forgified Fabric API)** (see below). **The server side works** ✓ — both an in-process dedicated server and a production-installed one reach `Done` with mods loaded; a **dedicated server carrying the whole bclib/wover family** boots too (it used to hit a registry freeze window — fixed). **Other machines should work in theory** — anything that can run NeoForge 26.3 + Fabric (Windows / Linux / macOS, any launcher) ought to be fine, **but we only ever verified on the development machine; there is no multi-device testing**, so please try it yourself. **Parts of Create Fly work correctly**, but there are certainly bugs we do not know about; **voxy (including voxy-extra) is playable**, and **both mixed pairs — Fabric Sodium + NeoForge Iris and NeoForge Sodium + Fabric Iris — reach the world**; **the same goes for other Fabric mods**: launching is not the same as every feature working; **NeoForge mods can be hit by knock-on effects too** (the bridge touches the layer both loaders share).
+
+### 26.3 (`26.3.0.124`, 2026-12-05)
+
+- **26.3.0.124 (2026-12-05)**: the creative-screen tab search once again calls `CreativeModeTabRegistry.getSortedCreativeModeTabs()` from the panel's `init` and hands the sorted list to a new `CreativeTabSearch.buildPages(List, String)` overload. Polytone's empty-tab filter injects at exactly that call, and the search backport had moved it out, so its required injection found no target (0/1) and aborted client setup. This round's four-branch dev regressions are recorded under "What we tested": the 26.2 502-mod set, the 26.1.2 439-mod set and the 26w14a 439-mod set (with lithium) all entered a save, and 26w14a created a new world in 2.3 s. The FML 11 branches also fix the `LVTGeneratorError` caused by the deferrer and the widener selecting from a record written during the same pass, and 26w14a's Cp26.1 layer restores the 26.1.2 `Sensor#tick/doTick(LivingEntity)` shapes plus the 13 overloads the bytecode diff named.
 
 ### 26.3 (`26.3.0.123`, 2026-12-03)
 
