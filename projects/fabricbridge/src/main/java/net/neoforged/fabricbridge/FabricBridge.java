@@ -82,6 +82,37 @@ public final class FabricBridge {
         if (FabricLoaderImpl.INSTANCE.tryGetGameProvider() == null) {
             FabricLoaderImpl.INSTANCE.setGameProvider(new BridgedGameProvider());
         }
+        publishLauncherProperties();
+    }
+
+    /**
+     * fabric-loader's {@code FabricLauncherBase.properties} is a PRIVATE static field whose only
+     * writer is {@code Knot.init()}. {@link BridgedLauncher} implements {@code FabricLauncher}
+     * directly (it is not a Knot and does not extend FabricLauncherBase), so nothing ever populates
+     * that map on this side. Production happens not to read it on the paths it takes, but a NeoForge
+     * DEV run does: FML's background scan of the fabric-api composite reaches a mixin plugin that
+     * calls {@code FabricLoader.getGameDir()}/{@code getProperties()}, and the null map kills the
+     * launch with
+     * {@code NullPointerException: Cannot invoke "java.util.Map.get(Object)" because the return value
+     * of "FabricLauncherBase.getProperties()" is null}.
+     *
+     * <p>Knot's own values are launch-argument-derived ({@code fabric.*}) and have no meaning here,
+     * so an empty non-null map is published. Reflective because {@code setProperties} is
+     * {@code protected static} on FabricLauncherBase and BridgedLauncher is not a subclass.
+     * Idempotent and never fatal.
+     */
+    private static void publishLauncherProperties() {
+        try {
+            java.lang.reflect.Field field =
+                    net.fabricmc.loader.impl.launch.FabricLauncherBase.class.getDeclaredField("properties");
+            field.setAccessible(true);
+            if (field.get(null) == null) {
+                field.set(null, new java.util.HashMap<String, Object>());
+            }
+        }
+        catch (Throwable t) {
+            LOGGER.debug("[NeoFobric] Could not publish fabric-loader launcher properties", t);
+        }
     }
 
     /**
