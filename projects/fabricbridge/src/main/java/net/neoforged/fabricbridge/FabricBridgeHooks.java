@@ -443,7 +443,75 @@ public final class FabricBridgeHooks {
         if (pendingFabricWindow != null) {
             freezeRegistriesAfterBootstrap();
         }
+        ensureBlockStateCaches();
         net.neoforged.fabricbridge.compbridlnk.SodiumConfigApiLink.clientTick();
+    }
+
+    private static boolean blockStateCachesEnsured;
+
+    /**
+     * Re-runs {@code BlockStateBase.initCache()} for any registered state whose cache is still missing.
+     *
+     * <p>Vanilla bakes every state's cache right after {@code Blocks} finishes registering, and that pass
+     * covers the states a mod creates by extending an existing block's {@code StateDefinition} while the
+     * block is constructed. A mod that adds a property to an existing block in a later phase leaves its
+     * extra states in the registry without {@code occlusionShape} / {@code occlusionShapesByFace}. The
+     * vanilla renderer never asked for the per-face shape on those states, but Sodium 0.9.4's meshing does
+     * ({@code AbstractBlockRenderContext.shouldDrawSide}) and NPEs on the first chunk containing one.
+     * The first client tick is after every mod has initialised and before any level is rendered, so one
+     * repair pass there restores the invariant both renderers assume.
+     */
+    private static void ensureBlockStateCaches() {
+        if (blockStateCachesEnsured) {
+            return;
+        }
+        blockStateCachesEnsured = true;
+        try {
+            var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
+            var builtInRegistries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
+            var blockStates = Class.forName(
+                    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase", false, loader);
+            var initCache = blockStates.getMethod("initCache");
+            java.lang.reflect.Field faceShapes = null;
+            try {
+                faceShapes = blockStates.getDeclaredField("occlusionShapesByFace");
+                if (!faceShapes.trySetAccessible()) {
+                    faceShapes = null;
+                }
+            } catch (ReflectiveOperationException ignored) {
+                // The field stays null when it cannot be read; every state is re-initialised below.
+            }
+            var repaired = 0;
+            var failed = 0;
+            var states = 0;
+            for (var block : (Iterable<?>) builtInRegistries.getField("BLOCK").get(null)) {
+                var definition = block.getClass().getMethod("getStateDefinition").invoke(block);
+                for (var state : (Iterable<?>) definition.getClass().getMethod("getPossibleStates").invoke(definition)) {
+                    states++;
+                    if (faceShapes != null && faceShapes.get(state) != null) {
+                        continue;
+                    }
+                    try {
+                        initCache.invoke(state);
+                        repaired++;
+                    } catch (ReflectiveOperationException e) {
+                        failed++;
+                    }
+                }
+            }
+            if (faceShapes == null) {
+                LOGGER.debug("[NeoFobric] Re-initialised all {} registered BlockState(s); the state cache field"
+                        + " could not be read", states);
+            } else if (repaired > 0) {
+                LOGGER.info("[NeoFobric] Rebuilt the state cache of {} of {} registered BlockState(s): a mod"
+                        + " extended an existing block after its states had been baked", repaired, states);
+            }
+            if (failed > 0) {
+                LOGGER.warn("[NeoFobric] {} registered BlockState(s) still have no state cache", failed);
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("[NeoFobric] Could not verify the registered BlockState caches", t);
+        }
     }
 
     private static void traceFabricPaths() {
