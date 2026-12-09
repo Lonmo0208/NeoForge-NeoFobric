@@ -188,12 +188,71 @@ public final class FabricBridgeHooks {
      * {@code Minecraft.getInstance()} in its class initialiser, and Fabric itself invokes both
      * entrypoint sets from inside the Minecraft constructor.
      */
+    /**
+     * Reopens {@code BuiltInRegistries.REGISTRY} in front of the Fabric entrypoints when the platform has
+     * already closed it.
+     *
+     * <p>Fabric mods create their own registries from their {@code main} entrypoints:
+     * {@code FabricRegistryBuilder.buildAndRegister} writes the new registry straight into the root
+     * registry, and Fabric API's object builder creates its {@code tracked_data_handler} registry on
+     * first use. Fabric never freezes the root during mod initialisation, so a mod initialiser expects
+     * that write to succeed - but this platform closes the registries more than once while the client
+     * boots, and a path that closes them in front of the deferred Fabric window leaves the entrypoints
+     * writing into a frozen root ("Registry is already frozen (trying to add key
+     * ResourceKey[minecraft:root / &lt;mod&gt;:&lt;registry&gt;])"). Reopening the root restores what
+     * Fabric's initialisers see; NeoForge itself deliberately keeps the root open after
+     * {@code NewRegistryEvent} (see {@code NewRegistryEvent#fill}), so this is not fighting a
+     * legitimate later close.
+     */
+    private static void reopenRootRegistryForEntrypoints() {
+        try {
+            var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
+            var builtInRegistries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
+            var root = builtInRegistries.getField("REGISTRY").get(null);
+            var mappedRegistry = Class.forName("net.minecraft.core.MappedRegistry", false, loader);
+            if (!mappedRegistry.isInstance(root)) {
+                return;
+            }
+            var isFrozen = findMethod(mappedRegistry, "isFrozen");
+            var unfreeze = findMethod(mappedRegistry, "unfreeze", boolean.class);
+            if (isFrozen == null || unfreeze == null) {
+                return;
+            }
+            var frozen = Boolean.TRUE.equals(isFrozen.invoke(root));
+            LOGGER.debug("[NeoFobric] Root registry frozen before the Fabric entrypoints: {}", frozen);
+            if (!frozen) {
+                return;
+            }
+            unfreeze.invoke(root, true);
+            LOGGER.warn("[NeoFobric] The root registry was frozen in front of the Fabric entrypoints;"
+                    + " reopened it so Fabric mods can create their registries");
+        } catch (Throwable t) {
+            LOGGER.debug("[NeoFobric] Could not reopen the root registry before the Fabric entrypoints", t);
+        }
+    }
+
+    /** {@return the named method on {@code type} or any of its superclasses, made invokable, or null} */
+    private static java.lang.reflect.Method findMethod(Class<?> type, String name, Class<?>... parameters) {
+        for (var current = type; current != null; current = current.getSuperclass()) {
+            try {
+                var method = current.getDeclaredMethod(name, parameters);
+                if (method.trySetAccessible()) {
+                    return method;
+                }
+            } catch (NoSuchMethodException ignored) {
+                // keep walking up the hierarchy
+            }
+        }
+        return null;
+    }
+
     public static void runFabricEntrypoints() {
         if (!bridgeActive()) {
             return;
         }
 
         FabricBridge.bootIfNeeded();
+        reopenRootRegistryForEntrypoints();
         net.neoforged.fabricbridge.transform.FabricBootstrapProcessor.prepareBeforeEntrypoints();
         FabricBridge.invokeEntrypoints();
         // Name-specific compat links live in the compbridlnk package (see its package docs): handing a Fabric
