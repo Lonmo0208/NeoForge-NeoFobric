@@ -2395,7 +2395,14 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                             java.nio.file.StandardCopyOption.ATOMIC_MOVE);
                 } catch (java.nio.file.AtomicMoveNotSupportedException
                         | java.nio.file.FileAlreadyExistsException e) {
-                    Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    try {
+                        Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } catch (java.nio.file.AccessDeniedException denied) {
+                        // The cached copy is open in another instance sharing this game directory.
+                        target = MixinJarPatcher.moveAside(temporary, target);
+                    }
+                } catch (java.nio.file.AccessDeniedException denied) {
+                    target = MixinJarPatcher.moveAside(temporary, target);
                 }
             } catch (IOException e) {
                 Files.deleteIfExists(temporary);
@@ -3277,18 +3284,19 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         target = MixinJarPatcher.moveAside(copy, target);
                     }
                 }
-                var replaced = replaceNestedEntries(target, replacements);
-                if (replaced > 0) {
-                    if (!target.equals(MixinJarPatcher.realignedPath(parent))) {
-                        // The rewritten parent landed beside the canonical (locked) copy, so the
-                        // canonical file still carries the original nested jars. The cache stamp for
-                        // the parent must not be trusted: the next launch has to redo this injection
-                        // into the file it can actually replace.
-                        MixinJarPatcher.invalidatePatchCache(parent);
-                    }
+                var repack = replaceNestedEntries(target, replacements);
+                target = repack.parent();
+                if (!target.equals(MixinJarPatcher.realignedPath(parent))) {
+                    // The rewritten parent landed beside the canonical (locked) copy, so the
+                    // canonical file still carries the original nested jars. The cache stamp for
+                    // the parent must not be trusted: the next launch has to redo this injection
+                    // into the file it can actually replace.
+                    MixinJarPatcher.invalidatePatchCache(parent);
+                }
+                if (repack.replaced() > 0) {
                     realignedJars.put(parent, target);
-                    injected += replaced;
-                    LOGGER.info("[NeoFobric] Carried {} rewritten nested jar(s) inside {}", replaced,
+                    injected += repack.replaced();
+                    LOGGER.info("[NeoFobric] Carried {} rewritten nested jar(s) inside {}", repack.replaced(),
                             target.getFileName());
                 }
             } catch (Exception e) {
@@ -3325,9 +3333,15 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         return replacements;
     }
 
-    /** {@return how many nested entries were replaced} */
-    private static int replaceNestedEntries(Path parentRealigned, java.util.Map<String, Path> replacements)
-            throws IOException {
+    /**
+     * Repacks {@code parentRealigned} with the rewritten nested jars.
+     *
+     * <p>{@return the file the repacked parent actually landed on (it differs from the argument when the
+     * canonical copy is open in another process and had to be moved aside) and how many nested entries
+     * were replaced}
+     */
+    private static RepackResult replaceNestedEntries(Path parentRealigned,
+            java.util.Map<String, Path> replacements) throws IOException {
         var temporary = parentRealigned.resolveSibling(parentRealigned.getFileName() + ".repacking");
         var replaced = 0;
         try (var zip = new java.util.zip.ZipFile(parentRealigned.toFile());
@@ -3360,9 +3374,22 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException
                 | java.nio.file.FileAlreadyExistsException e) {
-            Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AccessDeniedException denied) {
+                // The realigned parent is open in another instance sharing this game directory
+                // (Windows refuses to replace it). Land the repacked copy beside it - the caller
+                // invalidates the patch cache so the next launch redoes this into the canonical file.
+                parentRealigned = MixinJarPatcher.moveAside(temporary, parentRealigned);
+            }
+        } catch (java.nio.file.AccessDeniedException denied) {
+            parentRealigned = MixinJarPatcher.moveAside(temporary, parentRealigned);
         }
-        return replaced;
+        return new RepackResult(parentRealigned, replaced);
+    }
+
+    /** The file a repacked parent jar actually landed on, plus how many nested entries were replaced. */
+    private record RepackResult(Path parent, int replaced) {
     }
 
     /**
