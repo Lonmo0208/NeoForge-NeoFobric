@@ -29,23 +29,6 @@
          }
      };
 +    private final net.neoforged.neoforge.client.gui.CreativeModeTabPageManager pages = new net.neoforged.neoforge.client.gui.CreativeModeTabPageManager(this, this::rebuildWidgets);
-
-@@ -109,6 +_,9 @@
-     private float scrollOffs;
-     private boolean scrolling;
-     private EditBox searchBox;
-+    private EditBox creativeTabSearchBox;
-+    private net.minecraft.client.gui.components.Button previousPageButton;
-+    private net.minecraft.client.gui.components.Button nextPageButton;
-     private @Nullable List<Slot> originalSlots;
-     private @Nullable Slot destroyItemSlot;
-     private CreativeInventoryListener listener;
-@@ -117,6 +_,8 @@
-     private final Set<TagKey<Item>> visibleTags = new HashSet<>();
-     private final boolean displayOperatorCreativeTab;
-     private final EffectsInInventory effects;
-+    private final List<net.neoforged.neoforge.client.gui.CreativeTabsScreenPage> pages = new java.util.ArrayList<>();
-+    private net.neoforged.neoforge.client.gui.CreativeTabsScreenPage currentPage = new net.neoforged.neoforge.client.gui.CreativeTabsScreenPage(new java.util.ArrayList<>());
  
      public CreativeModeInventoryScreen(LocalPlayer player, FeatureFlagSet enabledFeatures, boolean displayOperatorCreativeTab) {
          super(new CreativeModeInventoryScreen.ItemPickerMenu(player), player.getInventory(), TITLE, 195, 136);
@@ -117,90 +100,6 @@
              this.menu.items.addAll(displayList);
 @@ -448,7 +_,8 @@
          if (this.ignoreTextInput) {
-
-@@ -331,6 +_,38 @@
-     protected void init() {
-         if (this.minecraft.player.hasInfiniteMaterials()) {
-             super.init();
-+            this.pages.clear();
-+            // Neo: sort the tabs and apply the tab search box's query (CreativeTabSearch). The
-+            // vanilla category tabs keep a page of their own unless the config includes them.
-+            // The sorted list is read here, not inside CreativeTabSearch: other mods inject at this
-+            // call in init (polytone filters empty tabs there), and moving it away made their
-+            // required injection fail with "Scanned 0 target(s)".
-+            var sortedCreativeTabs = net.neoforged.neoforge.common.CreativeModeTabRegistry.getSortedCreativeModeTabs();
-+            this.pages.addAll(net.neoforged.neoforge.client.gui.CreativeTabSearch
-+                    .buildPages(sortedCreativeTabs, net.neoforged.neoforge.client.gui.CreativeTabSearch.getInitialSearch()));
-+            this.currentPage = this.pages.getFirst();
-+            // Neo: always create the page buttons (hidden when there is a single page): a query typed
-+            // into the search box can change the page count without recreating the screen.
-+            this.previousPageButton = this.addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
-+                    net.neoforged.neoforge.client.ClientHooks.getPageButtonComponent(true), _ -> {
-+                        int pageIndex = this.pages.indexOf(this.currentPage);
-+                        if (pageIndex > 0) {
-+                            this.setCurrentPage(this.pages.get(pageIndex - 1));
-+                        }
-+                    }).pos(this.leftPos, this.topPos - 50).size(20, 20).build());
-+            this.nextPageButton = this.addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
-+                    net.neoforged.neoforge.client.ClientHooks.getPageButtonComponent(false), _ -> {
-+                        if (pageIndex >= 0 && pageIndex < this.pages.size() - 1) {
-+                            this.setCurrentPage(this.pages.get(pageIndex + 1));
-+                    }).pos(this.leftPos + this.imageWidth - 20, this.topPos - 50).size(20, 20).build());
-+            this.updateCreativeTabPageButtons();
-+            this.currentPage = this.pages.stream().filter(page -> page.getVisibleTabs().contains(selectedTab)).findFirst().orElse(this.currentPage);
-+            if (!this.currentPage.getVisibleTabs().contains(selectedTab)) {
-+                selectedTab = this.currentPage.getVisibleTabs().getFirst();
-+            }
-             this.searchBox = new EditBox(this.font, this.leftPos + 82, this.topPos + 6, 80, 9, Component.translatable("itemGroup.search"));
-             this.searchBox.setMaxLength(50);
-             this.searchBox.setBordered(false);
-@@ -338,6 +_,16 @@
-             this.searchBox.setTextColor(-1);
-             this.searchBox.setInvertHighlightedTextColor(false);
-             this.addWidget(this.searchBox);
-+            // Neo: the creative-tab search box below the panel filters and sorts the tab pages.
-+            this.creativeTabSearchBox = new EditBox(this.font, this.leftPos + this.imageWidth / 2 - 60,
-+                    this.topPos + this.imageHeight + 34, 120, 14, Component.translatable("neoforge.creative_tab_search"));
-+            this.creativeTabSearchBox.setMaxLength(64);
-+            this.creativeTabSearchBox.setBordered(true);
-+            this.creativeTabSearchBox.setTextColor(-1);
-+            this.creativeTabSearchBox.setHint(Component.translatable("neoforge.creative_tab_search.hint"));
-+            this.creativeTabSearchBox.setValue(net.neoforged.neoforge.client.gui.CreativeTabSearch.getInitialSearch());
-+            this.creativeTabSearchBox.setResponder(this::onCreativeTabSearchChanged);
-+            this.addRenderableWidget(this.creativeTabSearchBox);
-             CreativeModeTab tab = selectedTab;
-             selectedTab = CreativeModeTabs.getDefaultTab();
-             this.selectTab(tab);
-@@ -352,6 +_,36 @@
-+    // Neo: rebuild the tab pages after the creative-tab search box's text changed.
-+    private void onCreativeTabSearchChanged(String text) {
-+        net.neoforged.neoforge.client.gui.CreativeTabSearch.setLastSearch(text);
-+        List<net.neoforged.neoforge.client.gui.CreativeTabsScreenPage> rebuilt = net.neoforged.neoforge.client.gui.CreativeTabSearch.buildPages(text);
-+        this.pages.clear();
-+        this.pages.addAll(rebuilt);
-+        this.currentPage = this.pages.stream()
-+                .filter(page -> page.getVisibleTabs().contains(selectedTab))
-+                .findFirst()
-+                .orElse(this.pages.getFirst());
-+        if (!this.currentPage.getVisibleTabs().contains(selectedTab)) {
-+            this.selectTab(this.currentPage.getVisibleTabs().getFirst());
-+        }
-+        this.updateCreativeTabPageButtons();
-+    }
-+    // Neo: the page buttons stay in the widget list; only their visibility depends on the page count.
-+    private void updateCreativeTabPageButtons() {
-+        boolean multiplePages = this.pages.size() > 1;
-+        int pageIndex = this.pages.indexOf(this.currentPage);
-+        if (this.previousPageButton != null) {
-+            this.previousPageButton.visible = multiplePages;
-+            this.previousPageButton.active = multiplePages && pageIndex > 0;
-+        if (this.nextPageButton != null) {
-+            this.nextPageButton.visible = multiplePages;
-+            this.nextPageButton.active = multiplePages && pageIndex >= 0 && pageIndex < this.pages.size() - 1;
-     @Override
-     public void resize(int width, int height) {
-         int oldRowIndex = this.menu.getRowIndexForScroll(this.scrollOffs);
-@@ -380,7 +_,13 @@
              return false;
          } else {
 -            return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : super.charTyped(event);
@@ -211,14 +110,6 @@
  
 @@ -457,7 +_,8 @@
          if (this.ignoreTextInput) {
-
--        if (selectedTab.getType() != CreativeModeTab.Type.SEARCH) {
-+        // Neo: the creative-tab search box below the panel takes typed characters while it is focused
-+        if (this.creativeTabSearchBox != null && this.creativeTabSearchBox.isFocused()) {
-+            return this.creativeTabSearchBox.charTyped(event);
-+        }
-+        // Neo: add support for search bars in "standard" creative tabs
-+        if (!selectedTab.hasSearchBar()) {
              return false;
          } else {
 -            return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : super.preeditUpdated(event);
@@ -231,53 +122,13 @@
              return true;
          }
  
-
-@@ -400,15 +_,29 @@
-     public boolean preeditUpdated(@Nullable PreeditEvent event) {
-         if (this.ignoreTextInput) {
-             return false;
--        } else {
--            return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : this.searchBox.preeditUpdated(event);
-+        }
-+        // Neo: IME composition for the creative-tab search box
-+        if (this.creativeTabSearchBox != null && this.creativeTabSearchBox.isFocused()) {
-+            return this.creativeTabSearchBox.preeditUpdated(event);
-+        return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : this.searchBox.preeditUpdated(event);
-     @Override
-     public boolean keyPressed(KeyEvent event) {
-         this.ignoreTextInput = false;
 -        if (selectedTab.getType() != CreativeModeTab.Type.SEARCH) {
-+
-+        // Neo: while the creative-tab search box is focused it consumes keys before the item search
-+        // bar (or the hotbar numbers / chat key). Escape still falls through so the screen can close.
-+        if (this.creativeTabSearchBox != null && this.creativeTabSearchBox.isFocused() && !event.isEscape()) {
-+            this.creativeTabSearchBox.keyPressed(event);
-+            return true;
-+        }
-+
 +        // Neo: add support for search bars in "standard" creative tabs
 +        if (!selectedTab.hasSearchBar()) {
              if (this.minecraft.options.keyChat.matches(event)) {
                  this.ignoreTextInput = true;
                  this.selectTab(CreativeModeTabs.searchTab());
 @@ -535,10 +_,12 @@
-
-@@ -445,10 +_,15 @@
-     @Override
-     public boolean isInputCaptured() {
--        return super.isInputCaptured() || this.searchBox.capturesInput();
-+        return super.isInputCaptured() || this.searchBox.capturesInput()
-+                || (this.creativeTabSearchBox != null && this.creativeTabSearchBox.isFocused());
-     }
-     private void refreshSearchResults() {
-+        // Neo: add support for search bars in "standard" creative tabs
-+        if (!selectedTab.hasSearchBar()) {
-+            return;
-+        }
-         this.menu.items.clear();
-         this.visibleTags.clear();
-         String searchTerm = this.searchBox.getValue();
-@@ -461,10 +_,12 @@
                  SearchTree<ItemStack> tree;
                  if (searchTerm.startsWith("#")) {
                      searchTerm = searchTerm.substring(1);
@@ -293,9 +144,6 @@
  
                  this.menu.items.addAll(tree.search(searchTerm));
 @@ -566,7 +_,8 @@
-
-                 this.menu.items.addAll(tree.search(searchTerm.toLowerCase(Locale.ROOT)));
-@@ -492,17 +_,29 @@
      @Override
      protected void extractLabels(GuiGraphicsExtractor graphics) {
          if (selectedTab.showTitle()) {
@@ -307,32 +155,6 @@
  
 @@ -666,7 +_,11 @@
              this.menu.slots.add(this.destroyItemSlot);
-
-     @Override
-     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-+        // Neo: clicking anywhere but the creative-tab search box gives the keyboard back to the
-+        // inventory (so hotbar numbers and the chat key work again without reopening the screen).
-+        if (this.creativeTabSearchBox != null && this.creativeTabSearchBox.isFocused()
-+                && !this.creativeTabSearchBox.isMouseOver(event.x(), event.y())) {
-+            this.creativeTabSearchBox.setFocused(false);
-+            if (this.getFocused() == this.creativeTabSearchBox) {
-+                this.setFocused(null);
-+            }
-+        }
-         if (event.button() == 1) {
-             double xm = event.x() - this.leftPos;
-             double ym = event.y() - this.topPos;
--            for (CreativeModeTab tab : CreativeModeTabs.tabs()) {
-+            // Neo: only check against tabs of the current page
-+            for (CreativeModeTab tab : this.currentPage.getVisibleTabs()) {
-                 if (this.checkTabClicked(tab, xm, ym)) {
-                     return true;
-                 }
-@@ -524,7 +_,8 @@
-             this.scrolling = false;
-                     this.selectTab(tab);
-@@ -617,13 +_,17 @@
-             this.originalSlots = null;
          }
  
 -        if (selectedTab.getType() == CreativeModeTab.Type.SEARCH) {
@@ -345,21 +167,6 @@
              this.searchBox.setValue("");
          } else {
 @@ -716,7 +_,8 @@
-
-@@ -655,7 +_,10 @@
-     @Override
-     protected boolean hasClickedOutside(double mx, double my, int xo, int yo) {
-         boolean clickedOutside = mx < xo || my < yo || mx >= xo + this.imageWidth || my >= yo + this.imageHeight;
--        this.hasClickedOutside = clickedOutside && !this.checkTabClicked(selectedTab, mx, my);
-+        // Neo: clicking the creative-tab search box must not count as "outside the inventory"
-+        // either, or a carried stack would be dropped on the ground.
-+        boolean overTabSearch = this.creativeTabSearchBox != null && this.creativeTabSearchBox.isMouseOver(mx, my);
-+        this.hasClickedOutside = clickedOutside && !this.checkTabClicked(selectedTab, mx, my) && !overTabSearch;
-         return this.hasClickedOutside;
-     }
-@@ -688,8 +_,15 @@
-         this.effects.extractRenderState(graphics, mouseX, mouseY);
-         super.extractRenderState(graphics, mouseX, mouseY, a);
  
      @Override
      protected void setInitialFocus() {
@@ -399,50 +206,6 @@
              selectedTabButton.extractRenderState(graphics);
          }
 @@ -1133,6 +_,22 @@
-
-+        // Neo: only display tab selection when the selected tab is on the current page
-+        if (this.currentPage.getVisibleTabs().contains(selectedTab))
-         this.extractTabButton(graphics, mouseX, mouseY, selectedTab);
-         if (selectedTab.getType() == CreativeModeTab.Type.INVENTORY) {
-             InventoryScreen.extractEntityInInventoryFollowsMouse(
-@@ -790,7 +_,8 @@
-     private int getTabX(CreativeModeTab tab) {
--        int pos = tab.column();
-+        // Neo: use current page to determine tab X coordinate
-+        int pos = this.currentPage.getColumn(tab);
-         int spacing = 27;
-         int x = 27 * pos;
-         if (tab.isAlignedRight()) {
-@@ -802,7 +_,8 @@
-     private int getTabY(CreativeModeTab tab) {
-         int y = 0;
--        if (tab.row() == CreativeModeTab.Row.TOP) {
-+        // Neo: use current page to determine tab Y coordinate
-+        if (this.currentPage.isTop(tab)) {
-             y -= 32;
-         } else {
-             y += this.imageHeight;
-@@ -830,8 +_,9 @@
-     protected void extractTabButton(GuiGraphicsExtractor graphics, int mouseX, int mouseY, CreativeModeTab tab) {
-         boolean selected = tab == selectedTab;
--        boolean isTop = tab.row() == CreativeModeTab.Row.TOP;
-+        // Neo: use current page to determine tab position
-+        boolean isTop = this.currentPage.isTop(tab);
-         int x = this.leftPos + this.getTabX(tab);
-         int y = this.topPos - (isTop ? 28 : -(this.imageHeight - 4));
-         Identifier[] sprites;
-@@ -881,6 +_,16 @@
-+    public net.neoforged.neoforge.client.gui.CreativeTabsScreenPage getCurrentPage() {
-+        return this.currentPage;
-+    }
-+    public void setCurrentPage(net.neoforged.neoforge.client.gui.CreativeTabsScreenPage currentPage) {
-+        this.currentPage = currentPage;
-+        // Neo: keep the page buttons enabled/disabled state in sync with the current page
-+        this.updateCreativeTabPageButtons();
-     private static class CustomCreativeSlot extends Slot {
-         public CustomCreativeSlot(Container container, int slot, int x, int y) {
-             super(container, slot, x, y);
-@@ -1058,6 +_,22 @@
          @Override
          public boolean mayPickup(Player player) {
              return this.target.mayPickup(player);
