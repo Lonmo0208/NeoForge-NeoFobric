@@ -35,6 +35,10 @@ public final class CreativeModeTabPageManager {
     private final Button buttonIncrement;
     private List<CreativeModeTab> currentPage = List.of();
     private int currentPageIdx = 0;
+    /// NeoFobric: the creative-tab search box's text, and the tab the pages are built around - a query
+    /// change has to rebuild the pages without the screen handing the selection over again.
+    private String query = "";
+    private CreativeModeTab lastSelectedTab;
 
     public CreativeModeTabPageManager(CreativeModeInventoryScreen owner, Runnable rebuildWidgets) {
         this.owner = owner;
@@ -44,10 +48,13 @@ public final class CreativeModeTabPageManager {
     }
 
     public void update(CreativeModeTab selectedTab, boolean initial) {
+        this.lastSelectedTab = selectedTab;
         List<List<CreativeModeTab>> newPages = new ArrayList<>();
         List<CreativeModeTab> page = new ReferenceArrayList<>(TABS_PER_PAGE);
         int selectedPageIndex = 0;
-        for (CreativeModeTab tab : CreativeModeTabRegistry.getSortedCreativeModeTabs()) {
+        // NeoFobric: the tab search box filters and sorts the list; with an empty query and the default
+        // settings this is the registry's own sorted list.
+        for (CreativeModeTab tab : CreativeTabSearch.tabsFor(this.query)) {
             if (!tab.shouldDisplay()) {
                 continue;
             }
@@ -68,6 +75,28 @@ public final class CreativeModeTabPageManager {
             pages.addAll(newPages);
             setPage(selectedPageIndex, !initial);
         }
+    }
+
+    /// NeoFobric: what the creative-tab search box typed. Rebuilds the pages around the tab that is
+    /// selected now; when the filter drops that tab, the first tab of the new pages is selected.
+    public void setQuery(String query) {
+        String next = query == null ? "" : query;
+        if (next.equals(this.query)) {
+            return;
+        }
+        this.query = next;
+        CreativeModeTab selected = this.lastSelectedTab;
+        this.update(selected != null ? selected : this.currentTabsFirst(), false);
+    }
+
+    /// {@return the query the pages were built for}
+    public String getQuery() {
+        return this.query;
+    }
+
+    private @org.jspecify.annotations.Nullable CreativeModeTab currentTabsFirst() {
+        var tabs = this.getCurrentTabs().iterator();
+        return tabs.hasNext() ? tabs.next() : null;
     }
 
     public boolean hasMultiplePages() {

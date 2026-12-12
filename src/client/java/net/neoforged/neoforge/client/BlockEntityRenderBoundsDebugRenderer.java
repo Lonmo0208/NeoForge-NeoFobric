@@ -7,7 +7,6 @@ package net.neoforged.neoforge.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.brigadier.Command;
-import com.mojang.brigadier.arguments.BoolArgumentType;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -16,6 +15,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.context.ContextKey;
@@ -92,9 +92,9 @@ public final class BlockEntityRenderBoundsDebugRenderer {
                 Commands.literal("neoforge")
                         .then(Commands.literal("debug_blockentity_renderbounds")
                                 .requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_ADMINS))
-                                .then(Commands.argument("enable", BoolArgumentType.bool())
+                                .then(Commands.argument("enable", BooleanArgument.bool())
                                         .executes(ctx -> {
-                                            enabled = BoolArgumentType.getBool(ctx, "enable");
+                                            enabled = BooleanArgument.getBool(ctx, "enable");
                                             return Command.SINGLE_SUCCESS;
                                         }))));
     }

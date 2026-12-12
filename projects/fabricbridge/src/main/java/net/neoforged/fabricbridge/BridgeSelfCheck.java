@@ -49,6 +49,8 @@ public final class BridgeSelfCheck {
     private static volatile int ticksInWorld;
     private static volatile boolean canarySent;
     private static volatile int canarySentAtTick = -1;
+    /** Set when this tree refuses a second brand payload, so the canary is reported as skipped. */
+    private static volatile boolean canaryUnsupported;
     /** The player the JOIN listener saw, for the dedicated-server half of the negotiation readout. */
     private static volatile Object lastJoinedPlayer;
     private static volatile boolean reported;
@@ -506,6 +508,19 @@ public final class BridgeSelfCheck {
      */
     private static void sendCanary(Object minecraft) {
         try {
+            // 26.4 grew ClientDebugInfo, which remembers the brand and throws "Brand already set" when a
+            // second brand payload arrives - vanilla itself sends one during login, so the canary is no
+            // longer a harmless second copy: it would disconnect the probe's own connection. The marker
+            // payload the bridge watches for is exercised by BridgePayloadProbe instead; the canary is
+            // simply skipped on such a tree and reported as such.
+            try {
+                Class.forName("net.minecraft.server.network.ClientDebugInfo", false, gameLoader);
+                canarySent = false;
+                canaryUnsupported = true;
+                return;
+            } catch (ClassNotFoundException noBrandGuard) {
+                // older tree: the second brand payload is harmless there
+            }
             var packetClass = Class.forName("net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket", false, gameLoader);
             var brandClass = Class.forName("net.minecraft.network.protocol.common.custom.BrandPayload", false, gameLoader);
             var brand = brandClass.getConstructor(String.class).newInstance("neofobric/self-check");
@@ -1396,7 +1411,9 @@ public final class BridgeSelfCheck {
                 var connection = minecraft.getClass().getMethod("getConnection").invoke(minecraft);
 
                 var player = minecraft.getClass().getField("player").get(minecraft);
-                if (canarySent) {
+                if (canaryUnsupported) {
+                    canary = "skipped (this tree refuses a second brand payload; BridgePayloadProbe covers the path)";
+                } else if (canarySent) {
                     canary = connection != null && player != null
                             ? "ok (" + (ticksInWorld - canarySentAtTick) + " ticks after sending, still connected)"
                             : "FAILED (disconnected after the canary payload)";

@@ -5463,11 +5463,12 @@ public final class MixinJarPatcher {
      * ({@link FabricBridgeHooks#fireFabricItemUseOn(Object)}), so only this one handler goes.
      *
      * <p>The rest are the set ForgifiedFabricAPI also drops, for the same reasons: each one anchors on a
-     * vanilla fluid, furnace, hopper or bed body that NeoForge rewrote. Fabric's fluid <em>physics</em> still
-     * reaches the game - the bridge builds NeoForge fluid types out of the same registry
-     * ({@link FabricBridgeHooks#fabricFluidBehavior(Object)}) - but the per-tag enter/exit callbacks those
-     * handlers drive, Fabric's stack-aware furnace remainder (which NeoForge now asks for itself) and the
-     * hopper hooks onto {@code ItemStorage} (NeoForge's own hopper consults item handlers) do not. The
+     * vanilla fluid, furnace, hopper or bed body that NeoForge rewrote. The fluid entries name Fabric API
+     * 26.3's layout ({@code content/registry/fluid}); 26.4 replaced that whole mechanism with
+     * {@code FabricFluid}/{@code FabricFluid$FabricProperties} in fabric-block-api-v1, whose mixins target
+     * vanilla methods this tree no longer rewrites - those apply as written, and the old names simply never
+     * match again. Fabric's stack-aware furnace remainder (which NeoForge now asks for itself) and the
+     * hopper hooks onto {@code ItemStorage} (NeoForge's own hopper consults item handlers) stay dropped. The
      * sleeping-direction one is replaced by a hook, since NeoForge's bed support now runs through
      * {@code BlockState#getBedDirection} instead of {@code BedBlock#getBedOrientation}:
      * {@link FabricBridgeHooks#fireFabricModifySleepingDirection(Object, Object, Object)}.

@@ -1,5 +1,14 @@
 --- a/net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen.java
 +++ b/net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen.java
+@@ -93,6 +_,8 @@
+     private float scrollOffs;
+     private boolean scrolling;
+     private EditBox searchBox;
++    /// NeoFobric: the tab filter box below the panel; it decides which tabs the page row shows.
++    private EditBox creativeTabSearchBox;
+     private @Nullable List<Slot> originalSlots;
+     private @Nullable Slot destroyItemSlot;
+     private CreativeInventoryListener listener;
 @@ -117,10 +_,11 @@
      private final SlotWidget.TooltipProvider tooltipProvider = (slot, item) -> {
          boolean isCreativeSlot = slot instanceof CreativeModeInventoryScreen.CustomCreativeSlot;
@@ -101,7 +110,7 @@
                  String row = isTop ? "top" : "bottom";
                  WidgetSprites tabSprite = new WidgetSprites(
                      Identifier.withDefaultNamespace("container/creative_inventory/tab_" + row + "_unselected_" + index),
-@@ -199,7 +_,8 @@
+@@ -199,11 +_,24 @@
              this.searchBox.setTextColor(-1);
              this.searchBox.setInvertHighlightedTextColor(false);
              this.searchBox.setResponder(value -> {
@@ -111,6 +120,50 @@
                      this.refreshSearchResults();
                  }
              });
+             this.addRenderableWidget(this.searchBox);
++            // NeoFobric: the creative-tab search box below the panel filters and sorts the tab pages
++            // (CreativeTabSearch). It is a separate box from the item search above: this one decides which
++            // tabs the page row shows, the one above filters the items of a searchable tab.
++            this.creativeTabSearchBox = new EditBox(this.font, this.leftPos + this.imageWidth / 2 - 60,
++                    this.topPos + this.imageHeight + 34, 120, 14, Component.translatable("neoforge.creative_tab_search"));
++            this.creativeTabSearchBox.setMaxLength(64);
++            this.creativeTabSearchBox.setBordered(true);
++            this.creativeTabSearchBox.setTextColor(-1);
++            this.creativeTabSearchBox.setHint(Component.translatable("neoforge.creative_tab_search.hint"));
++            this.creativeTabSearchBox.setValue(this.pages.getQuery());
++            this.creativeTabSearchBox.setResponder(this::onCreativeTabSearchChanged);
++            this.addRenderableWidget(this.creativeTabSearchBox);
+             this.minecraft.player.inventoryMenu.removeSlotListener(this.listener);
+             this.listener = new CreativeInventoryListener(this.minecraft);
+             this.minecraft.player.inventoryMenu.addSlotListener(this.listener);
+@@ -215,6 +_,27 @@
+         }
+     }
+ 
++    /// NeoFobric: rebuild the tab pages after the creative-tab search box' text changed. The page manager
++    /// rebuilds the tab bars itself when the page set moved; when the filter dropped the selected tab, the
++    /// first tab of the new pages takes over, so the panel never shows rows of a tab that is not visible.
++    private void onCreativeTabSearchChanged(String text) {
++        net.neoforged.neoforge.client.gui.CreativeTabSearch.setLastSearch(text);
++        this.pages.setQuery(text);
++        boolean visible = false;
++        for (CreativeModeTab tab : this.pages.getCurrentTabs()) {
++            if (tab == selectedTab) {
++                visible = true;
++                break;
++            }
++        }
++        if (!visible) {
++            for (CreativeModeTab tab : this.pages.getCurrentTabs()) {
++                this.selectTab(tab);
++                break;
++            }
++        }
++    }
++
+     private boolean hasPermissions(Player player) {
+         return player.canUseGameMasterBlocks() && this.displayOperatorCreativeTab;
+     }
 @@ -243,18 +_,26 @@
          }
  

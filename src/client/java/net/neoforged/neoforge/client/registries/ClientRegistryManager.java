@@ -62,9 +62,16 @@ public final class ClientRegistryManager extends RegistryManager {
         ModLoader.postEvent(new ModifyClientRegistriesEvent());
     }
 
+    /// NeoFobric: the freeze flag has to be honoured here as well, or the client registry pass disappears
+    /// entirely. {@code CommonModLoader} runs the pass with {@code freeze == false} (the registries stay
+    /// open for the Fabric entrypoints and the window closes later through
+    /// [#freezeRegistriesAndSnapshot]), and a subclass that only overrode [#postRegisterEvents()] would
+    /// never see it - the client registries then keep vanilla's contents, and the very first resource
+    /// reload fails on NeoForge's own sprite-source types ("Unknown registry key ... sprite_source_type:
+    /// neoforge:directory_paletted_permutations").
     @Override
-    public void postRegisterEvents() {
-        super.postRegisterEvents();
+    public void postRegisterEvents(boolean freeze) {
+        super.postRegisterEvents(false);
 
         RegistryManager.unfreezeRegistries(BuiltInClientRegistries.REGISTRY);
         for (Identifier registryName : getRegistrationOrder()) {
@@ -75,6 +82,17 @@ public final class ClientRegistryManager extends RegistryManager {
                 throw t;
             }
         }
+        if (freeze) {
+            freezeRegistriesAndSnapshot();
+        }
+    }
+
+    /// NeoFobric: the client registries close with the root ones - the deferred window closes both, so a
+    /// Fabric mod registering a client registry from its entrypoints finds them open, and they are frozen
+    /// exactly once the window ends.
+    @Override
+    public void freezeRegistriesAndSnapshot() {
+        super.freezeRegistriesAndSnapshot();
         RegistryManager.freezeRegistries(BuiltInClientRegistries.REGISTRY);
     }
 
