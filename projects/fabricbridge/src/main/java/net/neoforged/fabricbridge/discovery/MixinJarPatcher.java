@@ -7580,7 +7580,7 @@ public final class MixinJarPatcher {
      * half-woven companion would have done.
      */
     private static byte[] guardDuckInterfaceCasts(byte[] classBytes, String entryName, java.util.Set<String> jarInterfaces) {
-        if (jarInterfaces.isEmpty()) {
+        if (jarInterfaces.isEmpty() || Boolean.getBoolean("neofobric.noDuckCastGuard")) {
             return null;
         }
         try {

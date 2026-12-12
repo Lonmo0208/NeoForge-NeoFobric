@@ -136,6 +136,21 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
             "net/neoforged/neoforge/client/extensions/BlockStateModelExtension";
 
     /**
+     * The model-set half of the same story as {@link #FABRIC_BLOCK_STATE_MODEL}: Fabric's
+     * {@code FabricBlockStateModelSet} and NeoForge's {@code BlockStateModelSetExtension} both declare a
+     * default {@code getParticleMaterial(BlockState, BlockAndTintGetter, BlockPos)}, and both end up on
+     * {@code BlockStateModelSet} - NeoForge injects its extension at compile time, Fabric's
+     * {@code BlockStateModelSetMixin} adds its interface. Breaking a block then dies with
+     * {@code IncompatibleClassChangeError: Conflicting default methods} in
+     * {@code TerrainParticle}, because the particle factory asks the model set for its material.
+     */
+    private static final String FABRIC_BLOCK_STATE_MODEL_SET =
+            "net/fabricmc/fabric/api/client/renderer/v1/model/FabricBlockStateModelSet";
+
+    private static final String BLOCK_STATE_MODEL_SET_EXTENSION =
+            "net/neoforged/neoforge/client/extensions/BlockStateModelSetExtension";
+
+    /**
      * The block-state half of the same story as {@link #FABRIC_BLOCK_STATE_MODEL}: Fabric's
      * {@code FabricBlockState} and NeoForge's {@code IBlockStateExtension} both declare a default
      * {@code getAppearance(BlockAndLightGetter, BlockPos, Direction, BlockState, BlockPos)} with the
@@ -1000,6 +1015,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 && !INGREDIENT.equals(context.node().name)
                 && !PolymerCompat.handlesClass(context.node().name)
                 && !FABRIC_BLOCK_STATE_MODEL.equals(context.node().name)
+                && !FABRIC_BLOCK_STATE_MODEL_SET.equals(context.node().name)
                 && !FABRIC_BLOCK_STATE.equals(context.node().name)
                 && !FABRIC_BLOCK.equals(context.node().name)
                 && !FABRIC_ITEM_STACK.equals(context.node().name)
@@ -1092,6 +1108,9 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         }
         if (FABRIC_BLOCK_STATE_MODEL.equals(node.name)) {
             changed |= hangFabricBlockStateModelUnderExtension(node);
+        }
+        if (FABRIC_BLOCK_STATE_MODEL_SET.equals(node.name)) {
+            changed |= hangInterfaceUnder(node, BLOCK_STATE_MODEL_SET_EXTENSION);
         }
         if (FABRIC_BLOCK_STATE.equals(node.name)) {
             changed |= hangInterfaceUnder(node, IBLOCK_STATE_EXTENSION);
