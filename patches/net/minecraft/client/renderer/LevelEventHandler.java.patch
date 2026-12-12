@@ -1,12 +1,20 @@
 --- a/net/minecraft/client/renderer/LevelEventHandler.java
 +++ b/net/minecraft/client/renderer/LevelEventHandler.java
+@@ -305,8 +_,9 @@
+
 @@ -311,8 +_,13 @@
                  break;
              case 2001:
                  BlockState blockState = Block.stateById(data);
 -                if (!blockState.isAir()) {
--                    SoundType soundType = blockState.getSoundType();
+-                    BlockSoundSet blockSoundSet = blockState.getSounds(this.level);
 +                if (!blockState.isAir() && !net.neoforged.neoforge.client.extensions.common.IClientBlockExtensions.of(blockState).playBreakSound(blockState, this.level, pos)) {
++                    // Neo: use level-sensitive sound set getter
++                    BlockSoundSet blockSoundSet = blockState.getSounds(this.level, pos, null);
+                     blockSoundSet.breakSound()
+                         .ifPresent(
+                             breakSound -> this.level
+
 +                    // NeoFobric: the vanilla-shaped call is asked first (a Fabric-side mixin replaces it); its
 +                    // answer is used only when no block overrides the context-aware one - see Block#rawSoundType.
 +                    SoundType vanillaSoundType = blockState.getSoundType();

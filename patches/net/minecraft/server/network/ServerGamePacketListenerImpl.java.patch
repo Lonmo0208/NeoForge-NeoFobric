@@ -1,5 +1,7 @@
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -509,18 +_,24 @@
+
 @@ -507,18 +_,21 @@
  
                  if (fail && level.noCollision(vehicle, oldAABB) || this.isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ)) {
@@ -16,12 +18,14 @@
                  Vec3 clientDeltaMovement = new Vec3(vehicle.getX() - oldX, vehicle.getY() - oldY, vehicle.getZ() - oldZ);
                  this.handlePlayerKnownMovement(clientDeltaMovement);
                  vehicle.setOnGroundWithMovement(packet.onGround(), clientDeltaMovement);
-                 vehicle.doCheckFallDamage(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z, packet.onGround());
+                 vehicle.updateFallDistanceAndCheckFallDamageForClientControlledEntity(clientDeltaMovement, packet.onGround());
                  this.player.checkMovementStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z);
 +                this.player.checkRidingStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z); // Neo: check riding stats too as vanilla checks them in rideTick based on the assumption that Entity#rideTick will move the entity, which we break
                  this.clientVehicleIsFloating = oyDist >= -0.03125
                      && !vehicleRestsOnSomething
                      && !this.server.allowFlight()
+@@ -542,6 +_,24 @@
+
 @@ -540,6 +_,23 @@
          }
      }
@@ -46,6 +50,8 @@
      private boolean noBlocksAround(Entity entity) {
          AABB box = entity.getBoundingBox().inflate(0.0625).expandTowards(0.0, -0.55, 0.0);
          return entity.level().findBlocksIn(box).filterState(BlockBehaviour.BlockStateBase::isAir).allMatched();
+@@ -718,7 +_,8 @@
+
 @@ -716,7 +_,13 @@
              if (level.isLoaded(pos)) {
                  BlockState blockState = level.getBlockState(pos);
@@ -70,6 +76,9 @@
                          && !this.player.hasEffect(MobEffects.LEVITATION)
                          && !isFallFlying
                          && !isAutoSpinAttack
+@@ -1354,9 +_,12 @@
+                     break;
+
 @@ -1355,9 +_,10 @@
                      }
                  case SWAP_ITEM_WITH_OFFHAND:
@@ -83,8 +92,8 @@
 +                        this.player.setItemInHand(InteractionHand.MAIN_HAND, event.getItemSwappedToMainHand());
                          this.player.stopUsingItem();
                      }
- 
-@@ -1549,13 +_,24 @@
+                     break;
+@@ -1553,13 +_,24 @@
      @Override
      public void handleSetCarriedItem(ServerboundSetCarriedItemPacket packet) {
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
@@ -109,6 +118,8 @@
          } else {
              LOGGER.warn("{} tried to set an invalid carried item", this.player.getPlainTextName());
          }
+@@ -1579,8 +_,12 @@
+
 @@ -1575,8 +_,9 @@
                  }
  
@@ -120,6 +131,8 @@
                      PlayerChatMessage filteredMessage = signedMessage.withUnsignedContent(decorated).filter(filtered.mask());
                      this.broadcastChatMessage(filteredMessage);
                  });
+@@ -2143,14 +_,17 @@
+
 @@ -2140,14 +_,16 @@
      @Override
      public void handlePlayerAbilities(ServerboundPlayerAbilitiesPacket packet) {
@@ -138,6 +151,8 @@
          if (this.player.isModelPartShown(PlayerModelPart.HAT) != wasHatShown) {
              this.server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_HAT, this.player));
          }
+@@ -2227,7 +_,8 @@
+
 @@ -2224,7 +_,7 @@
          this.connection
              .setupInboundProtocol(
@@ -147,11 +162,13 @@
              );
      }
  
-@@ -2258,6 +_,7 @@
+@@ -2261,7 +_,8 @@
  
      @Override
      public void handleCustomPayload(ServerboundCustomPayloadPacket packet) {
-+        super.handleCustomPayload(packet); // Neo: Call super to invoke modded payload handling.
+-        PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
++        // Neo: disable main-thread scheduling to allow network-thread handling of modded payloads
++        //PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
+         super.handleCustomPayload(packet);
      }
  
-     @Override

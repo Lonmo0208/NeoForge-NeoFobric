@@ -1,9 +1,13 @@
 --- a/net/minecraft/client/gui/screens/inventory/HangingSignEditScreen.java
 +++ b/net/minecraft/client/gui/screens/inventory/HangingSignEditScreen.java
+@@ -16,7 +_,8 @@
+
 @@ -17,7 +_,10 @@
      private static final Vector3fc TEXT_SCALE = new Vector3f(1.0F, 1.0F, 1.0F);
      private static final int TEXTURE_WIDTH = 16;
      private static final int TEXTURE_HEIGHT = 16;
+     private static final int TEXT_Y_OFFSET = -22;
+     private static final int TEXT_SPACING = 9;
 -    private final Identifier texture = Identifier.withDefaultNamespace("textures/gui/hanging_signs/" + this.woodType.name() + ".png");
 +    // NeoFobric: same as SignEditScreen - a mod-registered wood type keeps its own namespace, vanilla types use
 +    // the identifier built here.

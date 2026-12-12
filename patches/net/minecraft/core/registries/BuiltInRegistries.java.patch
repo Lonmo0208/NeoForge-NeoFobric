@@ -1,9 +1,19 @@
 --- a/net/minecraft/core/registries/BuiltInRegistries.java
 +++ b/net/minecraft/core/registries/BuiltInRegistries.java
+@@ -435,4 +_,9 @@
+     public static void bootStrap() {
+         BUILDER.bootStrap();
+     }
++
++    /// Neo: {@return an unmodifiable view of the (intended) registration order of vanilla registries}
++    public static java.util.List<Identifier> getVanillaRegistrationOrder() {
++        return BUILDER.getRegistryOrder();
++    }
+ }
+
 @@ -415,7 +_,24 @@
      private static void freeze() {
          REGISTRY.freeze();
- 
 +        // Neo: reopen the root registry right away. Vanilla freezes it to close the set of built-in
 +        // registries, but that is not the state this game actually runs in: NeoForge reopens the root for
 +        // NewRegistryEvent and never closes it again, and a mod is allowed to create its own registry on
@@ -12,7 +22,6 @@
 +        // Reopening it keeps that possible; the contained registries are still frozen below, so no
 +        // built-in entry can be added either way.
 +        ((MappedRegistry<?>) REGISTRY).unfreeze(true);
-+
          for (Registry<?> registry : REGISTRY) {
 +            // Neo: this method runs more than once in practice. Fabric's registry sync defers the whole
 +            // bootStrap() to after mod initialization and runs it again, and NeoForge has already frozen
@@ -24,9 +33,7 @@
 +            }
              bindBootstrappedTagsToEmpty(registry);
              registry.freeze();
-         }
 @@ -423,6 +_,15 @@
- 
      private static <T extends Registry<?>> void validate(Registry<T> registry) {
          registry.forEach(r -> {
 +            // Neo: both checks below are about the registries the built-in bootstrap populates. A registry
@@ -36,19 +43,12 @@
 +            // something that is simply not loaded yet.
 +            if (!LOADERS.containsKey(r.key().identifier())) {
 +                return;
-+            }
-+
              if (r.keySet().isEmpty()) {
                  Util.logAndPauseIfInIde("Registry '" + registry.getKey((T)r) + "' was empty after loading");
              }
 @@ -440,6 +_,10 @@
- 
      private static void bindBootstrappedTagsToEmpty(Registry<?> registry) {
          ((MappedRegistry)registry).bindAllTagsToEmpty();
-+    }
-+
 +    public static java.util.Set<Identifier> getVanillaRegistrationOrder() {
 +        return java.util.Collections.unmodifiableSet(LOADERS.keySet());
-     }
- 
      @FunctionalInterface

@@ -1,7 +1,14 @@
 --- a/net/minecraft/network/protocol/common/ServerboundCustomPayloadPacket.java
 +++ b/net/minecraft/network/protocol/common/ServerboundCustomPayloadPacket.java
+@@ -18,6 +_,20 @@
+                 types.add(new CustomPacketPayload.TypeAndCodec<>(BrandPayload.TYPE, BrandPayload.STREAM_CODEC));
+                 types.add(new CustomPacketPayload.TypeAndCodec<>(ModListPayload.TYPE, ModListPayload.STREAM_CODEC));
+             })
++            // Neo: assign protocol and flow for modded payload codec lookup
++            , net.minecraft.network.ConnectionProtocol.PLAY,
++            net.minecraft.network.protocol.PacketFlow.SERVERBOUND
+
 @@ -12,9 +_,23 @@
- 
  public record ServerboundCustomPayloadPacket(CustomPacketPayload payload) implements Packet<ServerCommonPacketListener> {
      private static final int MAX_PAYLOAD_SIZE = 32767;
 +    // Neo: vanilla shape kept for both codecs - Fabric API's networking module wraps the two-argument
@@ -18,6 +25,14 @@
 +        )
 +        .map(ServerboundCustomPayloadPacket::new, ServerboundCustomPayloadPacket::payload);
 +    public static final StreamCodec<FriendlyByteBuf, ServerboundCustomPayloadPacket> CONFIG_STREAM_CODEC = CustomPacketPayload.<FriendlyByteBuf>codec(
++            id -> DiscardedPayload.codec(id, MAX_PAYLOAD_SIZE),
++            Util.make(new ArrayList<>(), types -> {
++                types.add(new CustomPacketPayload.TypeAndCodec<>(BrandPayload.TYPE, BrandPayload.STREAM_CODEC));
++                types.add(new CustomPacketPayload.TypeAndCodec<>(ModListPayload.TYPE, ModListPayload.STREAM_CODEC));
++            }),
++            net.minecraft.network.ConnectionProtocol.CONFIGURATION,
++            net.minecraft.network.protocol.PacketFlow.SERVERBOUND
+
 +            p_319841_ -> DiscardedPayload.codec(p_319841_, 32767),
 +            net.neoforged.neoforge.network.registration.NetworkRegistry.contextualTypes(
 +                    net.minecraft.network.ConnectionProtocol.CONFIGURATION, net.minecraft.network.protocol.PacketFlow.SERVERBOUND,

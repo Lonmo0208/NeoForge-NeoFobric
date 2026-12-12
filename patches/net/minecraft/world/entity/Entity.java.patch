@@ -8,19 +8,38 @@
      implements Nameable,
      EntityAccess,
      ScoreHolder,
-@@ -211,6 +_,8 @@
+@@ -207,6 +_,8 @@
+     private static final int MAX_BLOCK_ITERATIONS_ALONG_TRAVEL_PER_TICK = 16;
      private static final double MAX_MOVEMENT_RESETTING_TRACE_DISTANCE = 8.0;
-     private static final Set<TagKey<Fluid>> FLUIDS_WITH_CURRENT = Set.of(FluidTags.WATER, FluidTags.LAVA);
      private static double viewScale = 1.0;
 +    /// @deprecated  Neo: Field accesses are redirected to [#getType()] with a coremod.
 +    @Deprecated
      private final EntityType<?> type;
      private boolean requiresPrecisePosition;
      private int id = 0;
-@@ -329,7 +_,10 @@
+@@ -302,6 +_,15 @@
+     protected final InsideBlockEffectApplier.StepBasedCollector insideEffectCollector = new InsideBlockEffectApplier.StepBasedCollector();
+     protected final InterpolationHandler interpolationHandler;
+     private CustomData customData = CustomData.EMPTY;
++    /// Neo: short-lived holder of dropped item entities. Used mainly for Neo hooks and event logic.
++    /// When not null, records all item entities from [#spawnAtLocation] and [net.minecraft.server.level.ServerPlayer#drop(ItemStack, boolean, net.minecraft.util.Prediction)]
++    /// instead of adding them to the level.
++    private java.util.@Nullable Collection<ItemEntity> captureDrops = null;
++    /// Neo: injected ability to store arbitrary NBT onto entities in ways that allow inter-mod compat without compile-time dependencies
++    private net.minecraft.nbt.@Nullable CompoundTag persistentData;
++    /// Neo: internal use for keeping track of entities that are tracked by a level, to allow guarantees that entity position changes will
++    /// force a chunk load, avoiding potential issues with entity desyncing and bad chunk data.
++    private boolean isAddedToLevel;
+ 
+     public Entity(EntityType<?> type, Level level) {
+         this.type = type;
+@@ -324,7 +_,9 @@
          this.entityData = entityDataBuilder.build();
          this.interpolationHandler = this.createInterpolationHandler();
          this.setPos(0.0, 0.0, 0.0);
++        this.dimensions = net.neoforged.neoforge.event.EventHooks.getEnityDimensions(this, Pose.STANDING, this.dimensions);
+
+@@ -329,7 +_,10 @@
 +        net.neoforged.neoforge.event.entity.EntityEvent.Size sizeEvent = net.neoforged.neoforge.event.EventHooks.getEntitySizeForge(this, Pose.STANDING, this.dimensions);
 +        this.dimensions = sizeEvent.getNewSize();
          this.eyeHeight = this.dimensions.eyeHeight();
@@ -28,6 +47,15 @@
      }
  
      public boolean isColliding(BlockPos pos, BlockState state) {
+@@ -786,7 +_,8 @@
+             BlockPos effectPos = this.getOnPosLegacy();
+             BlockState effectState = this.level().getBlockState(effectPos);
+             if (this.canSimulateMovement() && (movedVertically && this.verticalCollision || this.horizontalCollision)) {
+-                this.restituteMovementAfterCollisions(effectState, xCollision, zCollision, movement);
++                // Neo: pass the bounce position to our extensions
++                this.restituteMovementAfterCollisions(effectPos, effectState, xCollision, zCollision, movement);
+             }
+
 @@ -388,6 +_,13 @@
      @Override
      public int getId() {
@@ -43,8 +71,6 @@
          } else {
              return this.id;
 @@ -427,12 +_,23 @@
- 
-     @Override
      public boolean equals(Object obj) {
 -        return obj instanceof Entity entity ? entity.getId() == this.getId() : false;
 +        if (this == obj) {
@@ -56,20 +82,13 @@
 +        // turned that into "Tried to access entity ID before ID assignment" and kicked the player.
 +        if (!(obj instanceof Entity entity) || this.id == 0 || entity.id == 0) {
 +            return false;
-+        }
 +        return entity.getId() == this.getId();
-     }
- 
-     @Override
      public int hashCode() {
 -        return this.getId();
 +        // NeoFobric: see equals - hash an id-less entity by identity instead of throwing.
 +        return this.id == 0 ? System.identityHashCode(this) : this.getId();
-     }
- 
      public void remove(Entity.RemovalReason reason) {
 @@ -549,7 +_,7 @@
- 
          this.wasInPowderSnow = this.isInPowderSnow;
          this.isInPowderSnow = false;
 -        this.wasEyeInWater = this.isEyeInFluid(FluidTags.WATER);
@@ -78,15 +97,11 @@
          this.updateSwimming();
          if (this.level() instanceof ServerLevel serverLevel) {
 @@ -569,7 +_,9 @@
-         }
- 
          if (this.isInLava()) {
 -            this.fallDistance *= 0.5;
 +            this.fallDistance *= this.getFluidFallDistanceModifier(net.neoforged.neoforge.common.NeoForgeMod.LAVA_TYPE.value());
 +        } else if (!this.isInWater()) {
 +            this.fallDistance *= this.fluidInteraction.getFallDistanceModifier(this);
-         }
- 
          this.checkBelowWorld();
 @@ -812,7 +_,7 @@
                  profiler.pop();
@@ -96,8 +111,8 @@
 +                    this.restituteMovementAfterCollisions(effectPos, effectState, xCollision, zCollision, movement); // NeoForge: Pass down the bounce position to our extensions
                  }
  
-                 if (!this.level().isClientSide() || this.isLocalInstanceAuthoritative()) {
-@@ -835,7 +_,13 @@
+             if (!this.level().isClientSide() || this.isLocalInstanceAuthoritative()) {
+@@ -808,7 +_,13 @@
          }
      }
  
@@ -111,6 +126,8 @@
          double restitution = this.isSuppressingBounce() ? 0.0 : this.getEntityBounciness();
          Vec3 currentMovement = this.getDeltaMovement();
          Vec3 movementAfterBounce = currentMovement;
+@@ -826,7 +_,7 @@
+
 @@ -850,10 +_,19 @@
          boolean bounced = restitution > 0.0 && (xCollision || zCollision);
          if (this.verticalCollision) {
@@ -132,7 +149,7 @@
                      : 0.0;
              }
  
-@@ -881,6 +_,8 @@
+@@ -854,6 +_,8 @@
          this.setDeltaMovement(movementAfterBounce);
      }
  
@@ -141,6 +158,8 @@
      private double getBlockBounciness(Block onBlock) {
          float blockBounciness = onBlock.getBounceRestitution();
          if (!(this instanceof LivingEntity)) {
+@@ -1084,9 +_,8 @@
+
 @@ -1098,9 +_,7 @@
              }
  
@@ -152,13 +171,16 @@
                  ? getOnPos.atY(Mth.floor(this.position.y - offset))
                  : getOnPos;
          } else {
+@@ -1463,22 +_,22 @@
+
 @@ -1471,20 +_,30 @@
          return !aboveState.is(BlockTags.INSIDE_STEP_SOUND_BLOCKS) && !aboveState.is(BlockTags.COMBINATION_STEP_SOUND_BLOCKS) ? affectingPos : abovePos;
      }
  
 -    protected void playCombinationStepSounds(BlockState primaryStepSound, BlockState secondaryStepSound) {
--        SoundType primaryStepSoundType = primaryStepSound.getSoundType();
--        this.playSound(primaryStepSoundType.getStepSound(), primaryStepSoundType.getVolume() * 0.15F, primaryStepSoundType.getPitch());
+-        BlockSoundSet primaryStepSoundSet = primaryStepSound.getSounds(this.level());
+-        primaryStepSoundSet.stepSound()
+-            .ifPresent(stepSound -> this.playSound((Holder<SoundEvent>)stepSound, primaryStepSoundSet.volume() * 0.15F, primaryStepSoundSet.pitch()));
 -        this.playMuffledStepSound(secondaryStepSound);
 +    protected void playCombinationStepSounds(BlockState primaryStepSound, BlockState secondaryStepSound, BlockPos primaryPos, BlockPos secondaryPos) {
 +        // Neo: Allow the blockstate full control over step sounds
@@ -167,6 +189,11 @@
      }
  
 -    protected void playMuffledStepSound(BlockState blockState) {
+-        BlockSoundSet secondaryStepSoundSet = blockState.getSounds(this.level());
+-        secondaryStepSoundSet.stepSound()
+-            .ifPresent(stepSound -> this.playSound((Holder<SoundEvent>)stepSound, secondaryStepSoundSet.volume() * 0.05F, secondaryStepSoundSet.pitch() * 0.8F));
++    // Neo: add position context
+
 -        SoundType secondaryStepSoundType = blockState.getSoundType();
 -        this.playSound(secondaryStepSoundType.getStepSound(), secondaryStepSoundType.getVolume() * 0.05F, secondaryStepSoundType.getPitch() * 0.8F);
 +    protected void playMuffledStepSound(BlockState blockState, BlockPos pos) {
@@ -175,8 +202,8 @@
      }
  
      protected void playStepSound(BlockPos pos, BlockState blockState) {
--        SoundType soundType = blockState.getSoundType();
--        this.playSound(soundType.getStepSound(), soundType.getVolume() * 0.15F, soundType.getPitch());
+-        BlockSoundSet blockSoundSet = blockState.getSounds(this.level());
+-        blockSoundSet.stepSound().ifPresent(stepSound -> this.playSound((Holder<SoundEvent>)stepSound, blockSoundSet.volume() * 0.15F, blockSoundSet.pitch()));
 +        // Neo: Allow the blockstate full control over step sounds
 +        // NeoFobric: the vanilla-shaped call is asked first, because a Fabric-side mixin replaces that one and
 +        // nothing else would hear it. Its answer is used only when no block overrides the context-aware one -
@@ -192,17 +219,15 @@
      }
  
      private boolean shouldPlayAmethystStepSound(BlockState affectingState) {
+@@ -1694,7 +_,8 @@
+
 @@ -1644,7 +_,7 @@
      }
- 
      public boolean isInShallowWater() {
 -        return this.isInWater() && !this.isUnderWater();
 +        return this.isInWater() && !this.isUnderWater() || this.fluidInteraction.isInFluidMatching(this, (entity, type, _) -> entity.canSwimInFluidType(type) && !entity.canStartSwimming());
-     }
- 
      public boolean isInClouds() {
 @@ -1663,18 +_,17 @@
- 
      public void updateSwimming() {
          if (this.isSwimming()) {
 -            this.setSwimming(this.isSprinting() && this.isInWater() && !this.isPassenger());
@@ -212,44 +237,39 @@
 -                this.isSprinting() && this.isUnderWater() && !this.isPassenger() && this.level().getFluidState(this.blockPosition).is(FluidTags.WATER)
 +                this.isSprinting() && this.canStartSwimming() && !this.isPassenger()
              );
-         }
      }
  
      protected boolean updateFluidInteraction() {
 -        boolean inAnyFluid = this.fluidInteraction.update(this, !this.isPushedByFluid());
++        // Neo: give modded entities and fluids control over which fluids push which entities
++        boolean inAnyFluid = this.fluidInteraction.update(this, this::isPushedByFluid);
+         if (!this.firstTick) {
+             this.fluidInteraction.forEnteredFluids(this::onEnterFluid);
+         }
+@@ -1762,6 +_,10 @@
+
 -        boolean inWater = this.fluidInteraction.isInFluid(FluidTags.WATER);
 -        boolean inLava = this.fluidInteraction.isInFluid(FluidTags.LAVA);
-+        boolean inAnyFluid = this.fluidInteraction.update(this, this::isPushedByFluid);
 +        boolean inWater = this.fluidInteraction.isInFluidMatching(this, (_, type, _) -> type.getIsWaterLike());
          if (inWater) {
              this.resetFallDistance();
              if (!this.wasTouchingWater && !this.firstTick) {
 @@ -1683,16 +_,7 @@
-         }
- 
          this.wasTouchingWater = inWater;
 -        if (this.isPushedByFluid()) {
 -            if (inWater) {
 -                this.fluidInteraction.applyCurrentTo(FluidTags.WATER, this, 0.014);
 -            }
--
 -            if (inLava) {
 -                double lavaFlowScale = this.level.environmentAttributes().getDimensionValue(EnvironmentAttributes.FAST_LAVA) ? 0.007 : 0.0023333333333333335;
 -                this.fluidInteraction.applyCurrentTo(FluidTags.LAVA, this, lavaFlowScale);
--            }
 -        }
 +        this.fluidInteraction.applyCurrentTo(this);
- 
          return inAnyFluid;
-     }
 @@ -1740,12 +_,13 @@
-     }
- 
      public boolean canSpawnSprintParticle() {
 -        return this.isSprinting() && !this.isInWater() && !this.isSpectator() && !this.isCrouching() && !this.isInLava() && this.isAlive();
 +        return this.isSprinting() && !this.isInWater() && !this.isSpectator() && !this.isCrouching() && !this.isInLava() && this.isAlive() && !this.fluidInteraction.isInAnyFluid();
-     }
- 
      protected void spawnSprintParticle() {
          BlockPos pos = this.getOnPosLegacy();
          BlockState blockState = this.level().getBlockState(pos);
@@ -257,6 +277,8 @@
          if (blockState.getRenderShape() != RenderShape.INVISIBLE) {
              Vec3 movement = this.getDeltaMovement();
              BlockPos entityPosition = this.blockPosition();
+@@ -1776,7 +_,7 @@
+
 @@ -1760,16 +_,22 @@
              }
  
@@ -266,21 +288,19 @@
          }
      }
  
+@@ -2169,6 +_,13 @@
+
 +    /// @deprecated Neo: use [#isEyeInFluid(net.neoforged.neoforge.fluids.FluidType)] instead
 +    @Deprecated
      public boolean isEyeInFluid(TagKey<Fluid> type) {
          return this.fluidInteraction.isEyeInFluid(type);
      }
- 
 +    public boolean isEyeInFluid(net.neoforged.neoforge.fluids.FluidType type) {
 +        return this.fluidInteraction.isEyeInFluid(type);
 +    }
-+
      public boolean isInLava() {
 -        return !this.firstTick && this.fluidInteraction.isInFluid(FluidTags.LAVA);
 +        return !this.firstTick && this.fluidInteraction.isInFluid(net.neoforged.neoforge.common.NeoForgeMod.LAVA_TYPE.value());
-     }
- 
      public void moveRelative(float speed, Vec3 input) {
 @@ -2161,6 +_,11 @@
                  output.store("data", CustomData.CODEC, this.customData);
@@ -294,7 +314,7 @@
              this.addAdditionalSaveData(output);
              if (this.isVehicle()) {
                  ValueOutput.ValueOutputList passengersList = output.childrenList("Passengers");
-@@ -2226,6 +_,8 @@
+@@ -2234,6 +_,8 @@
                  this.setTicksFrozen(input.getIntOr("TicksFrozen", 0));
                  this.hasVisualFire = input.getBooleanOr("HasVisualFire", false);
                  this.customData = input.read("data", CustomData.CODEC).orElse(CustomData.EMPTY);
@@ -303,15 +323,22 @@
                  this.tags.clear();
                  input.read("Tags", TAG_LIST_CODEC).ifPresent(this.tags::addAll);
                  input.getString("Team").ifPresent(teamName -> {
+@@ -2291,6 +_,10 @@
+         if (!itemStack.isEmpty() && !itemStack.isBroken()) {
+             ItemEntity entity = new ItemEntity(level, this.getX() + offset.x, this.getY() + offset.y, this.getZ() + offset.z, itemStack);
+             entity.setDefaultPickUpDelay();
++            // Neo: capture drops if requested
++            if (this.captureDrops() != null) {
++                this.captureDrops().add(entity);
++            } else
+             level.addFreshEntity(entity);
+             return entity;
+         } else {
+@@ -2351,11 +_,11 @@
+
 @@ -2286,6 +_,8 @@
- 
-         ItemEntity entity = new ItemEntity(level, this.getX() + offset.x, this.getY() + offset.y, this.getZ() + offset.z, itemStack);
-         entity.setDefaultPickUpDelay();
 +        if (captureDrops() != null) captureDrops().add(entity);
 +        else
-         level.addFreshEntity(entity);
-         return entity;
-     }
 @@ -2343,11 +_,11 @@
          }
  
@@ -326,7 +353,7 @@
              && target.canShearEquipment(player)
              && !player.isSecondaryUseActive()
              && target.attemptToShearEquipment(player, hand, heldItem)) {
-@@ -2431,7 +_,11 @@
+@@ -2439,7 +_,11 @@
  
      public void rideTick() {
          this.setDeltaMovement(Vec3.ZERO);
@@ -339,6 +366,8 @@
          if (this.isPassenger()) {
              this.getVehicle().positionRider(this);
          }
+@@ -2504,6 +_,9 @@
+
 @@ -2496,6 +_,7 @@
              }
          }
@@ -347,6 +376,8 @@
          if (force || this.canRide(entityToRide) && entityToRide.canAddPassenger(this)) {
              if (this.isPassenger()) {
                  this.stopRiding();
+@@ -2548,6 +_,9 @@
+
 @@ -2540,6 +_,7 @@
      public void removeVehicle() {
          if (this.vehicle != null) {
@@ -355,23 +386,26 @@
              this.vehicle = null;
              oldVehicle.removePassenger(this);
              Entity.RemovalReason removalReason = this.getRemovalReason();
-@@ -2590,6 +_,8 @@
-         return this.passengers.isEmpty();
+@@ -2759,6 +_,8 @@
+         return !this.passengers.isEmpty();
      }
  
++    /// @deprecated Neo: use [#dismountsUnderFluid(Holder, Entity)] instead
+
+@@ -2590,6 +_,8 @@
+         return this.passengers.isEmpty();
 +    /** @deprecated Forge: Use {@link #canBeRiddenUnderFluidType(net.neoforged.neoforge.fluids.FluidType, Entity) rider sensitive version} */
 +    @Deprecated
      protected boolean couldAcceptPassenger() {
          return true;
      }
+@@ -2934,7 +_,8 @@
+
 @@ -2804,7 +_,7 @@
      }
- 
      public boolean isVisuallyCrawling() {
 -        return this.isVisuallySwimming() && !this.isInWater();
 +        return this.isVisuallySwimming() && !this.isInWater() && !this.fluidInteraction.isInFluidMatching(this, (entity, type, _) -> entity.canSwimInFluidType(type));
-     }
- 
      public void setSwimming(boolean swimming) {
 @@ -2920,7 +_,7 @@
              this.igniteForSeconds(8.0F);
@@ -382,7 +416,7 @@
      }
  
      public void onAboveBubbleColumn(boolean dragDown, BlockPos pos) {
-@@ -3104,10 +_,11 @@
+@@ -3114,10 +_,11 @@
      }
  
      protected final boolean isInvulnerableToBase(DamageSource source) {
@@ -395,6 +429,8 @@
      }
  
      public boolean isInvulnerable() {
+@@ -3156,6 +_,9 @@
+
 @@ -3146,6 +_,7 @@
      }
  
@@ -403,41 +439,30 @@
          if (this.level() instanceof ServerLevel serverLevel && !this.isRemoved()) {
              ServerLevel newLevel = transition.newLevel();
              boolean otherDimension = newLevel.dimension() != serverLevel.dimension();
-@@ -3378,6 +_,7 @@
+@@ -3388,6 +_,8 @@
          return this.stringUUID;
      }
  
-+    @Deprecated // Forge: Use FluidType sensitive version
++    /// @deprecated Neo: use [#isPushedByFluid(Fluid)] instead
++    @Deprecated
      public boolean isPushedByFluid() {
          return true;
      }
-@@ -3489,6 +_,8 @@
+@@ -3503,6 +_,7 @@
          EntityDimensions oldDim = this.dimensions;
          Pose pose = this.getPose();
          EntityDimensions newDim = this.getDimensions(pose);
++        newDim = net.neoforged.neoforge.event.EventHooks.getEnityDimensions(this, pose, oldDim, newDim);
+
+@@ -3378,6 +_,7 @@
++    @Deprecated // Forge: Use FluidType sensitive version
+@@ -3489,6 +_,8 @@
 +        net.neoforged.neoforge.event.entity.EntityEvent.Size sizeEvent = net.neoforged.neoforge.event.EventHooks.getEntitySizeForge(this, pose, oldDim, newDim);
 +        newDim = sizeEvent.getNewSize();
          this.dimensions = newDim;
          this.eyeHeight = newDim.eyeHeight();
          this.reapplyPosition();
-@@ -3786,10 +_,16 @@
-         return !this.level().hasChunksAt(x0, z0, x1, z1);
-     }
- 
-+    /// @deprecated Neo: use [#getFluidHeight(net.neoforged.neoforge.fluids.FluidType)] instead
-+    @Deprecated
-     public double getFluidHeight(TagKey<Fluid> type) {
-         return this.fluidInteraction.getFluidHeight(type);
-     }
- 
-+    public double getFluidHeight(net.neoforged.neoforge.fluids.FluidType type) {
-+        return this.fluidInteraction.getFluidHeight(type);
-+    }
-+
-     public double getFluidJumpThreshold() {
-         return this.getEyeHeight() < 0.4 ? 0.0 : 0.4;
-     }
-@@ -3941,6 +_,10 @@
+@@ -3972,6 +_,10 @@
                  }
              }
          }
@@ -448,6 +473,8 @@
      }
  
      public void checkDespawn() {
+@@ -4247,6 +_,91 @@
+
 @@ -4096,6 +_,93 @@
          return true;
      }
@@ -508,12 +535,6 @@
 +
 +    @Override
 +    public void onRemovedFromLevel() { this.isAddedToLevel = false; }
-+
-+    // Neo: Helper method to stop an entity from being removed if already marked for removal
-+    @Override
-+    public void revive() {
-+        this.unsetRemoved();
-+    }
 +
 +    // Neo: Hookup Attachment data setting
 +    @Override

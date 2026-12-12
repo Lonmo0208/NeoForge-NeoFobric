@@ -1,5 +1,7 @@
 --- a/net/minecraft/server/Bootstrap.java
 +++ b/net/minecraft/server/Bootstrap.java
+@@ -59,7 +_,10 @@
+
 @@ -37,6 +_,8 @@
  public class Bootstrap {
      public static final PrintStream STDOUT = System.out;
@@ -8,20 +10,20 @@
 +    private static boolean validated;
      private static final Logger LOGGER = LogUtils.getLogger();
      public static final AtomicLong bootstrapDuration = new AtomicLong(-1L);
- 
 @@ -58,7 +_,10 @@
              CauldronInteractions.bootStrap();
              BuiltInRegistries.bootStrap();
              CreativeModeTabs.validate();
 +            if (false) // Neo: skip validation until after param event
              LootContextParamSets.validate();
-+            net.neoforged.neoforge.registries.GameData.vanillaSnapshot();
++            net.neoforged.neoforge.registries.RegistryManager.takeVanillaSnapshot();
 +            if (false) // Neo: skip wrapStreams(), we already redirect stdout and stderr output to log so that they print with more context
              wrapStreams();
              bootstrapDuration.set(Duration.between(start, Instant.now()).toMillis());
          }
+@@ -122,7 +_,6 @@
+
 @@ -116,12 +_,22 @@
- 
      public static void validate() {
          checkBootstrapCalled(() -> "validate");
 +        if (validated) {

@@ -1,5 +1,7 @@
 --- a/net/minecraft/client/renderer/extract/LevelExtractor.java
 +++ b/net/minecraft/client/renderer/extract/LevelExtractor.java
+@@ -177,11 +_,13 @@
+
 @@ -173,11 +_,12 @@
                          section.sectionMesh.get() != CompiledSectionMesh.UNCOMPILED
                              || this.sectionUpdateTracker.hasAllNeighbors(this.level, section.getSectionNode())
@@ -14,7 +16,7 @@
                              )
                          );
                      dirtyState.setNotDirty();
-@@ -235,6 +_,13 @@
+@@ -239,6 +_,13 @@
  
          this.levelRenderState.shouldShowEntityOutlines = shouldShowEntityOutlines(camera, this.levelRenderState.playerRenderState);
          this.extractGizmos();
@@ -28,7 +30,7 @@
          profiler.pop();
          profiler.pop();
      }
-@@ -272,7 +_,7 @@
+@@ -276,7 +_,7 @@
              float entityPartialTicks = deltaTracker.getGameTimeDeltaPartialTick(!tickRateManager.isEntityFrozen(entity));
              if (this.isEntityVisible(entity, frustum, camX, camY, camZ, entityPartialTicks, chunkFadeDuration)
                  && (entity != camera.entity() || camera.isDetached() || camera.entity() instanceof LivingEntity && ((LivingEntity)camera.entity()).isSleeping())
@@ -37,7 +39,7 @@
                  if (entity.tickCount == 0) {
                      entity.xOld = entity.getX();
                      entity.yOld = entity.getY();
-@@ -304,6 +_,7 @@
+@@ -308,6 +_,7 @@
      }
  
      private void extractVisibleBlockEntities(Camera camera, float deltaPartialTick, LevelRenderState levelRenderState) {
@@ -45,6 +47,8 @@
          Vec3 cameraPos = camera.position();
          double camX = cameraPos.x();
          double camY = cameraPos.y();
+@@ -333,7 +_,8 @@
+
 @@ -329,7 +_,7 @@
  
                      BlockEntityRenderState state = this.levelRenderer
@@ -54,6 +58,8 @@
                      if (state != null) {
                          levelRenderState.blockEntityRenderStates.add(state);
                      }
+@@ -350,7 +_,8 @@
+
 @@ -346,7 +_,7 @@
              } else {
                  BlockEntityRenderState state = this.levelRenderer
@@ -63,6 +69,8 @@
                  if (state != null) {
                      levelRenderState.blockEntityRenderStates.add(state);
                  }
+@@ -385,9 +_,14 @@
+
 @@ -381,19 +_,29 @@
                  BlockState state = this.level.getBlockState(pos);
                  if (!state.isAir() && this.level.getWorldBorder().isWithinBounds(pos)) {
@@ -84,6 +92,8 @@
                      VoxelShape shape = state.getShape(this.level, pos, context);
                      if (SharedConstants.DEBUG_SHAPES) {
                          VoxelShape collisionShape = state.getCollisionShape(this.level, pos, context);
+@@ -395,9 +_,10 @@
+
                          VoxelShape occlusionShape = state.getOcclusionShape();
                          VoxelShape interactionShape = state.getInteractionShape(this.level, pos);
                          levelRenderState.blockOutlineRenderState = new BlockOutlineRenderState(
@@ -96,7 +106,7 @@
                      }
                  }
              }
-@@ -436,8 +_,9 @@
+@@ -445,8 +_,9 @@
                  }
  
                  if (!(camera.entity() instanceof LivingEntity livingEntity && livingEntity.isSleeping())) {
@@ -108,7 +118,7 @@
                          TextureAtlasSprite sprite = this.minecraft.getModelManager().getBlockStateModelSet().getParticleMaterial(viewBlockingState).sprite();
                          state.blockOverlay = new PlayerRenderState.BlockOverlay(
                              sprite.atlasLocation(), sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()
-@@ -447,12 +_,22 @@
+@@ -456,12 +_,22 @@
                      if (this.minecraft.options.getCameraType().isFirstPerson()) {
                          state.isEyeInWater = player.isEyeInFluid(FluidTags.WATER);
                          state.isOnFire = player.isOnFire();
@@ -120,11 +130,11 @@
                                  ARGB.colorFromFloat(0.1F, brightness, brightness, brightness), -player.getYRot() / 64.0F, player.getXRot() / 64.0F
                              );
 +                        } else {
-+                            var fluidType = player.getFluidInteraction().getFirstEyeInFluid();
-+                            if (!fluidType.isAir()) {
++                            var fluid = player.getFirstEyeInFluid();
++                            if (!fluid.defaultFluidState().isEmpty()) {
 +                                BlockPos eyePos = BlockPos.containing(player.getEyePosition());
 +                                float brightness = Lightmap.getBrightness(player.level().dimensionType(), player.level().getMaxLocalRawBrightness(eyePos));
-+                                net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions.of(fluidType).extractOverlay(this.minecraft, player, state, eyePos, brightness);
++                                net.neoforged.neoforge.client.extensions.common.IClientFluidExtensions.of(fluid).extractOverlay(this.minecraft, player, state, eyePos, brightness);
 +                            }
 +                        }
 +                        if (state.isOnFire) {
@@ -132,7 +142,7 @@
                          }
                      }
                  }
-@@ -462,7 +_,13 @@
+@@ -471,16 +_,22 @@
          }
      }
  
@@ -146,15 +156,19 @@
          if (player.noPhysics) {
              return null;
          }
-@@ -478,7 +_,7 @@
-             );
-             BlockState blockState = player.level().getBlockState(testPos);
-             if (blockState.getRenderShape() != RenderShape.INVISIBLE && blockState.isViewBlocking(player.level(), testPos, nearPlaneBB)) {
--                return blockState;
-+                return org.apache.commons.lang3.tuple.Pair.of(blockState, testPos.immutable());
-             }
-         }
  
+         AABB nearPlaneBB = frustum.getNearPlaneBounds().move(frustum.getCamX(), frustum.getCamY(), frustum.getCamZ());
+-        MutableObject<BlockState> outState = new MutableObject<>();
++        MutableObject<org.apache.commons.lang3.tuple.Pair<BlockState, BlockPos>> outState = new MutableObject<>();
+         player.level().findBlocksIn(nearPlaneBB).filterState(state -> state.getRenderShape() != RenderShape.INVISIBLE).forEachUntil((pos, state) -> {
+             if (state.isViewBlocking(player.level(), pos, nearPlaneBB)) {
+-                outState.setValue(state);
++                outState.setValue(org.apache.commons.lang3.tuple.Pair.of(state, pos.immutable()));
+                 return Continuation.ABORT;
+             } else {
+                 return Continuation.CONTINUE;
+@@ -609,6 +_,14 @@
+
 @@ -605,6 +_,13 @@
          }
  

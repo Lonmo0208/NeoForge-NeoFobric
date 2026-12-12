@@ -35,6 +35,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.ai.village.poi.PoiType;
+import net.minecraft.world.entity.ai.village.poi.PoiTypeIds;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
@@ -115,7 +116,7 @@ public class BlockTests {
                 .withLang("Woodless Fence Gate")
                 .withBlockItem();
 
-        reg.addClientProvider(event -> event.addProvider(new ModelProvider(event.getGenerator().getPackOutput(), reg.modId()) {
+        reg.addClientProvider(output -> new ModelProvider(output, reg.modId()) {
             @Override
             protected void registerModels(BlockModelGenerators blockModels, ItemModelGenerators itemModels) {
                 var family = new BlockFamily.Builder(Blocks.IRON_BLOCK).fenceGate(gate.value()).getFamily();
@@ -136,7 +137,7 @@ public class BlockTests {
             public String getName() {
                 return "test_woodless_fence_gate_model_generator";
             }
-        }));
+        });
 
         test.onGameTest(helper -> helper.startSequence(() -> helper.makeTickingMockServerPlayerInCorner(GameType.SURVIVAL))
                 .thenExecute(() -> helper.setBlock(1, 1, 1, gate.get().defaultBlockState().setValue(FenceGateBlock.OPEN, true)))
@@ -255,7 +256,7 @@ public class BlockTests {
         boolean[] failedEarly = new boolean[1];
         test.eventListeners().mod().addListener((ExtendPoiTypesEvent event) -> {
             try {
-                event.addBlockToPoi(PoiTypes.MEETING, block.value());
+                event.addBlockToPoi(PoiTypeIds.MEETING, block.value());
             } catch (Exception e) {
                 test.updateStatus(Test.Status.failed("PoiType extension failed with exception", e), null);
                 failedEarly[0] = true;
@@ -264,7 +265,7 @@ public class BlockTests {
         test.eventListeners().mod().addListener((FMLLoadCompleteEvent event) -> {
             if (failedEarly[0]) return;
 
-            PoiType poiType = BuiltInRegistries.POINT_OF_INTEREST_TYPE.getValueOrThrow(PoiTypes.MEETING);
+            PoiType poiType = BuiltInRegistries.POINT_OF_INTEREST_TYPE.getValueOrThrow(PoiTypeIds.MEETING);
             ImmutableList<BlockState> states = block.value().getStateDefinition().getPossibleStates();
             if (!poiType.matchingStates().containsAll(states)) {
                 test.fail("Test block's states were not added to PoiType's matchingStates");
@@ -355,7 +356,7 @@ public class BlockTests {
                 return side.getAxis() == Direction.Axis.X ? TriState.FALSE : TriState.DEFAULT;
             }
         }, () -> BlockBehaviour.Properties.ofFullCopy(Blocks.COBBLESTONE_WALL));
-        reg.addClientProvider(event -> new BlockTagsProvider(event.getGenerator().getPackOutput(), event.getReloadableLookupProvider(), reg.modId()) {
+        reg.addClientProvider((output, registries) -> new BlockTagsProvider(output, registries, reg.modId()) {
             @Override
             protected void addTags(HolderLookup.Provider registries) {
                 tag(BlockTags.WALLS).add(wallBlock.key());

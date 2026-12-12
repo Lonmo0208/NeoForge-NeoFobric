@@ -1,5 +1,8 @@
 --- a/net/minecraft/client/particle/ParticleEngine.java
 +++ b/net/minecraft/client/particle/ParticleEngine.java
+@@ -34,10 +_,19 @@
+     private final Reference2IntOpenHashMap<ParticleLimit> trackedParticleCounts = new Reference2IntOpenHashMap<>();
+
 @@ -35,10 +_,17 @@
      private final Object2IntOpenHashMap<ParticleLimit> trackedParticleCounts = new Object2IntOpenHashMap<>();
      private final ParticleResources resourceManager;
@@ -18,6 +21,8 @@
      }
  
      public void createTrackingEmitter(Entity entity, ParticleOptions particle) {
+@@ -109,6 +_,9 @@
+
 @@ -110,6 +_,8 @@
              return new ItemPickupParticleGroup(this);
          } else if (type == ParticleRenderType.ELDER_GUARDIANS) {
@@ -27,6 +32,8 @@
          } else {
              return type == ParticleRenderType.NO_RENDER ? new NoRenderParticleGroup(this) : new QuadParticleGroup(this, type);
          }
+@@ -119,7 +_,8 @@
+
 @@ -120,7 +_,7 @@
      }
  

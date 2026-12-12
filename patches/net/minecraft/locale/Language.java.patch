@@ -1,5 +1,7 @@
 --- a/net/minecraft/locale/Language.java
 +++ b/net/minecraft/locale/Language.java
+@@ -39,9 +_,13 @@
+
 @@ -36,9 +_,19 @@
          DeprecatedTranslationsInfo deprecatedInfo = DeprecatedTranslationsInfo.loadFromDefaultResource();
          Map<String, String> loadedData = new HashMap<>();
@@ -22,6 +24,8 @@
          return new Language() {
              @Override
              public String getOrDefault(String elementId, String defaultValue) {
+@@ -67,21 +_,57 @@
+
 @@ -63,21 +_,51 @@
                      )
                      .isPresent();
@@ -75,17 +79,14 @@
              String text = UNSUPPORTED_FORMAT_PATTERN.matcher(GsonHelper.convertToString(entry.getValue(), entry.getKey())).replaceAll("%$1s");
              output.accept(entry.getKey(), text);
          }
+
 @@ -89,6 +_,13 @@
- 
      public static void inject(Language language) {
          instance = language;
 +    }
-+
 +    // Neo: All helpers methods below are injected by Neo to ease modder's usage of Language
 +    public Map<String, String> getLanguageData() { return com.google.common.collect.ImmutableMap.of(); }
-+
 +    public net.minecraft.network.chat.@org.jspecify.annotations.Nullable Component getComponent(String key) {
 +        return null;
      }
- 
      public String getOrDefault(String elementId) {

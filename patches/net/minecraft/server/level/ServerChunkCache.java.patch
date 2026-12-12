@@ -1,16 +1,6 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
-@@ -99,7 +_,8 @@
-             LOGGER.error("Failed to create dimension data storage directory", e);
-         }
- 
--        this.savedDataStorage = new SavedDataStorage(dataFolder, fixerUpper, level.registryAccess());
-+        // Neo: add level context to saved data
-+        this.savedDataStorage = new SavedDataStorage(level, dataFolder, fixerUpper, level.registryAccess());
-         this.ticketStorage = this.savedDataStorage.computeIfAbsent(TicketStorage.TYPE);
-         this.chunkMap = new ChunkMap(
-             level,
-@@ -160,6 +_,12 @@
+@@ -161,6 +_,12 @@
              }
          }
  
@@ -23,7 +13,7 @@
          profiler.incrementCounter("getChunkCacheMiss");
          CompletableFuture<ChunkResult<ChunkAccess>> serverFuture = this.getChunkFutureMainThread(x, z, targetStatus, loadOrGenerate);
          this.mainThreadProcessor.managedBlock(serverFuture::isDone);
-@@ -191,6 +_,11 @@
+@@ -192,6 +_,11 @@
          ChunkHolder chunkHolder = this.getVisibleChunkIfPresent(pos);
          if (chunkHolder == null) {
              return null;

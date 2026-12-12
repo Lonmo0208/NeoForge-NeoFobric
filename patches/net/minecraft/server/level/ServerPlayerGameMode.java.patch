@@ -11,7 +11,7 @@
      }
  
      private boolean isInRangeOfGround() {
-@@ -161,6 +_,10 @@
+@@ -163,6 +_,10 @@
      }
  
      public void handleBlockBreakAction(BlockPos pos, ServerboundPlayerActionPacket.Action action, Direction direction, int maxY, int sequence) {
@@ -22,7 +22,7 @@
          if (!this.player.isWithinBlockInteractionRange(pos, 1.0)) {
              if (this.isDestroyingBlock && action == ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK) {
                  this.abortDestroyBlock(pos, sequence);
-@@ -209,6 +_,7 @@
+@@ -211,6 +_,7 @@
                          blockState,
                          item -> this.player.onEquippedItemBroken(item, EquipmentSlot.MAINHAND)
                      );
@@ -30,15 +30,23 @@
                      blockState.attack(this.level, pos, this.player);
                      progress = blockState.getDestroyProgress(this.player, this.player.level(), pos);
                  }
+@@ -284,8 +_,10 @@
+
 @@ -282,12 +_,16 @@
      }
  
      public boolean destroyBlock(BlockPos pos) {
 -        BlockState state = this.level.getBlockState(pos);
 -        if (!this.player.getMainHandItem().canDestroyBlock(state, this.level, pos, this.player)) {
++        var event = net.neoforged.neoforge.common.CommonHooks.fireBlockBreak(this.level, this.gameModeForPlayer, this.player, pos, state);
++        if (event.isCanceled()) {
+             return false;
+         }
+ 
+@@ -301,30 +_,45 @@
+
 -            return false;
 -        }
--
 +        // Neo: Fire the BlockBreakEvent, and ignore the original ItemStack#canDestroyBlock check since the break event manages the status of it.
 +        // NeoFobric: blockEntity is looked up before state, and the event is not kept in a local, so the
 +        // local variable table at the BlockState.getBlock() call stays vanilla-shaped (blockEntity,
@@ -48,7 +56,6 @@
 +        if (net.neoforged.neoforge.common.CommonHooks.fireBlockBreak(level, gameModeForPlayer, player, pos, state).isCanceled()) {
 +            return false;
 +        }
-+
          Block block = state.getBlock();
          if (block instanceof GameMasterBlock && !this.player.canUseGameMasterBlocks()) {
              this.level.sendBlockUpdated(pos, state, state, 3);
@@ -108,6 +115,8 @@
      public InteractionResult useItem(ServerPlayer player, Level level, ItemStack itemStack, InteractionHand hand) {
          if (this.gameModeForPlayer == GameType.SPECTATOR) {
              return InteractionResult.PASS;
+@@ -334,6 +_,11 @@
+
 @@ -332,6 +_,9 @@
              return InteractionResult.PASS;
          }
@@ -118,6 +127,8 @@
          int oldCount = itemStack.getCount();
          int oldDamage = itemStack.getDamageValue();
          InteractionResult result = itemStack.use(level, player, hand);
+@@ -377,6 +_,10 @@
+
 @@ -375,6 +_,8 @@
              return InteractionResult.FAIL;
          }
@@ -127,6 +138,8 @@
          if (this.gameModeForPlayer == GameType.SPECTATOR) {
              MenuProvider menuProvider = state.getMenuProvider(level, pos);
              if (menuProvider != null) {
+@@ -402,10 +_,17 @@
+
 @@ -400,10 +_,15 @@
                  return InteractionResult.PASS;
              }
@@ -145,6 +158,8 @@
                  InteractionResult itemUse = state.useItemOn(player.getItemInHand(hand), level, player, hand, hitResult);
                  if (itemUse.consumesAction()) {
                      CriteriaTriggers.ITEM_USED_ON_BLOCK.trigger(player, pos, usedItemStack);
+@@ -421,8 +_,10 @@
+
 @@ -419,8 +_,8 @@
                  }
              }

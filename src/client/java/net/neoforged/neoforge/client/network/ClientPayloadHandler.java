@@ -156,7 +156,14 @@ final class ClientPayloadHandler {
     }
 
     private static <T extends AbstractContainerMenu> void createMenuScreen(Component name, MenuType<T> menuType, int windowId, RegistryFriendlyByteBuf buf) {
-        Minecraft mc = Minecraft.getInstance();
+        MenuScreens.ScreenConstructor<T, ?> constructor = MenuScreens.getConstructor(menuType);
+        if (constructor != null) {
+            Minecraft mc = Minecraft.getInstance();
+            Screen screen = constructor.create(menuType.create(windowId, mc.player.getInventory(), buf), mc.player.getInventory(), name);
+            mc.player.containerMenu = ((MenuAccess<?>) screen).getMenu();
+            mc.gui.setScreen(screen);
+        }
+
         MenuScreens.getScreenFactory(menuType).ifPresent(f -> {
             // NeoFobric: a Fabric extended menu is built from the extra data Fabric's own menu API encoded (see
             // FabricBridgeHooks#createFabricExtendedMenu). The vanilla create it would take otherwise is the

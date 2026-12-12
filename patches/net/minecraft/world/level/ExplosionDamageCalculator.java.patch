@@ -7,6 +7,9 @@
 -        return block.isAir() && fluid.isEmpty()
 -            ? Optional.empty()
 -            : Optional.of(Math.max(block.getBlock().getExplosionResistance(), fluid.getExplosionResistance()));
++            // Neo: use level-sensitive explosion resistance getter
++            : Optional.of(Math.max(block.getExplosionResistance(level, pos, explosion), fluid.getExplosionResistance()));
+
 +        if (block.isAir() && fluid.isEmpty()) {
 +            return Optional.empty();
 +        }

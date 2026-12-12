@@ -6,7 +6,6 @@
 package net.neoforged.neoforge.oldtest.entity;
 
 import net.minecraft.client.renderer.entity.PigRenderer;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -29,9 +28,8 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.registries.DependentDeferredRegister;
 import net.neoforged.neoforge.entity.PartEntity;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -42,7 +40,7 @@ public class PartEntityTest {
     static final String MOD_ID = "part_entity_test";
     static final boolean ENABLED = true;
 
-    private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(BuiltInRegistries.ENTITY_TYPE, MOD_ID);
+    private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(Registries.ENTITY_TYPE, MOD_ID);
     private static final DeferredHolder<EntityType<?>, EntityType<TestEntity>> TEST_ENTITY = ENTITIES.register("test_entity", () -> EntityType.Builder.of(TestEntity::new, MobCategory.CREATURE).sized(16.0F, 8.0F).clientTrackingRange(10).build(ResourceKey.create(Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MOD_ID, "test_entity"))));
 
     public PartEntityTest(IEventBus modEventBus) {
@@ -57,13 +55,17 @@ public class PartEntityTest {
         event.put(TEST_ENTITY.get(), Pig.createAttributes().build());
     }
 
-    @EventBusSubscriber(modid = MOD_ID, value = Dist.CLIENT)
-    private static class ClientEvents {
-        @SubscribeEvent
-        public static void onRegisterRenderers(final EntityRenderersEvent.RegisterRenderers event) {
-            if (!ENABLED) return;
+    @Mod(value = MOD_ID, dist = Dist.CLIENT)
+    public static class ClientEvents {
+        private static final DependentDeferredRegister.EntityRenderers ENTITY_RENDERERS = DependentDeferredRegister.createEntityRenderers(MOD_ID);
 
-            event.registerEntityRenderer(TEST_ENTITY.get(), PigRenderer::new);
+        public ClientEvents(IEventBus modBus) {
+            if (!ENABLED) {
+                return;
+            }
+
+            ENTITY_RENDERERS.register(modBus);
+            ENTITY_RENDERERS.registerRenderer(TEST_ENTITY, PigRenderer::new);
         }
     }
 
@@ -166,8 +168,8 @@ public class PartEntityTest {
         }
 
         @Override
-        public boolean is(Entity entity) {
-            return this == entity || this.parent == entity;
+        public Entity getGraphRoot() {
+            return this.parent.getGraphRoot();
         }
 
         @Override

@@ -1,5 +1,7 @@
 --- a/net/minecraft/resources/RegistryLoadTask.java
 +++ b/net/minecraft/resources/RegistryLoadTask.java
+@@ -28,6 +_,11 @@
+
 @@ -27,20 +_,91 @@
  import net.minecraft.util.StrictJsonParser;
  
@@ -12,6 +14,8 @@
      private final Object registryWriteLock = new Object();
      protected final RegistryDataLoader.RegistryData<T> data;
      final WritableRegistry<T> registry;
+@@ -36,8 +_,11 @@
+
      protected final ConcurrentHolderGetter<T> concurrentRegistrationGetter;
      protected final Map<ResourceKey<?>, Exception> loadingErrors;
      private volatile boolean elementsRegistered;
@@ -34,7 +38,8 @@
          this.loadingErrors = loadingErrors;
          this.concurrentRegistrationGetter = new ConcurrentHolderGetter<>(this.registryWriteLock, this.registry.createRegistrationLookup());
      }
- 
+@@ -61,7 +_,14 @@
+
 +    /**
 +     * NeoFobric: copies every entry of the built-in registry with the same key that the target does not
 +     * have yet. A registry key that has no built-in counterpart (the everyday datapack registry) does
@@ -47,37 +52,28 @@
 +        if (builtIn == null || builtIn == target) {
 +            return;
 +        }
-+
 +        var carried = 0;
 +        for (var entry : builtIn.entrySet()) {
 +            if (!target.containsKey(entry.getKey().identifier())) {
 +                target.register((ResourceKey) entry.getKey(), (T) entry.getValue(), RegistrationInfo.BUILT_IN);
 +                carried++;
 +            }
-+        }
-+
 +        if (carried > 0) {
 +            LOGGER.info("Carried {} built-in entr{} over into the datapack-loaded registry {}", carried,
 +                    carried == 1 ? "y" : "ies", key.identifier());
-+        }
 +    }
-+
-+    /**
 +     * NeoFobric: the built-in registry for {@code key}, or null when the key has none. The
 +     * registry-of-registries lookup misses registries whose root-registry entry was never made (the
 +     * codec-type registries, which are only reachable through their {@code BuiltInRegistries} field -
 +     * exactly the object a mod's {@code Registry.register} call writes into), so fall back to scanning
 +     * that class's fields.
-+     */
 +    private static net.minecraft.core.Registry<?> builtInFor(ResourceKey<? extends Registry<?>> key) {
 +        var byName = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.getValue(key.identifier());
 +        if (byName != null) {
 +            return byName;
-+        }
 +        for (var field : net.minecraft.core.registries.BuiltInRegistries.class.getFields()) {
 +            if (!net.minecraft.core.Registry.class.isAssignableFrom(field.getType())) {
 +                continue;
-+            }
 +            try {
 +                var value = (net.minecraft.core.Registry<?>) field.get(null);
 +                if (value != null && value.key().equals(key)) {
@@ -85,14 +81,9 @@
 +                }
 +            } catch (ReflectiveOperationException ignored) {
 +                // A field we cannot read is simply not a candidate.
-+            }
-+        }
 +        return null;
-+    }
-+
      protected ResourceKey<? extends Registry<T>> registryKey() {
          return this.registry.key();
-     }
 @@ -60,7 +_,21 @@
              elements.forEach(
                  element -> element.value
@@ -116,8 +107,9 @@
              );
              this.elementsRegistered = true;
          }
+@@ -100,7 +_,30 @@
+
 @@ -74,6 +_,13 @@
- 
      public boolean freezeRegistry(Map<ResourceKey<?>, Exception> loadingErrors) {
          try {
 +            // NeoFobric: a skipped element may have had its holder created after it was dropped once -
@@ -147,7 +139,7 @@
 +                // For loot tables, we fire the appropriate LootTableLoadEvent first; if the event hook returns null, skip it
 +                if (elementKey.isFor(net.minecraft.core.registries.Registries.LOOT_TABLE) && elementCandidate instanceof net.minecraft.world.level.storage.loot.LootTable lootTable) {
 +                    lootTable.setLootTableId(elementKey.identifier());
-+                    var resultLootTable = net.neoforged.neoforge.event.EventHooks.loadLootTable(ops.lookupProvider::lookup, elementKey.identifier(), lootTable);
++                    var resultLootTable = net.neoforged.neoforge.event.EventHooks.loadLootTable(ops.getterProvider, elementKey.identifier(), lootTable);
 +                    if (resultLootTable == null) {
 +                        return Either.right(SKIPPED_ELEMENT_MARKER);
 +                    }

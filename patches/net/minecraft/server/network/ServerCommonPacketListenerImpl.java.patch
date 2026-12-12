@@ -1,9 +1,13 @@
 --- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
-@@ -46,6 +_,10 @@
-     private boolean closed = false;
+@@ -55,6 +_,8 @@
      private int latency;
      private volatile boolean suspendFlushingOnServerThread = false;
+     private final ClientDebugInfo debugInfo;
++    /// Neo: Holds the current connection type, based on the types of payloads that have been received so far.
+
+@@ -46,6 +_,10 @@
+     private boolean closed = false;
 +    /**
 +     * Holds the current connection type, based on the types of payloads that have been received so far.
 +     */
@@ -11,15 +15,17 @@
  
      public ServerCommonPacketListenerImpl(MinecraftServer server, Connection connection, CommonListenerCookie cookie) {
          this.server = server;
-@@ -53,6 +_,8 @@
-         this.keepAliveTime = Util.getMillis();
+@@ -63,6 +_,8 @@
          this.latency = cookie.latency();
          this.transferred = cookie.transferred();
+         this.debugInfo = cookie.debugInfo();
 +        // Neo: Set the connection type based on the cookie from the previous phase.
 +        this.connectionType = cookie.connectionType();
      }
  
      private void close() {
+@@ -104,6 +_,33 @@
+
 @@ -93,12 +_,52 @@
  
      @Override
@@ -64,8 +70,11 @@
 +            net.neoforged.neoforge.network.registration.NetworkRegistry.handleModdedPayload(this, packet);
 +            return;
 +        }
-     }
- 
++
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
+         switch (packet.payload()) {
+             case BrandPayload(String brand):
+@@ -119,7 +_,8 @@
      @Override
      public void handleCustomClickAction(ServerboundCustomClickActionPacket packet) {
          PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
@@ -74,7 +83,7 @@
      }
  
      @Override
-@@ -157,7 +_,10 @@
+@@ -178,7 +_,10 @@
          this.send(packet, null);
      }
  
@@ -85,6 +94,9 @@
          if (packet.isTerminal()) {
              this.close();
          }
+@@ -229,7 +_,33 @@
+         return this.debugInfo;
+
 @@ -199,7 +_,41 @@
          return this.latency;
      }
@@ -98,7 +110,7 @@
 +     */
 +    @Deprecated
      protected CommonListenerCookie createCookie(ClientInformation clientInformation) {
-         return new CommonListenerCookie(this.playerProfile(), this.latency, clientInformation, this.transferred);
+         return new CommonListenerCookie(this.playerProfile(), this.latency, clientInformation, this.transferred, this.debugInfo);
 +    }
 +
 +    /**
@@ -109,7 +121,7 @@
 +     * @return The cookie.
 +     */
 +    protected CommonListenerCookie createCookie(ClientInformation clientInformation, net.neoforged.neoforge.network.connection.ConnectionType connectionType) {
-+        return new CommonListenerCookie(this.playerProfile(), this.latency, clientInformation, this.transferred, connectionType);
++        return new CommonListenerCookie(this.playerProfile(), this.latency, clientInformation, this.transferred, this.debugInfo, connectionType);
 +    }
 +
 +    @Override

@@ -30,8 +30,7 @@ public final class ServerSessionData extends SessionData {
     @VisibleForTesting
     public ServerSessionData(MinecraftServer server) {
         this.server = server;
-        Codec<Storage> codec = makeCodec();
-        this.savedDataType = new SavedDataType<>(ID, level -> new Storage(), level -> codec);
+        this.savedDataType = new SavedDataType<>(ID, Storage::new, makeCodec());
     }
 
     /// Creates the holder and loads it from the server's data storage, which then keeps it registered for saving.
@@ -51,14 +50,14 @@ public final class ServerSessionData extends SessionData {
             ProblemReporter.Collector reporter = new ProblemReporter.Collector();
             // Note: Side effect here, keep an eye on this
             deserializeAttachments(TagValueInput.create(reporter, server.registryAccess(), tag));
-            return !reporter.isEmpty()
+            return reporter.hasAnyProblems()
                     ? DataResult.error(() -> "Deserialisation error in session attachments: " + reporter.getReport())
                     : DataResult.success(new Storage());
-        }, storage -> {
+        }, _ -> {
             ProblemReporter.Collector reporter = new ProblemReporter.Collector();
             var tag = TagValueOutput.createWithContext(reporter, server.registryAccess());
             serializeAttachments(tag);
-            return !reporter.isEmpty()
+            return reporter.hasAnyProblems()
                     ? DataResult.error(() -> "Serialisation error in session attachments: " + reporter.getReport())
                     : DataResult.success(tag.buildResult());
         });

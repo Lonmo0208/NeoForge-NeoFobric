@@ -6,6 +6,7 @@
 package net.neoforged.neoforge.internal;
 
 import java.util.concurrent.Executor;
+import net.minecraft.SharedConstants;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.ModLoader;
@@ -22,7 +23,6 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
-import net.neoforged.neoforge.registries.GameData;
 import net.neoforged.neoforge.registries.RegistryManager;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -37,13 +37,13 @@ import org.jetbrains.annotations.ApiStatus;
  */
 @ApiStatus.Internal
 public abstract class CommonModLoader {
-    private static boolean registriesLoaded = false;
-
-    public static boolean areRegistriesLoaded() {
-        return registriesLoaded;
+    protected static void beginServer(Runnable periodicTask, boolean datagen) {
+        begin(periodicTask, RegistryManager.INSTANCE, datagen);
     }
 
-    protected static void begin(Runnable periodicTask, boolean datagen) {
+    protected static void begin(Runnable periodicTask, RegistryManager registryManager, boolean datagen) {
+        SharedConstants.CHECK_DATA_FIXER_SCHEMA = false;
+
         var syncExecutor = ModWorkManager.syncExecutor();
 
         // NeoFobric: build fabric-loader's mod list before any mod is constructed. NeoForge mods can
@@ -66,6 +66,11 @@ public abstract class CommonModLoader {
         ModLoader.gatherAndInitializeMods(syncExecutor, constructionExecutor, periodicTask);
 
         ModLoader.runInitTask("Registry initialization", syncExecutor, periodicTask, () -> {
+            registryManager.postNewRegistryEvent();
+            registryManager.validateRegistries();
+            registryManager.postRegisterEvents();
+            RegistryManager.runPostRegistrationTasks();
+
             // NeoFobric: open the built-in registries before the NewRegistry events fire. A Fabric mod's
             // mixin can reach the built-in registries from inside those events - wover registers its
             // structure type from a mixin on RegistryDataLoader's static initialiser, which the data pack
@@ -95,7 +100,6 @@ public abstract class CommonModLoader {
                 net.neoforged.fabricbridge.FabricBridgeHooks.runFabricEntrypoints();
                 // NeoFobric: the same late pass on the paths that run the entrypoints here (datagen and
                 // the dedicated server) - the registries are still open right up to freezeData below.
-                GameData.postRegisterEventsForShellMods();
                 // NeoFobric: Fabric's default attribute registry does not use NeoForge's
                 // EntityAttributeCreationEvent; it replaces the (immutable) vanilla default attribute map with a
                 // mutable copy - its mixin does that at the tail of DefaultAttributes' static initialiser - and
@@ -110,8 +114,6 @@ public abstract class CommonModLoader {
                 // NeoFobric: on a client the freeze is taken over with the entrypoints (deferFabricWindow)
                 // and runs once both entrypoint sets are through; datagen and the dedicated server freeze
                 // right here, as they always did.
-                GameData.freezeData();
-            }
             registriesLoaded = true;
         });
 

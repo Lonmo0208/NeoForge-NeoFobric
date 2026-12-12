@@ -1,5 +1,7 @@
 --- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
 +++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -107,6 +_,8 @@
+
 @@ -90,7 +_,9 @@
      List<SerializableChunkData.SectionData> sectionData,
      List<CompoundTag> entities,
@@ -11,6 +13,10 @@
  ) {
      private static final Codec<List<SavedTick<Block>>> BLOCK_TICKS_CODEC = SavedTick.codec(BuiltInRegistries.BLOCK.byNameCodec()).listOf();
      private static final Codec<List<SavedTick<Fluid>>> FLUID_TICKS_CODEC = SavedTick.codec(BuiltInRegistries.FLUID.byNameCodec()).listOf();
+@@ -125,6 +_,31 @@
+     private static final String STRUCTURES_TAG = "structures";
+     private static final String STRUCTURE_STARTS_TAG = "starts";
+
 @@ -106,6 +_,32 @@
      public static final String BLOCK_LIGHT_TAG = "BlockLight";
      public static final String SKY_LIGHT_TAG = "SkyLight";
@@ -19,6 +25,26 @@
 +     * @deprecated Neo: use constructor with additional data instead
 +     */
 +    @Deprecated
++    SerializableChunkData(
++        PalettedContainerFactory containerFactory,
++        ChunkPos chunkPos,
++        int minSectionY,
++        long lastUpdateTime,
++        long inhabitedTime,
++        ChunkStatus chunkStatus,
++        BlendingData.@Nullable Packed blendingData,
++        @Nullable RetroGen retroGen,
++        UpgradeData upgradeData,
++        Map<Heightmap.Types, long[]> heightmaps,
++        ChunkAccess.PackedTicks packedTicks,
++        @Nullable ShortList[] postProcessingSections,
++        boolean lightCorrect,
++        List<SerializableChunkData.SectionData> sectionData,
++        @Nullable NoiseBiomeChunk noiseBiomeChunk,
++        List<CompoundTag> entities,
++        List<CompoundTag> blockEntities,
++        CompoundTag structureData
+
 +    public SerializableChunkData(
 +            PalettedContainerFactory containerFactory,
 +            ChunkPos chunkPos,
@@ -38,22 +64,24 @@
 +            List<CompoundTag> blockEntities,
 +            CompoundTag structureData
 +    ) {
-+        this(containerFactory, chunkPos, minSectionY, lastUpdateTime, inhabitedTime, chunkStatus, blendingData, belowZeroRetrogen, upgradeData, heightmaps, packedTicks, postProcessingSections, lightCorrect, sectionData, entities, blockEntities, structureData, null, null);
++        this(containerFactory, chunkPos, minSectionY, lastUpdateTime, inhabitedTime, chunkStatus, blendingData, retroGen, upgradeData, heightmaps, packedTicks, postProcessingSections, lightCorrect, sectionData, noiseBiomeChunk, entities, blockEntities, structureData, null, null);
 +    }
 +
      public static SerializableChunkData parse(LevelHeightAccessor levelHeight, PalettedContainerFactory containerFactory, CompoundTag chunkData) {
-         if (chunkData.getString("Status").isEmpty()) {
+         if (chunkData.getString("status").isEmpty()) {
              return null;
-@@ -184,6 +_,9 @@
-             }
+@@ -213,6 +_,9 @@
          }
  
+         NoiseBiomeChunk noiseBiomeChunk = noiseBiomeChunkBuilder.build(containerFactory);
 +        CompoundTag attachmentData = chunkData.getCompound(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY).orElse(null);
 +        ListTag auxLightData = chunkData.getList(net.neoforged.neoforge.common.world.LevelChunkAuxiliaryLightManager.LIGHT_NBT_KEY).orElse(null);
 +
          return new SerializableChunkData(
              containerFactory,
              chunkPos,
+@@ -232,6 +_,8 @@
+
 @@ -201,7 +_,9 @@
              sectionData,
              entities,
@@ -65,6 +93,8 @@
          );
      }
  
+@@ -290,6 +_,10 @@
+
 @@ -260,6 +_,9 @@
                  postLoadChunk(level, this.entities, this.blockEntities),
                  BlendingData.unpack(this.blendingData)
@@ -75,6 +105,8 @@
          } else {
              ProtoChunkTicks<Block> blockTicks = ProtoChunkTicks.load(this.packedTicks.blocks());
              ProtoChunkTicks<Fluid> fluidTicks = ProtoChunkTicks.load(this.packedTicks.fluids());
+@@ -329,6 +_,11 @@
+
 @@ -297,6 +_,10 @@
              }
          }
@@ -84,12 +116,15 @@
 +        }
 +
          if (chunkType == ChunkType.LEVELCHUNK) {
-             return new ImposterProtoChunk((LevelChunk)chunk, false);
+             return new ImposterProtoChunk((LevelChunk)chunk);
          }
+@@ -401,6 +_,20 @@
+
 @@ -368,6 +_,18 @@
              .map(shorts -> shorts != null && !shorts.isEmpty() ? new ShortArrayList(shorts) : null)
              .toArray(ShortList[]::new);
          CompoundTag structureData = packStructureData(StructurePieceSerializationContext.fromLevel(level), pos, chunk.getAllStarts(), chunk.getAllReferences());
+         NoiseBiomeChunk noiseBiomeChunk = chunk instanceof ProtoChunk protoChunk ? protoChunk.getNoiseBiomeChunk() : null;
 +
 +        CompoundTag attachmentData = null;
 +        try {
@@ -105,6 +140,8 @@
          return new SerializableChunkData(
              level.palettedContainerFactory(),
              pos,
+@@ -420,6 +_,8 @@
+
 @@ -385,7 +_,9 @@
              sectionData,
              entities,
@@ -116,7 +153,7 @@
          );
      }
  
-@@ -449,6 +_,14 @@
+@@ -491,6 +_,14 @@
          this.heightmaps.forEach((type, data) -> heightmapsTag.put(type.getSerializationKey(), new LongArrayTag(data)));
          tag.put("Heightmaps", heightmapsTag);
          tag.put("structures", this.structureData);
@@ -130,4 +167,15 @@
 +
          return tag;
      }
+ 
+@@ -539,6 +_,10 @@
+ 
+         for (Entry<Structure, StructureStart> entry : starts.entrySet()) {
+             Identifier key = structuresRegistry.getKey(entry.getKey());
++            // Neo: throw a more friendly error instead of the NPE on toString() below
++            if (key == null) {
++                throw new RuntimeException("StructureStart \"" + entry.getValue().getClass().getName() + "\": \"" + entry.getKey() + "\" unregistered, serializing impossible.");
++            }
+             startsTag.put(key.toString(), entry.getValue().createTag(context, pos));
+         }
  

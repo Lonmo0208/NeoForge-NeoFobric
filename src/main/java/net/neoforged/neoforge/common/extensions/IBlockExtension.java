@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -44,6 +45,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CandleBlock;
 import net.minecraft.world.level.block.CandleCakeBlock;
+import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.FarmlandBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.FireBlock;
@@ -52,9 +54,9 @@ import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -65,8 +67,8 @@ import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
+import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
 import net.neoforged.neoforge.common.ItemAbilities;
 import net.neoforged.neoforge.common.ItemAbility;
 import net.neoforged.neoforge.common.Tags;
@@ -336,8 +338,8 @@ public interface IBlockExtension {
      * @param entity The entity falling onto the block
      */
     default void playFallSound(BlockState state, Level level, BlockPos pos, LivingEntity entity) {
-        SoundType soundType = state.getSoundType(level, pos, entity);
-        entity.playSound(soundType.getFallSound(), soundType.getVolume() * .5F, soundType.getPitch() * .75F);
+        BlockSoundSet soundSet = state.getSounds(level, pos, entity);
+        soundSet.fallSound().ifPresent(fallSound -> entity.playSound(fallSound, soundSet.volume() * 0.5F, soundSet.pitch() * 0.75F));
     }
 
     /**
@@ -348,7 +350,7 @@ public interface IBlockExtension {
      * <li>{@link Entity#playStepSound(BlockPos, BlockState)} (simple step sound)</li>
      * </ul>
      * The volume and pitch of any sound played in this method should be multiplied with the provided multipliers to
-     * replicate the behaviour of the callers.
+     * replicate the behavior of the callers.
      *
      * @param state            The block being stepped on
      * @param level            The level which the block is in
@@ -358,8 +360,8 @@ public interface IBlockExtension {
      * @param pitchMultiplier  The pitch multiplier to apply to the step sound being played
      */
     default void playStepSound(BlockState state, Level level, BlockPos pos, Entity entity, float volumeMultiplier, float pitchMultiplier) {
-        SoundType soundType = state.getSoundType(level, pos, entity);
-        entity.playSound(soundType.getStepSound(), soundType.getVolume() * volumeMultiplier, soundType.getPitch() * pitchMultiplier);
+        BlockSoundSet soundSet = state.getSounds(level, pos, entity);
+        soundSet.stepSound().ifPresent(stepSound -> entity.playSound(stepSound, soundSet.volume() * volumeMultiplier, soundSet.pitch() * pitchMultiplier));
     }
 
     /**
@@ -447,18 +449,6 @@ public interface IBlockExtension {
     }
 
     /**
-     * Called when a block entity on a side of this block changes, is created, or is destroyed.
-     *
-     * <p>This method is not suitable for listening to capability invalidations.
-     * For capability invalidations specifically, use {@link BlockCapabilityCache} instead.
-     *
-     * @param level    The level
-     * @param pos      Block position in level
-     * @param neighbor Block position of neighbor
-     */
-    default void onNeighborChange(BlockState state, LevelReader level, BlockPos pos, BlockPos neighbor) {}
-
-    /**
      * Called to determine whether to allow the block to handle its own indirect power rather than using the default rules.
      *
      * @param level The level
@@ -470,30 +460,28 @@ public interface IBlockExtension {
         return state.isRedstoneConductor(level, pos);
     }
 
-    /**
-     * If this block should be notified of weak changes.
-     * Weak changes are changes 1 block away through a solid block.
-     * Similar to comparators.
-     *
-     * @param level The current level
-     * @param pos   Block position in level
-     * @return true To be notified of changes
-     */
-    default boolean getWeakChanges(BlockState state, LevelReader level, BlockPos pos) {
-        return state.is(Blocks.COMPARATOR);
+    /// Returns whether this block should have [Block#neighborChanged(BlockState, Level, BlockPos, Block, Orientation, boolean)]
+    /// called on it when the analog output of an adjacent block changes.
+    ///
+    /// @param state    The state of this block
+    /// @param level    The level this block is in
+    /// @param pos      The position this block is at
+    /// @param side     The side of this block where the analog signal changed
+    /// @param indirect Whether the signal is indirect (transmitted through another block)
+    /// @return whether this block reacts to analog signal changes
+    default boolean handlesAnalogSignal(BlockState state, LevelReader level, BlockPos pos, Direction side, boolean indirect) {
+        return this instanceof ComparatorBlock && side.getAxis().isHorizontal();
     }
 
-    /**
-     * Sensitive version of getSoundType
-     *
-     * @param state  The state
-     * @param level  The level
-     * @param pos    The position. Note that the level may not necessarily have {@code state} here!
-     * @param entity The entity that is breaking/stepping on/placing/hitting/falling on this block, or null if no entity is in this context
-     * @return A SoundType to use
-     */
-    default SoundType getSoundType(BlockState state, LevelReader level, BlockPos pos, @Nullable Entity entity) {
-        return state.getSoundType();
+    /// Level-sensitive overload of [BlockBehaviour#getSounds(BlockState)]
+    ///
+    /// @param state  The state
+    /// @param level  The level
+    /// @param pos    The position. Note that the level may not necessarily have `state` here!
+    /// @param entity The entity that is breaking/stepping on/placing/hitting/falling on this block, or null if no entity is in this context
+    /// @return the sound set to use
+    default Optional<ResourceKey<BlockSoundSet>> getSounds(BlockState state, LevelReader level, BlockPos pos, @Nullable Entity entity) {
+        return state.getSounds();
     }
 
     /**
@@ -505,8 +493,9 @@ public interface IBlockExtension {
      */
     @Nullable
     default Integer getBeaconColorMultiplier(BlockState state, LevelReader level, BlockPos pos, BlockPos beaconPos) {
-        if (self() instanceof BeaconBeamBlock)
-            return ((BeaconBeamBlock) self()).getColor().getTextureDiffuseColor();
+        if (self() instanceof BeaconBeamBlock block) {
+            return block.getColor();
+        }
         return null;
     }
 
@@ -597,7 +586,7 @@ public interface IBlockExtension {
     /// @param direction The direction that the fire is coming from
     /// @return True if the face can be on fire, false otherwise.
     default boolean isFlammable(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
-        return state.getFireSpreadSpeed(level, pos, direction) > 0;
+        return state.getIgniteOdds(level, pos, direction) > 0;
     }
 
     /// Called when fire is updating on a neighbor block.
@@ -608,7 +597,7 @@ public interface IBlockExtension {
     /// @param pos       Block position in level
     /// @param direction The direction that the fire is coming from
     /// @return A number that is used to determine the speed of fire growth around the block
-    default int getFireSpreadSpeed(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
+    default int getIgniteOdds(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
         if (state.hasProperty(BlockStateProperties.WATERLOGGED) && state.getValue(BlockStateProperties.WATERLOGGED)) {
             return 0;
         }
@@ -624,7 +613,7 @@ public interface IBlockExtension {
     /// @param pos       Block position in level
     /// @param direction The direction that the fire is coming from
     /// @return A number ranging from 0 to 300 relating used to determine if the block will be consumed by fire
-    default int getFlammability(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
+    default int getBurnOdds(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
         if (state.hasProperty(BlockStateProperties.WATERLOGGED) && state.getValue(BlockStateProperties.WATERLOGGED)) {
             return 0;
         }
@@ -931,7 +920,7 @@ public interface IBlockExtension {
      * @return true if this block should cause the fluid's face to not render
      */
     default boolean shouldHideAdjacentFluidFace(BlockState state, Direction selfFace, FluidState adjacentFluid) {
-        return state.getFluidState().getType().isSame(adjacentFluid.getType());
+        return state.getFluidState().is(adjacentFluid.getType());
     }
 
     /// Returns this blocks bounce restitution for the given state and position. Normally between 0 and 1

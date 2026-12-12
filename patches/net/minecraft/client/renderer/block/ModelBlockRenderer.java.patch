@@ -168,6 +168,8 @@
      private boolean shouldRenderFace(BlockAndTintGetter level, BlockState state, Direction direction, BlockPos neighborPos) {
          if (!this.cull) {
              return true;
+@@ -201,6 +_,16 @@
+
 @@ -204,6 +_,15 @@
          if (!this.tintSourcesInitialized) {
              this.configureTintCache(state);

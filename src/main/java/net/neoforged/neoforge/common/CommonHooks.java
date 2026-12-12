@@ -12,7 +12,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import com.google.common.graph.Graph;
-import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import com.mojang.datafixers.util.Pair;
@@ -50,26 +49,22 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.IdentifierException;
-import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.SharedSuggestionProvider;
-import net.minecraft.commands.arguments.selector.EntitySelectorParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderLookup.RegistryLookup;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.dispenser.BlockSource;
-import net.minecraft.core.dispenser.ShearsDispenseItemBehavior;
+import net.minecraft.core.dispenser.DispenseBehavior;
+import net.minecraft.core.dispenser.ShearDispenseBehavior;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.ChatDecorator;
 import net.minecraft.network.chat.ClickEvent;
@@ -84,14 +79,16 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializer;
 import net.minecraft.network.syncher.SyncedDataHolder;
 import net.minecraft.resources.Identifier;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.PackType;
+import net.minecraft.server.permissions.PermissionSetSupplier;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.stats.RecipeBookSettings;
 import net.minecraft.stats.Stats;
 import net.minecraft.util.CrudeIncrementalIntIdentityHashBiMap;
+import net.minecraft.util.DevUtil;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Prediction;
 import net.minecraft.util.Util;
@@ -105,7 +102,6 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityFluidInteraction;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ExperienceOrb;
@@ -125,23 +121,15 @@ import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.EnchantmentMenu;
 import net.minecraft.world.inventory.RecipeBookType;
 import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.AdventureModePredicate;
 import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.PotionItem;
-import net.minecraft.world.item.SpawnEggItem;
-import net.minecraft.world.item.TippedArrowItem;
-import net.minecraft.world.item.alchemy.Potion;
-import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.crafting.RecipeMap;
 import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentInstance;
-import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -164,8 +152,6 @@ import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.WorldData;
 import net.minecraft.world.level.storage.loot.LootContext;
@@ -224,7 +210,6 @@ import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
 import net.neoforged.neoforge.event.entity.player.AnvilCraftEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.CriticalHitEvent;
-import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEnchantItemEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -234,7 +219,6 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.NoteBlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.level.block.CropGrowEvent;
-import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.internal.NeoForgeProxy;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.payload.RecipeContentPayload;
@@ -315,7 +299,7 @@ public class CommonHooks {
     }
 
     /**
-     * Called after invulnerability checks in {@link LivingEntity#hurt(DamageSource, float)},
+     * Called after invulnerability checks in {@link LivingEntity#hurtServer(ServerLevel, DamageSource, float)},
      * this method creates and posts the first event in the LivingEntity damage sequence,
      * {@link LivingIncomingDamageEvent}.
      *
@@ -582,7 +566,7 @@ public class CommonHooks {
                 level.addFreshEntity(entity);
             }
             // Always pass false for the dropXP (last) param to spawnAfterBreak since we handle XP.
-            state.spawnAfterBreak((ServerLevel) level, pos, tool, false);
+            state.spawnAfterBreak(level, pos, tool, false, breaker);
             if (event.getDroppedExperience() > 0) {
                 state.getBlock().popExperience(level, pos, event.getDroppedExperience());
             }
@@ -590,7 +574,7 @@ public class CommonHooks {
     }
 
     /**
-     * Fires {@link BlockEvent.BreakEvent}, pre-emptively canceling the event based on the conditions that will cause the block to not be broken anyway.
+     * Fires {@link BreakBlockEvent}, pre-emptively canceling the event based on the conditions that will cause the block to not be broken anyway.
      * <p>
      * Note that undoing the pre-cancel will not permit breaking the block, since the vanilla conditions will always be checked.
      *
@@ -634,11 +618,8 @@ public class CommonHooks {
         Level level = context.getLevel();
 
         Player player = context.getPlayer();
-        if (player != null && !player.getAbilities().mayBuild) {
-            AdventureModePredicate adventureModePredicate = itemstack.get(DataComponents.CAN_PLACE_ON);
-            if (adventureModePredicate == null || !adventureModePredicate.test(new BlockInWorld(level, context.getClickedPos(), false))) {
-                return InteractionResult.PASS;
-            }
+        if (player != null && !player.getAbilities().mayBuild && !itemstack.canPlaceOnBlockInAdventureMode(new BlockInWorld(level, context.getClickedPos(), false))) {
+            return InteractionResult.PASS;
         }
 
         // handle all placement events here
@@ -906,7 +887,7 @@ public class CommonHooks {
      * @return null if game type should not be changed, desired new GameType otherwise
      */
     @Nullable
-    public static GameType onChangeGameType(Player player, GameType currentGameType, GameType newGameType) {
+    public static GameType onChangeGameType(ServerPlayer player, GameType currentGameType, GameType newGameType) {
         if (currentGameType != newGameType) {
             PlayerEvent.PlayerChangeGameModeEvent evt = new PlayerEvent.PlayerChangeGameModeEvent(player, currentGameType, newGameType);
             NeoForge.EVENT_BUS.post(evt);
@@ -936,9 +917,9 @@ public class CommonHooks {
         return Codec.of(LootPool.CODEC.listOf(), decoder);
     }
 
+
     /**
      * Returns a vanilla fluid type for the given fluid.
-     *
      * @param fluid the fluid looking for its type
      * @return the type of the fluid if vanilla
      * @throws RuntimeException if the fluid is not a vanilla one
@@ -966,21 +947,12 @@ public class CommonHooks {
                 LOGGER.info("[NeoFobric] fluid type lookup for {}: {}", fluid, behavior);
             }
             return behavior != null ? fabricFluidType(behavior) : NeoForgeMod.EMPTY_TYPE.value();
-        }
         throw new RuntimeException("Mod fluids must override getFluidType.");
-    }
-
-    /**
      * NeoFobric: the NeoForge fluid type a Fabric fluid declaration describes.
-     *
      * <p>A fluid Fabric registered as water-like gets NeoForge's own water type: the two describe the same
      * physics, and sharing the instance keeps every lookup - by tag, by type - on the same tracker.
-     */
     private static FluidType fabricFluidType(net.neoforged.fabricbridge.FabricBridgeHooks.FabricFluidBehavior behavior) {
         if (behavior.waterLike()) {
-            return NeoForgeMod.WATER_TYPE.value();
-        }
-
         // NeoFobric: one type per Fabric behaviour, not one per lookup. NeoForge keys its per-entity fluid
         // state (the trackers, the current accumulators, whether the entity is in the fluid at all) by the
         // type instance, so a fresh instance on every getFluidType call made each query land on a different
@@ -1003,13 +975,9 @@ public class CommonHooks {
                 return net.neoforged.fabricbridge.FabricBridgeHooks.moveInFabricFluid(
                         behavior.behavior(), behavior.tag(), entity, movementVector, gravity,
                         entity.getDeltaMovement().y <= 0.0, entity.getY());
-            }
         });
-    }
-
     /** NeoFobric: the fluid types built for Fabric fluid behaviours, one per behaviour. */
     private static final java.util.Map<Object, FluidType> FABRIC_FLUID_TYPES = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
-
     // FIXME: is this still needed
     /*public static TagKey<Block> getTagFromVanillaTier(Tiers tier) {
         return switch (tier) {
@@ -1090,41 +1058,6 @@ public class CommonHooks {
         LivingGetProjectileEvent event = new LivingGetProjectileEvent(entity, projectileWeaponItem, projectile);
         NeoForge.EVENT_BUS.post(event);
         return event.getProjectileItemStack();
-    }
-
-    /**
-     * Used as the default implementation of {@link Item#getCreatorModId}. Call that method instead.
-     */
-    @Nullable
-    public static String getDefaultCreatorModId(HolderLookup.Provider registries, ItemStack itemStack) {
-        Item item = itemStack.getItem();
-        Identifier registryName = BuiltInRegistries.ITEM.getKey(item);
-        String modId = registryName == null ? null : registryName.getNamespace();
-        if ("minecraft".equals(modId)) {
-            if (itemStack.has(DataComponents.STORED_ENCHANTMENTS)) {
-                Set<Holder<Enchantment>> enchantments = itemStack.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).keySet();
-                if (enchantments.size() == 1) {
-                    Holder<Enchantment> enchantmentHolder = enchantments.iterator().next();
-                    Optional<ResourceKey<Enchantment>> key = enchantmentHolder.unwrapKey();
-                    if (key.isPresent()) {
-                        return key.get().identifier().getNamespace();
-                    }
-                }
-            } else if (item instanceof PotionItem || item instanceof TippedArrowItem) {
-                PotionContents potionContents = itemStack.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
-                Optional<Holder<Potion>> potionType = potionContents.potion();
-                Optional<ResourceKey<Potion>> key = potionType.flatMap(Holder::unwrapKey);
-                if (key.isPresent()) {
-                    return key.get().identifier().getNamespace();
-                }
-            } else if (item instanceof SpawnEggItem spawnEggItem) {
-                Optional<ResourceKey<EntityType<?>>> key = BuiltInRegistries.ENTITY_TYPE.getResourceKey(spawnEggItem.getType(itemStack));
-                if (key.isPresent()) {
-                    return key.get().identifier().getNamespace();
-                }
-            }
-        }
-        return modId;
     }
 
     public static boolean onFarmlandTrample(ServerLevel level, BlockPos pos, BlockState state, double fallDistance, Entity entity) {
@@ -1499,8 +1432,8 @@ public class CommonHooks {
         return registryKey.getNamespace().equals("minecraft") ? registryKey.getPath() : registryKey.getNamespace() + "/" + registryKey.getPath();
     }
 
-    public static boolean canUseEntitySelectors(SharedSuggestionProvider provider) {
-        if (EntitySelectorParser.allowSelectors(provider)) {
+    public static boolean canUseEntitySelectors(PermissionSetSupplier provider) {
+        if (provider.permissions().hasPermission(Permissions.COMMANDS_ENTITY_SELECTORS)) {
             return true;
         } else if (provider instanceof CommandSourceStack source && source.source instanceof ServerPlayer player) {
             // TODO 1.21.11: Minecraft now has a permission system too and has permissions for this
@@ -1511,7 +1444,7 @@ public class CommonHooks {
 
     /**
      * Handles living entities being underwater. This fires the {@link LivingBreatheEvent} and if the entity's air supply is less than or equal to zero also the {@link LivingDrownEvent}. Additionally, when the entity is underwater it will
-     * dismount if {@link IEntityExtension#canBeRiddenUnderFluidType(FluidType, Entity)} returns false.
+     * dismount if {@link IEntityExtension#dismountsUnderFluid(Holder, Entity)} returns true.
      *
      * @param entity           The living entity which is currently updated
      * @param consumeAirAmount The amount of air to consume when the entity is unable to breathe
@@ -1523,10 +1456,13 @@ public class CommonHooks {
     public static void onLivingBreathe(LivingEntity entity, ServerLevel level, int consumeAirAmount, int refillAirAmount,
             boolean waterBreathing, boolean inBubbleColumn) {
         // Check things that vanilla considers to be air - these will cause the air supply to be increased.
-        EntityFluidInteraction fluidInteraction = entity.getFluidInteraction();
-        boolean isAir = !fluidInteraction.isEyeInFluidMatching(entity, (_, type, _) -> !type.isAir()) || inBubbleColumn;
+        boolean isAir = !entity.isEyeInFluidMatching((_, fluid, _) -> !fluid.value().defaultFluidState().isEmpty()) || entity.level().getBlockState(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())).is(Blocks.BUBBLE_COLUMN);
         boolean canBreathe = isAir;
         // The following effects cause the entity to not drown, but do not cause the air supply to be increased.
+        if (!isAir && (MobEffectUtil.hasWaterBreathing(entity) || !entity.isEyeInFluidMatching(entity, (e, fluid, _) -> !e.canBreatheUnderFluid(fluid.value())) || (entity instanceof Player player && player.getAbilities().invulnerable))) {
+
+        EntityFluidInteraction fluidInteraction = entity.getFluidInteraction();
+        boolean isAir = !fluidInteraction.isEyeInFluidMatching(entity, (_, type, _) -> !type.isAir()) || inBubbleColumn;
         if (!isAir && (waterBreathing || !fluidInteraction.isEyeInFluidMatching(entity, (e, type, _) -> e.canDrownInFluidType(type)) || (entity instanceof Player player && player.getAbilities().invulnerable))) {
             canBreathe = true;
             refillAirAmount = 0;
@@ -1558,7 +1494,7 @@ public class CommonHooks {
             }
         }
 
-        if (!isAir && entity.isPassenger() && entity.getVehicle() != null && fluidInteraction.isEyeInFluidMatching(entity, (e, type, _) -> !e.getVehicle().canBeRiddenUnderFluidType(type, e))) {
+        if (!isAir && entity.isPassenger() && entity.getVehicle() != null && entity.isEyeInFluidMatching((e, fluid, _) -> e.getVehicle().dismountsUnderFluid(fluid, e))) {
             entity.stopRiding();
         }
     }
@@ -1601,7 +1537,7 @@ public class CommonHooks {
      */
     @ApiStatus.Internal
     public static void validateComponent(@Nullable Object dataComponent) {
-        if (!SharedConstants.IS_RUNNING_IN_IDE || dataComponent == null) {
+        if (!DevUtil.IS_RUNNING_IN_IDE || dataComponent == null) {
             return;
         }
 
@@ -1690,19 +1626,7 @@ public class CommonHooks {
     }
 
     /**
-     * Extracts a {@link HolderLookup.Provider} from the given {@code ops}, if possible.
-     *
-     * @throws IllegalArgumentException if the ops were not created using a {@linkplain HolderLookup.Provider}
-     */
-    public static HolderLookup.Provider extractLookupProvider(RegistryOps<?> ops) {
-        if (ops.lookupProvider instanceof RegistryOps.HolderLookupAdapter hla) {
-            return hla.lookupProvider;
-        }
-        throw new IllegalArgumentException("Registry ops has lookup provider " + ops.lookupProvider + " which is not a HolderLookupAdapter");
-    }
-
-    /**
-     * Creates a {@link UseOnContext} for {@link net.minecraft.core.dispenser.DispenseItemBehavior dispense behavior}.
+     * Creates a {@link UseOnContext} for {@link DispenseBehavior dispense behavior}.
      *
      * @param source the {@link BlockSource block source} context of the dispense behavior
      * @param stack  the dispensed item stack
@@ -1720,11 +1644,11 @@ public class CommonHooks {
     }
 
     /**
-     * Attempts to modify target block using {@link ItemAbilities#SHEARS_HARVEST} in {@link ShearsDispenseItemBehavior},
+     * Attempts to modify target block using {@link ItemAbilities#SHEARS_HARVEST} in {@link ShearDispenseBehavior},
      * consistent with vanilla beehive harvest behavior (also controlled by {@link ItemAbilities#SHEARS_HARVEST}).
      * <p>
      * The beehive harvest behavior is not implemented by {@link IBlockExtension#getToolModifiedState(BlockState, UseOnContext, ItemAbility, boolean)}
-     * and thus will still be controlled by {@link ShearsDispenseItemBehavior#tryShearBeehive(ServerLevel, BlockPos)} by default.
+     * and thus will still be controlled by {@link ShearDispenseBehavior#tryShearBeehive(ServerLevel, ItemStack, BlockPos)} by default.
      * <p>
      * Mods may subscribe to {@link BlockEvent.BlockToolModificationEvent}
      * to override vanilla beehive harvest behavior by setting a non-null {@link BlockState} result.
@@ -1883,7 +1807,7 @@ public class CommonHooks {
         message.append("Please refer to the data attachments documentation available at https://docs.neoforged.net/docs/datastorage/attachments.\n");
         message.append("This message will only be printed once per class");
 
-        if (SharedConstants.IS_RUNNING_IN_IDE) {
+        if (DevUtil.IS_RUNNING_IN_IDE) {
             throw new IllegalStateException(message.toString());
         } else {
             LOGGER.warn(message);
@@ -1928,11 +1852,6 @@ public class CommonHooks {
             rotation = rotation.getRotated(prevRotation.get());
         }
         blockEntity.applyStructureRotation(settings.getMirror(), rotation);
-    }
-
-    @ApiStatus.Internal
-    public static boolean onCustomClickAction(@Nullable ServerPlayer player, GameProfile profile, Identifier id, Optional<Tag> payload) {
-        return NeoForge.EVENT_BUS.post(new CustomClickActionEvent(player, profile, id, payload.orElse(null))).isCanceled();
     }
 
     /// Toposort the given graph, throwing a descriptive exception if the graph contains cycles.

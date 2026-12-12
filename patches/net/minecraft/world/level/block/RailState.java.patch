@@ -3,7 +3,7 @@
 @@ -16,14 +_,19 @@
      private BlockState state;
      private final boolean isStraight;
-     private final List<BlockPos> connections = Lists.newArrayList();
+     private final List<BlockPos> connections = new ArrayList<>();
 +    /// Neo: indicates whether the block whose shape is being computed can form slopes
 +    private final boolean canMakeSlopes;
  
@@ -15,7 +15,7 @@
 -        RailShape direction = state.getValue(this.block.getShapeProperty());
 -        this.isStraight = this.block.isStraight();
 +        // Neo: give modded rails more control over their shape
-+        RailShape direction = this.block.getRailDirection(state, level, pos, null);
++        RailShape direction = this.block.getRailShape(state, level, pos, null);
 +        // Neo: add additional context to straight check
 +        this.isStraight = !this.block.isFlexibleRail(state, level, pos);
 +        this.canMakeSlopes = this.block.canMakeSlopes(state, level, pos);

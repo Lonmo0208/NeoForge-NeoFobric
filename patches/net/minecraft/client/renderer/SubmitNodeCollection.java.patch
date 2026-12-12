@@ -1,5 +1,7 @@
 --- a/net/minecraft/client/renderer/SubmitNodeCollection.java
 +++ b/net/minecraft/client/renderer/SubmitNodeCollection.java
+@@ -290,7 +_,8 @@
+
 @@ -288,7 +_,13 @@
      @Override
      public void submitMovingBlock(PoseStack poseStack, MovingBlockRenderState movingBlockRenderState, int outlineColor) {
@@ -15,10 +17,16 @@
          MovingBlockFeatureRenderer.Submit submit = new MovingBlockFeatureRenderer.Submit(
              new Matrix4f(poseStack.last().pose()), movingBlockRenderState, 0, isTranslucent
          );
+@@ -439,6 +_,28 @@
+             this.solid.submit(submit);
+         } else {
+             this.translucentGizmos.submit(submit);
++        }
++    }
++
++    /// Neo: submit the provided [BlockStateModelPart]s with full support for per-quad render types.
+
 @@ -338,6 +_,27 @@
-         }
-     }
- 
 +    @Override
 +    public void submitMultiLayerBlockModel(
 +            PoseStack poseStack,
@@ -37,18 +45,16 @@
 +            this.translucentBlocksAndItems.submit(submit);
 +        } else {
 +            this.solid.submit(submit);
+         }
+
 +        }
 +    }
-+
      private static @Nullable RenderType getOutlineRenderType(RenderType renderType) {
          if (renderType.isOutline()) {
              return renderType;
 @@ -438,6 +_,13 @@
          } else {
              this.translucentGizmos.submit(submit);
-         }
-+    }
-+
 +    @Override
 +    public <T extends net.minecraft.client.renderer.feature.submit.SubmitNode, S extends T> void submitSpecial(
 +        net.neoforged.neoforge.client.submit.RenderPhaseKey<T> phaseKey, S submitNode
@@ -56,4 +62,3 @@
 +        phaseKey.resolve(this).submit(submitNode);
      }
  
-     public List<FeatureRenderPhase<?>> allPhases() {

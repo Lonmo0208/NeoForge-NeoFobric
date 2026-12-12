@@ -1,5 +1,7 @@
 --- a/net/minecraft/client/gui/render/GuiRenderer.java
 +++ b/net/minecraft/client/gui/render/GuiRenderer.java
+@@ -87,7 +_,8 @@
+
 @@ -88,7 +_,13 @@
      private final Projection guiProjection = new Projection();
      private final ProjectionMatrixBuffer guiProjectionMatrixBuffer = new ProjectionMatrixBuffer("gui");
@@ -14,6 +16,8 @@
      private @Nullable GuiItemAtlas itemAtlas;
      private int cachedGuiScale;
      private final CubeMap cubeMap = new CubeMap(Identifier.withDefaultNamespace("textures/gui/title/background/panorama"));
+@@ -96,16 +_,10 @@
+
 @@ -97,16 +_,17 @@
      private @Nullable TextureSetup previousTextureSetup = null;
      private StagedVertexBuffer.@Nullable Draw previousDraw;
@@ -40,15 +44,15 @@
      }
  
      public void endFrame() {
-@@ -135,6 +_,7 @@
+@@ -134,6 +_,7 @@
          this.renderState.reset();
          this.firstDrawIndexAfterBlur = Integer.MAX_VALUE;
          this.clearUnusedOversizedItemRenderers();
 +        this.pictureInPictureRendererPools.values().forEach(net.neoforged.neoforge.client.gui.PictureInPictureRendererPool::clearUnusedRenderers);
          if (SharedConstants.DEBUG_SHUFFLE_UI_RENDERING_ORDER) {
-             RenderPipeline.updateSortKeySeed();
+             GuiPipeline.updateSortKeySeed();
              TextureSetup.updateSortKeySeed();
-@@ -229,6 +_,7 @@
+@@ -222,6 +_,7 @@
          ScreenRectangle scissorArea = elementState.scissorArea();
          if (this.previousDraw == null
              || pipeline != this.previousPipeline
@@ -56,6 +60,8 @@
              || this.scissorChanged(scissorArea, this.previousScissorArea)
              || !textureSetup.equals(this.previousTextureSetup)) {
              this.previousPipeline = pipeline;
+@@ -285,14 +_,34 @@
+
 @@ -292,14 +_,42 @@
  
      private void preparePictureInPicture() {
@@ -105,6 +111,8 @@
      }
  
      private void submitBlitFromItemAtlas(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView) {
+@@ -429,7 +_,7 @@
+
 @@ -427,6 +_,9 @@
              this.itemAtlas = null;
          }
