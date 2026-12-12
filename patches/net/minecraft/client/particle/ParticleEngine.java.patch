@@ -2,12 +2,11 @@
 +++ b/net/minecraft/client/particle/ParticleEngine.java
 @@ -34,10 +_,19 @@
      private final Reference2IntOpenHashMap<ParticleLimit> trackedParticleCounts = new Reference2IntOpenHashMap<>();
-
-@@ -35,10 +_,17 @@
-     private final Object2IntOpenHashMap<ParticleLimit> trackedParticleCounts = new Object2IntOpenHashMap<>();
      private final ParticleResources resourceManager;
      private final RandomSource random = RandomSource.create();
++    /// Neo: holds the group factories for modded particle render types
 +    private final Map<ParticleRenderType, java.util.function.Function<ParticleEngine, ParticleGroup<?>>> particleGroupFactories;
++    /// Neo: holds the adjusted particle render order
 +    private final List<ParticleRenderType> particleRenderOrder;
  
      public ParticleEngine(ClientLevel level, ParticleResources resourceManager) {
@@ -22,23 +21,21 @@
  
      public void createTrackingEmitter(Entity entity, ParticleOptions particle) {
 @@ -109,6 +_,9 @@
-
-@@ -110,6 +_,8 @@
              return new ItemPickupParticleGroup(this);
          } else if (type == ParticleRenderType.ELDER_GUARDIANS) {
              return new ElderGuardianParticleGroup(this);
 +        } else if (this.particleGroupFactories.containsKey(type)) {
++            // Neo: add support for modded particle render types
 +            return this.particleGroupFactories.get(type).apply(this);
          } else {
              return type == ParticleRenderType.NO_RENDER ? new NoRenderParticleGroup(this) : new QuadParticleGroup(this, type);
          }
 @@ -119,7 +_,8 @@
-
-@@ -120,7 +_,7 @@
      }
  
      public void extract(ParticlesRenderState particlesRenderState, Frustum frustum, Camera camera, float partialTickTime) {
 -        for (ParticleRenderType particleType : RENDER_ORDER) {
++        // Neo: use adjusted render order
 +        for (ParticleRenderType particleType : this.particleRenderOrder) {
              ParticleGroup<?> particles = this.particles.get(particleType);
              if (particles != null && !particles.isEmpty()) {

@@ -10,11 +10,12 @@
                          blockHeight = Math.max(blockHeight, fluidState.getHeight(this.level(), pos));
                      }
  
-@@ -484,7 +_,12 @@
+@@ -484,7 +_,13 @@
                              BlockState blockState = this.level().getBlockState(blockPos);
                              if (!(blockState.getBlock() instanceof LilyPadBlock)
                                  && Shapes.joinIsNotEmpty(blockState.getCollisionShape(this.level(), blockPos).move(blockPos), boatShape, BooleanOp.AND)) {
 -                                friction += blockState.getBlock().getFriction();
++                                // Neo: use level-sensitive friction getter
 +                                // NeoFobric: vanilla-shaped call first (a Fabric-side mixin replaces it), the
 +                                // platform's context-aware answer only when the block overrides it.
 +                                net.minecraft.world.level.block.Block groundBlock = blockState.getBlock();

@@ -8,12 +8,6 @@
 +    // Neo: widen generic to support non-dragon part entities
 +    private final List<net.neoforged.neoforge.entity.PartEntity<?>> dragonParts = new ArrayList<>();
      private final Map<MapId, MapItemSavedData> mapData = new HashMap<>();
-
-@@ -159,7 +_,7 @@
-     private final List<AbstractClientPlayer> players = Lists.newArrayList();
--    private final List<EnderDragonPart> dragonParts = Lists.newArrayList();
-+    private final List<net.neoforged.neoforge.entity.PartEntity<?>> dragonParts = Lists.newArrayList();
-     private final Map<MapId, MapItemSavedData> mapData = Maps.newHashMap();
      private int skyFlashTime;
      private int rainSoundTime;
 @@ -169,6 +_,7 @@
@@ -57,15 +51,14 @@
  
      private EnvironmentAttributeSystem.Builder addEnvironmentAttributeLayers(EnvironmentAttributeSystem.Builder environmentAttributes) {
 @@ -341,6 +_,12 @@
-
-@@ -342,6 +_,11 @@
      }
  
      public void tickWeatherEffects() {
 +        var camera = this.minecraft.gameRenderer.mainCamera();
 +        var customWeatherEffectRenderer = net.neoforged.neoforge.client.CustomEnvironmentEffectsRendererManager.getCustomWeatherEffectRenderer(this, camera.position());
-+        if (customWeatherEffectRenderer != null && customWeatherEffectRenderer.tickRain(this, this.getGameTime(), camera))
++        if (customWeatherEffectRenderer != null && customWeatherEffectRenderer.tickRain(this, this.getGameTime(), camera)) {
 +            return;
++        }
 +
          ParticleStatus particleStatus = this.minecraft.options.particles().get();
          int weatherRadius = this.minecraft.options.weatherRadius().get();
@@ -86,12 +79,12 @@
  
          for (Entity passenger : entity.getPassengers()) {
 @@ -527,8 +_,12 @@
-
-@@ -528,8 +_,10 @@
      }
  
      public void addEntity(Entity entity) {
-+        if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(entity, this)).isCanceled()) return;
++        if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(entity, this)).isCanceled()) {
++            return;
++        }
          this.removeEntity(entity.getId(), Entity.RemovalReason.DISCARDED);
          this.entityStorage.addEntity(entity);
 +        entity.onAddedToLevel();
@@ -99,13 +92,13 @@
  
      public void removeEntity(int id, Entity.RemovalReason reason) {
 @@ -675,6 +_,15 @@
-
-@@ -677,6 +_,13 @@
      public void playSeededSound(
          @Nullable Entity except, double x, double y, double z, Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed
      ) {
 +        net.neoforged.neoforge.event.PlayLevelSoundEvent.AtPosition event = net.neoforged.neoforge.event.EventHooks.onPlaySoundAtPosition(this, x, y, z, sound, source, volume, pitch);
-+        if (event.isCanceled() || event.getSound() == null) return;
++        if (event.isCanceled() || event.getSound() == null) {
++            return;
++        }
 +        sound = event.getSound();
 +        source = event.getSource();
 +        volume = event.getNewVolume();
@@ -115,13 +108,13 @@
              this.playSound(x, y, z, sound.value(), source, volume, pitch, false, seed);
          }
 @@ -684,6 +_,14 @@
-
-@@ -686,6 +_,12 @@
      public void playSeededSound(
          @Nullable Entity except, Entity sourceEntity, Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed
      ) {
 +        net.neoforged.neoforge.event.PlayLevelSoundEvent.AtEntity event = net.neoforged.neoforge.event.EventHooks.onPlaySoundAtEntity(sourceEntity, sound, source, volume, pitch);
-+        if (event.isCanceled() || event.getSound() == null) return;
++        if (event.isCanceled() || event.getSound() == null) {
++            return;
++        }
 +        sound = event.getSound();
 +        source = event.getSource();
 +        volume = event.getNewVolume();
@@ -130,12 +123,12 @@
              this.minecraft.getSoundManager().play(new EntityBoundSoundInstance(sound.value(), source, volume, pitch, sourceEntity, seed));
          }
 @@ -918,7 +_,9 @@
-
-@@ -920,7 +_,7 @@
          return this.players;
      }
  
 -    public List<EnderDragonPart> dragonParts() {
++    // Neo: widen generic to support non-dragon part entities
++    @Override
 +    public List<net.neoforged.neoforge.entity.PartEntity<?>> dragonParts() {
          return this.dragonParts;
      }
@@ -154,7 +147,7 @@
                                          new TerrainParticle(
                                              this, pos.getX() + x, pos.getY() + y, pos.getZ() + z, relX - 0.5, relY - 0.5, relZ - 0.5, blockState, pos
 -                                        )
-+                                        ).updateSprite(blockState, pos)
++                                        ).updateSprite(blockState, pos) // Neo: update particle sprite with level-awareness
                                      );
                              }
                          }
@@ -173,12 +166,11 @@
              }
          }
 @@ -1095,11 +_,13 @@
-
-@@ -1098,7 +_,7 @@
              xp = x + shape.maxX + 0.1F;
          }
  
 -        this.minecraft.particleEngine.add(new TerrainParticle(this, xp, yp, zp, 0.0, 0.0, 0.0, blockState, pos).setPower(0.2F).scale(0.6F));
++        // Neo: update particle sprite with level awareness
 +        this.minecraft.particleEngine.add(new TerrainParticle(this, xp, yp, zp, 0.0, 0.0, 0.0, blockState, pos).updateSprite(blockState, pos).setPower(0.2F).scale(0.6F));
      }
  
@@ -197,12 +189,11 @@
              this.difficulty = difficulty;
          }
  
-@@ -1259,6 +_,10 @@
-
-@@ -1263,6 +_,15 @@
+@@ -1259,6 +_,16 @@
                      ClientLevel.this.dragonParts.addAll(Arrays.asList(dragon.getSubEntities()));
                      break;
                  default:
++                    // Neo: handle non-dragon multipart entities
 +                    if (entity.isMultipartEntity()) {
 +                        // NeoFobric: same as the server's tracking hook - a Fabric mod's multipart entity declares
 +                        // the vanilla Entity[] getParts(), so the platform call would land on the null default.
@@ -215,12 +206,11 @@
              }
          }
  
-@@ -1272,10 +_,32 @@
-
-@@ -1276,10 +_,39 @@
+@@ -1272,10 +_,40 @@
                      ClientLevel.this.dragonParts.removeAll(Arrays.asList(dragon.getSubEntities()));
                      break;
                  default:
++                    // Neo: handle non-dragon multipart entities
 +                    if (entity.isMultipartEntity()) {
 +                        // NeoFobric: the same bridge as onTrackingStart. A Fabric mod's multipart entity declares
 +                        // the vanilla Entity[] getParts(), which cannot override the platform's PartEntity[] one,

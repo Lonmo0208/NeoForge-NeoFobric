@@ -1,8 +1,6 @@
 --- a/net/minecraft/world/item/BlockItem.java
 +++ b/net/minecraft/world/item/BlockItem.java
-@@ -90,13 +_,16 @@
-
-@@ -89,20 +_,41 @@
+@@ -90,13 +_,24 @@
              updateCustomBlockEntityTag(level, player, pos, itemStack);
              updateBlockEntityComponents(level, pos, itemStack);
              placedState.getBlock().setPlacedBy(level, pos, placedState, player, itemStack);
@@ -15,9 +13,17 @@
  
 -        BlockSoundSet blockSoundSet = placedState.getSounds(level);
 -        Holder<SoundEvent> placeSound = this.getPlaceSound(blockSoundSet);
-+        // Neo: use level-sensitive sound type getter and placement sound resolution method
-+        BlockSoundSet blockSoundSet = placedState.getSounds(level, pos, player);
-+        Holder<SoundEvent> placeSound = this.getPlaceSound(placedState, level, pos, player);
++        // NeoFobric: the two calls the vanilla line makes are asked as well, because a Fabric-side mixin replaces
++        // those and nothing else would hear it (one lets a block decide its own placement sound, the other
++        // substitutes the event). Their answers are used whenever the platform's level-aware lookups were not
++        // overridden - Block#rawSoundType tells the two apart - so a NeoForge block keeps the last word and, with
++        // neither kind of mod in play, both paths compute what they always did.
++        java.util.Optional<net.minecraft.resources.ResourceKey<net.minecraft.world.level.block.sounds.BlockSoundSet>> vanillaSound = placedState.getSounds();
++        boolean fabricAnswers = Block.fabricSoundApplies(placedState, level, pos, player, vanillaSound);
++        BlockSoundSet blockSoundSet = fabricAnswers ? Block.resolveSound(level, vanillaSound) : placedState.getSounds(level, pos, player);
++        Holder<SoundEvent> placeSound = fabricAnswers
++            ? this.getPlaceSound(blockSoundSet)
++            : this.getPlaceSound(placedState, level, pos, player);
          if (placeSound != null) {
              level.playSound(player, pos, placeSound, SoundSource.BLOCKS, (blockSoundSet.volume() + 1.0F) / 2.0F, blockSoundSet.pitch() * 0.8F);
          }
@@ -34,30 +40,4 @@
 +    @Deprecated
      protected @Nullable Holder<SoundEvent> getPlaceSound(BlockSoundSet blockSoundSet) {
          return blockSoundSet.placeSound().orElse(null);
-
--        SoundType soundType = placedState.getSoundType();
--        level.playSound(player, pos, this.getPlaceSound(placedState), SoundSource.BLOCKS, (soundType.getVolume() + 1.0F) / 2.0F, soundType.getPitch() * 0.8F);
-+        // NeoFobric: the two calls the vanilla line makes are asked as well, because a Fabric-side mixin replaces
-+        // those and nothing else would hear it (one lets a block decide its own placement sound, the other
-+        // substitutes the event). Their answers are used whenever the platform's level-aware lookups were not
-+        // overridden - Block#rawSoundType tells the two apart - so a NeoForge block keeps the last word and, with
-+        // neither kind of mod in play, both paths compute what they always did.
-+        SoundType vanillaSound = placedState.getSoundType();
-+        SoundEvent vanillaPlaceSound = this.getPlaceSound(placedState);
-+        SoundType contextSound = placedState.getSoundType(level, pos, placeContext.getPlayer());
-+        boolean platformOverrides = contextSound != Block.rawSoundType(placedState.getBlock());
-+        SoundType soundType = platformOverrides ? contextSound : vanillaSound;
-+        SoundEvent placeSound = platformOverrides
-+                ? this.getPlaceSound(placedState, level, pos, placeContext.getPlayer())
-+                : vanillaPlaceSound;
-+        level.playSound(player, pos, placeSound, SoundSource.BLOCKS, (soundType.getVolume() + 1.0F) / 2.0F, soundType.getPitch() * 0.8F);
-         level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(player, placedState));
-         itemStack.consume(1, player);
-     protected SoundEvent getPlaceSound(BlockState blockState) {
-         return blockState.getSoundType().getPlaceSound();
-+    /// Neo: level-sensitive version of [#getPlaceSound(BlockState)]
-+    protected SoundEvent getPlaceSound(BlockState state, Level level, BlockPos pos, Player entity) {
-+        return state.getSoundType(level, pos, entity).getPlaceSound();
      }
- 
-     public @Nullable BlockPlaceContext updatePlacementContext(BlockPlaceContext context) {

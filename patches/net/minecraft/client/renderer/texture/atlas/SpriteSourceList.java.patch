@@ -1,6 +1,6 @@
 --- a/net/minecraft/client/renderer/texture/atlas/SpriteSourceList.java
 +++ b/net/minecraft/client/renderer/texture/atlas/SpriteSourceList.java
-@@ -29,11 +_,23 @@
+@@ -29,11 +_,21 @@
      private static final Logger LOGGER = LogUtils.getLogger();
      private static final FileToIdConverter ATLAS_INFO_CONVERTER = new FileToIdConverter("atlases", ".json");
      private final List<SpriteSource> sources;
@@ -17,18 +17,17 @@
          this.sources = sources;
      }
  
-+    /**
-+     * @deprecated Neo: use {@link #list(ResourceManager, java.util.Set)} instead
-+     */
++    /// @deprecated Neo: use [#list(ResourceManager, java.util.Set)] instead
 +    @Deprecated
      public List<SpriteSource.Loader> list(ResourceManager resourceManager) {
          final Map<Identifier, SpriteSource.DiscardableLoader> sprites = new HashMap<>();
          SpriteSource.Output output = new SpriteSource.Output() {
-@@ -58,11 +_,23 @@
+@@ -58,11 +_,24 @@
                  }
              }
          };
 -        this.sources.forEach(s -> s.run(resourceManager, output));
++        // Neo: pass additional metadata types to the sprite sources
 +        this.sources.forEach(s -> s.run(resourceManager, output, NEOFORGE_ADDITIONAL_METADATA.get()));
          Builder<SpriteSource.Loader> result = ImmutableList.builder();
          result.add(loader -> MissingTextureAtlasSprite.create());

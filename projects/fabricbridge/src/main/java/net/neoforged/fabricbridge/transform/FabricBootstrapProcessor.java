@@ -81,6 +81,12 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
     private static final String BOOTSTRAP_CLASS = "net/minecraft/server/Bootstrap";
     private static final String MINECRAFT_SERVER_CLASS = "net/minecraft/server/MinecraftServer";
     private static final String BUILT_IN_REGISTRIES_CLASS = "net/minecraft/core/registries/BuiltInRegistries";
+    /**
+     * Where the built-in registry bootstrap body lives since 26.4: {@code BuiltInRegistries.bootStrap}
+     * only forwards to {@code BuiltinRegistryBuilder.bootStrap}, which owns the {@code freeze()} call the
+     * registry-window guard wraps.
+     */
+    private static final String BUILTIN_REGISTRY_BUILDER_CLASS = "net/minecraft/core/registries/BuiltinRegistryBuilder";
     private static final String CLIENT_BRAND_RETRIEVER_CLASS = "net/minecraft/client/ClientBrandRetriever";
     private static final String SERVER_MAIN_CLASS = "net/minecraft/server/Main";
     private static final String DEDICATED_SERVER_CLASS = "net/minecraft/server/dedicated/DedicatedServer";
@@ -149,8 +155,9 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
             return false;
         }
         return switch (context.type().getInternalName()) {
-            case MINECRAFT_CLASS, MINECRAFT_SERVER_CLASS, BUILT_IN_REGISTRIES_CLASS, BOOTSTRAP_CLASS, CLIENT_BRAND_RETRIEVER_CLASS, SERVER_MAIN_CLASS,
-                    DEDICATED_SERVER_CLASS, NETWORK_REGISTRY_CLASS, SHARED_CONSTANTS_CLASS -> true;
+            case MINECRAFT_CLASS, MINECRAFT_SERVER_CLASS, BUILT_IN_REGISTRIES_CLASS, BUILTIN_REGISTRY_BUILDER_CLASS, BOOTSTRAP_CLASS,
+                    CLIENT_BRAND_RETRIEVER_CLASS, SERVER_MAIN_CLASS, DEDICATED_SERVER_CLASS, NETWORK_REGISTRY_CLASS,
+                    SHARED_CONSTANTS_CLASS -> true;
             default -> false;
         };
     }
@@ -224,7 +231,8 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         var changed = switch (node.name) {
             case MINECRAFT_CLASS -> injectClientGameInstanceHandoff(node) | injectClientTickHook(node);
             case MINECRAFT_SERVER_CLASS -> wrapBranding(node, "getServerModName");
-            case BUILT_IN_REGISTRIES_CLASS -> injectBootstrapFreeze(node);
+            case BUILTIN_REGISTRY_BUILDER_CLASS -> injectBootstrapFreeze(node);
+            case BUILT_IN_REGISTRIES_CLASS -> injectWindowCloseAtTail(node, "BuiltInRegistries.bootStrap");
             case BOOTSTRAP_CLASS -> injectFreezeAtBootstrapTail(node);
             case CLIENT_BRAND_RETRIEVER_CLASS -> wrapBranding(node, "getClientModName");
             case SERVER_MAIN_CLASS -> injectServerGameInstanceHandoff(node);
@@ -235,13 +243,8 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         if (changed) {
             context.audit("neofobric.fabric_bootstrap", "injected fabric bridge hooks");
         }
-        // injectBootstrapFreeze adds two new branch targets to BuiltInRegistries.bootStrap and does not
-        // write stack map frames for them; without recomputation the class only verifies when another
-        // processor happens to request frames too. The other injections in this processor are
-        // straight-line.
-        if (changed && BUILT_IN_REGISTRIES_CLASS.equals(node.name)) {
-            return ComputeFlags.COMPUTE_FRAMES;
-        }
+        // Every injection in this processor is straight-line and keeps the stack shape of the code it
+        // replaces, so the existing stack map frames stay valid and none are recomputed here.
         return changed ? ComputeFlags.SIMPLE_REWRITE : ComputeFlags.NO_REWRITE;
     }
 
@@ -317,37 +320,32 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
     }
 
     /**
-     * Injects the deferred registry freeze into {@code BuiltInRegistries#bootStrap}, directly in front
-     * of its own {@code freeze()} call.
+     * Appends the registry-window close to the end of {@code Bootstrap.bootStrap}, i.e. behind the
+     * datapack registry pass ({@code validate}) that some Fabric mods' blocks are still registered from.
      *
-     * <p>The registry window the bridge keeps open for the Fabric entrypoints (see
-     * {@code FabricBridgeHooks#deferFabricWindow}) used to close right behind the entrypoints, inside
-     * the Minecraft-constructor hand-off. That is too early: Fabric API's registry sync re-runs
-     * {@code bootStrap()} from its own mixin on that same constructor, and mods register late content
-     * inside that second bootstrap - ViaFabricPlus hangs its particle-type registration behind
-     * {@code bootStrap}'s {@code createContents()} call. Freezing behind the entrypoints handed those
-     * registrations "Registry is already frozen". The hand-off now only arms the freeze; this injection
-     * runs it inside the second bootstrap, after {@code createContents()} (so the late registrations
-     * are in) and before {@code freeze()} (so the registries are still open for the shell-mod
-     * RegisterEvent pass that runs here too) - the last registry-writing step of client startup.
-     *
-     * <p>The first bootstrap never reaches this code: Fabric's registry-sync redirects the
-     * {@code BuiltInRegistries.bootStrap()} call inside {@code Bootstrap.bootStrap()} to
-     * {@code createContents()} only, so this method body - and the hook with it - first runs from the
-     * registry-sync mixin's own deferred call. On the datagen and dedicated-server paths nothing is
-     * armed (the window was never taken over) and the hook is a no-op.
-     */
-    /**
-     * Appends the registry-window close to the end of { Bootstrap.bootStrap}, i.e. behind the
-     * datapack registry pass ({ validate}) that some Fabric mods' blocks are still registered from.
-     *
-     * <p>Closing it at the front of { BuiltInRegistries.bootStrap}'s freeze was one step too early for
-     * Create's Fabric build: its { HoneycombItem} mixin loads { AllBlocks} while
-     * { Bootstrap.validate} builds the datapack registries, and that registration then dies with
-     * { Registry is already frozen}. The close point only ever mattered for how long the window stays
+     * <p>Closing it at the front of {@code BuiltInRegistries.bootStrap}'s freeze was one step too early for
+     * Create's Fabric build: its {@code HoneycombItem} mixin loads {@code AllBlocks} while
+     * {@code Bootstrap.validate} builds the datapack registries, and that registration then dies with
+     * {@code Registry is already frozen}. The close point only ever mattered for how long the window stays
      * open, and every write it must let through happens before this method returns.
      */
     private static boolean injectFreezeAtBootstrapTail(ClassNode node) {
+        return injectWindowCloseAtTail(node, "Bootstrap.bootStrap");
+    }
+
+    /**
+     * Appends the registry-window close to the end of {@code BuiltInRegistries.bootStrap}.
+     *
+     * <p>Since 26.4 the vanilla bootstrap chain is {@code Bootstrap.bootStrap} ->
+     * {@code BuiltInRegistries.bootStrap} -> {@code BuiltinRegistryBuilder.bootStrap}, and Fabric's
+     * registry sync runs its deferred second bootstrap against the middle link: its client mixin calls
+     * {@code BuiltInRegistries.bootStrap()} straight from the Minecraft constructor, without going
+     * through {@code Bootstrap.bootStrap} again. The close therefore has to hang off that link as well,
+     * or the window armed by the hand-off would stay open until the tick safety net found it. The hook
+     * is a no-op whenever no window is pending, so the first bootstrap (which runs through this method
+     * too) is unaffected.
+     */
+    private static boolean injectWindowCloseAtTail(ClassNode node, String where) {
         for (var method : node.methods) {
             if (!"bootStrap".equals(method.name) || !"()V".equals(method.desc)) {
                 continue;
@@ -364,13 +362,35 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 }
             }
             if (changed) {
-                LOGGER.info("[NeoFobric] Armed the registry-window close at the tail of Bootstrap.bootStrap");
+                LOGGER.info("[NeoFobric] Armed the registry-window close at the tail of {}", where);
                 return true;
             }
         }
         return false;
     }
 
+    /**
+     * Injects the deferred registry freeze into the built-in registry bootstrap, directly in front of its
+     * own {@code freeze()} call - {@code BuiltinRegistryBuilder#bootStrap} since 26.4, where vanilla
+     * moved the body out of {@code BuiltInRegistries} (the call is an instance one now).
+     *
+     * <p>The registry window the bridge keeps open for the Fabric entrypoints (see
+     * {@code FabricBridgeHooks#deferFabricWindow}) used to close right behind the entrypoints, inside
+     * the Minecraft-constructor hand-off. That is too early: Fabric API's registry sync re-runs the
+     * bootstrap from its own mixin on that same constructor, and mods register late content inside that
+     * second bootstrap - ViaFabricPlus hangs its particle-type registration behind the
+     * {@code createContents()} call. Freezing behind the entrypoints handed those registrations
+     * "Registry is already frozen". The hand-off now only arms the freeze, and the window is closed
+     * behind the second bootstrap instead (see {@link #injectWindowCloseAtTail}).
+     *
+     * <p>With Fabric's registry sync in the mod set this guard is dormant: the sync redirects the
+     * {@code BuiltinRegistryBuilder.bootStrap()} call away and calls {@code createContents()} and
+     * {@code freeze()} itself, and that {@code freeze()} is the patched one, which leaves registries
+     * that are closed already alone. The guard matters for a Fabric mod set without the registry sync:
+     * there the vanilla bootstrap runs as written, and its first freeze would close the registries long
+     * before the Fabric entrypoints. On the datagen and dedicated-server paths nothing is armed (the
+     * window was never taken over), so NeoForge's own freeze closes the registries as always.
+     */
     private static boolean injectBootstrapFreeze(ClassNode node) {
         if (Boolean.getBoolean("neofobric.noFreezeHook")) {
             return false;
@@ -381,33 +401,35 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
             }
             for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn instanceof MethodInsnNode call
-                        && call.getOpcode() == Opcodes.INVOKESTATIC
                         && "freeze".equals(call.name)
                         && "()V".equals(call.desc)
                         && node.name.equals(call.owner)) {
-                    // Skip the vanilla freeze only while a Fabric client window is going to close the
-                    // registries later (the Minecraft constructor runs the entrypoints, the window closes at
-                    // the tail of Bootstrap.bootStrap behind the datapack registry pass). The vanilla call
-                    // still closed them during the FIRST bootstrap - long before that window - and then
-                    // BetterX/wover's freeze-time definition loaders built attribute suppliers against
-                    // NeoForge's not-yet-rebased attributes ("Trying to access unbound value:
-                    // neoforge:swim_speed"), while Create's Fabric build registered blocks into the frozen
-                    // registry. When no window is taken over (datagen, dedicated server) the original call
-                    // runs exactly as before.
-                    var runFreeze = new org.objectweb.asm.tree.LabelNode();
-                    var after = new org.objectweb.asm.tree.LabelNode();
-                    var list = new InsnList();
-                    list.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                    // Hand the call over to a hook that runs it unless a Fabric client window is going to
+                    // close the registries later (the Minecraft constructor runs the entrypoints, the
+                    // window closes at the tail of the second bootstrap). The vanilla call still closed
+                    // them during the FIRST bootstrap - long before that window - and then BetterX/wover's
+                    // freeze-time definition loaders built attribute suppliers against NeoForge's
+                    // not-yet-rebased attributes ("Trying to access unbound value: neoforge:swim_speed"),
+                    // while Create's Fabric build registered blocks into the frozen registry. When no
+                    // window is taken over (datagen, dedicated server) the original call runs exactly as
+                    // before.
+                    //
+                    // The call is replaced rather than wrapped in a branch: since 26.4 it is an instance
+                    // call, and its receiver sits on the stack where a branch around it would meet the
+                    // skipped path with one slot more - ASM's frame computation dies on that merge
+                    // (ArrayIndexOutOfBoundsException out of Frame.merge, and with it the bootstrap). The
+                    // hook has the same stack effect as the call it replaces and adds no branch at all.
+                    var hook = new MethodInsnNode(Opcodes.INVOKESTATIC,
                             "net/neoforged/fabricbridge/FabricBridgeHooks",
-                            "shouldDeferBuiltInRegistriesFreeze",
-                            "()Z",
-                            false));
-                    list.add(new JumpInsnNode(Opcodes.IFEQ, runFreeze));
-                    list.add(new JumpInsnNode(Opcodes.GOTO, after));
-                    list.add(runFreeze);
-                    method.instructions.insertBefore(insn, list);
-                    method.instructions.insert(insn, after);
-                    LOGGER.info("[NeoFobric] BuiltInRegistries.bootStrap's freeze now yields to the Fabric registry window");
+                            "freezeBuiltInRegistriesUnlessDeferred",
+                            "(Ljava/lang/Object;)V",
+                            false);
+                    if (call.getOpcode() == Opcodes.INVOKESTATIC) {
+                        // Before 26.4 the freeze was static: the hook gets the owner class instead of a receiver.
+                        method.instructions.insertBefore(call, new LdcInsnNode(org.objectweb.asm.Type.getObjectType(node.name)));
+                    }
+                    method.instructions.set(call, hook);
+                    LOGGER.info("[NeoFobric] {}#bootStrap's freeze now yields to the Fabric registry window", node.name);
                     return true;
                 }
             }

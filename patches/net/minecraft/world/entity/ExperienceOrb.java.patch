@@ -1,22 +1,12 @@
 --- a/net/minecraft/world/entity/ExperienceOrb.java
 +++ b/net/minecraft/world/entity/ExperienceOrb.java
-@@ -142,7 +_,9 @@
-
-@@ -104,7 +_,7 @@
-         } else {
-             super.tick();
-             boolean colliding = !this.level().noCollision(this.getBoundingBox());
--            if (this.isEyeInFluid(FluidTags.WATER)) {
-+            if (this.getFluidInteraction().isEyeInFluidMatching(this, (_, type, _) -> type.getIsWaterLike())) {
-                 this.setUnderwaterMovement();
-             } else if (!colliding) {
-                 this.applyGravity();
-@@ -134,7 +_,14 @@
+@@ -142,7 +_,15 @@
              this.applyEffectsFromBlocks();
              float friction = this.getAirDrag();
              if (this.onGround()) {
 -                friction *= this.level().getBlockState(this.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
 +                BlockPos pos = this.getBlockPosBelowThatAffectsMyMovement();
++                // Neo: use level-sensitive friction getter
 +                // NeoFobric: vanilla-shaped call first (a Fabric-side mixin replaces it), the platform's
 +                // context-aware answer only when the block overrides it - see Block#rawFriction.
 +                net.minecraft.world.level.block.state.BlockState groundState = this.level().getBlockState(pos);
@@ -37,22 +27,21 @@
                  this.followingPlayer = nearestPlayer;
              } else {
 @@ -291,6 +_,9 @@
-
-@@ -280,6 +_,7 @@
      public void playerTouch(Player player) {
          if (player instanceof ServerPlayer serverPlayer) {
              if (player.takeXpDelay == 0) {
-+                if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.player.PlayerXpEvent.PickupXp(player, this)).isCanceled()) return;
++                if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.player.PlayerXpEvent.PickupXp(player, this)).isCanceled()) {
++                    return;
++                }
                  player.takeXpDelay = 2;
                  player.take(this, 1);
                  int remaining = this.repairPlayerItems(serverPlayer, this.getValue());
 @@ -310,7 +_,8 @@
-
-@@ -299,7 +_,7 @@
          Optional<EnchantedItemInUse> selected = EnchantmentHelper.getRandomItemWith(EnchantmentEffectComponents.REPAIR_WITH_XP, player, ItemStack::isDamaged);
          if (selected.isPresent()) {
              ItemStack itemStack = selected.get().itemStack();
 -            int toRepairFromXpAmount = EnchantmentHelper.modifyDurabilityToRepairFromXp(player.level(), itemStack, amount);
++            // Neo: let the item decide how much mending affects it
 +            int toRepairFromXpAmount = EnchantmentHelper.modifyDurabilityToRepairFromXp(player.level(), itemStack, (int) (amount * itemStack.getXpRepairRatio()));
              int repair = Math.min(toRepairFromXpAmount, itemStack.getDamageValue());
              itemStack.setDamageValue(itemStack.getDamageValue() - repair);

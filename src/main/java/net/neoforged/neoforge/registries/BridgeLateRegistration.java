@@ -11,7 +11,6 @@ import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import org.jetbrains.annotations.ApiStatus;
 import org.slf4j.Logger;
 
@@ -71,7 +70,7 @@ public final class BridgeLateRegistration {
     /// registry for the call.
     ///
     /// A bridged mod's listeners register during the Fabric entrypoints, which the bridge runs after
-    /// the platform's own pass - [GameData#postRegisterEventsForShellMods] is the catch-up pass. By the
+    /// the platform's own pass - [RegistryManager#postRegisterEventsForShellMods] is the catch-up pass. By the
     /// time it runs, the game has often frozen the registries already (the client boots its registry
     /// state more than once), so the plain post fails with "Registry is already frozen" and the
     /// entries - an attachment type, say - never exist. Unfreezing per registry is the same cycle
@@ -88,12 +87,11 @@ public final class BridgeLateRegistration {
     private static void replay(net.neoforged.bus.api.IEventBus bus, Consumer<?> listener) {
         boolean delivered = false;
         int dispatched = 0;
-        for (Identifier name : GameData.getRegistrationOrder()) {
+        for (Identifier name : RegistryManager.getRegistrationOrder()) {
             Registry<?> registry = BuiltInRegistries.REGISTRY.getValue(name);
             if (registry == null) {
                 continue;
             }
-            ResourceKey<? extends Registry<?>> key = ResourceKey.createRegistryKey(name);
             boolean unfroze = false;
             try {
                 if (registry instanceof BaseMappedRegistry<?> forgeRegistry && registry instanceof MappedRegistry<?> mapped
@@ -101,7 +99,7 @@ public final class BridgeLateRegistration {
                     forgeRegistry.unfreeze(false);
                     unfroze = true;
                 }
-                var event = new RegisterEvent(key, registry);
+                var event = new RegisterEvent(registry);
                 if (bus != null) {
                     bus.post(event);
                 } else {

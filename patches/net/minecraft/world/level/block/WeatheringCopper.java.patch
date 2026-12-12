@@ -30,9 +30,7 @@
              candiate = previous;
          }
  
-@@ -61,7 +_,7 @@
-
-@@ -63,7 +_,15 @@
+@@ -61,7 +_,15 @@
      }
  
      static Optional<Block> getNext(Block block) {

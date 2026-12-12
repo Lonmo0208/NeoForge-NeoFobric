@@ -10,7 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.ApiStatus;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.Nullable;
 
 /// The FML mods a loader bridge created as shells for the mods it loads itself.
 ///

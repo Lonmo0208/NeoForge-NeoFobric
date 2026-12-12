@@ -1,11 +1,10 @@
 --- a/net/minecraft/client/Minecraft.java
 +++ b/net/minecraft/client/Minecraft.java
-@@ -293,6 +_,8 @@
-
-@@ -291,6 +_,12 @@
+@@ -293,6 +_,13 @@
      public final LevelExtractor levelExtractor;
      public final LevelRenderer levelRenderer;
      private final EntityRenderDispatcher entityRenderDispatcher;
++    /// Neo: holds the [BlockModelResolver] for use outside of BE and entity rendering
 +    private final BlockModelResolver blockModelResolver;
 +    // NeoFobric: the use-input event lives in a field instead of a local so startUseItem keeps a
 +    // vanilla-shaped local variable table at the ItemStack.isEmpty() anchors - Fabric mixins grab
@@ -73,19 +72,10 @@
          this.options.loadSelectedResourcePacks(this.resourcePackRepository);
          this.languageManager = new LanguageManager(this, this.options.languageCode, var1 -> {
 @@ -608,6 +_,8 @@
-
-+        //Move client bootstrap to after mod loading so that events can be fired for it.
-+        ClientBootstrap.bootstrap();
-@@ -603,11 +_,13 @@
-         this.resourceManager.registerReloadListener(new DryFoliageColorReloadListener());
-         RenderSystem.setupDefaultState();
-         this.blockColors = BlockColors.createDefault();
-+        net.neoforged.neoforge.client.model.UnbakedModelParser.init();
-         this.modelManager = new ModelManager(this.blockColors, this.atlasManager, this.playerSkinRenderCache);
-         this.resourceManager.registerReloadListener(this.modelManager);
          EquipmentAssetManager equipmentAssets = new EquipmentAssetManager();
          this.resourceManager.registerReloadListener(equipmentAssets);
          BlockModelResolver blockModelResolver = new BlockModelResolver(this.modelManager);
++        // Neo: store the BlockModelResolver for use outside of BE and entity rendering
 +        this.blockModelResolver = blockModelResolver;
          this.itemModelResolver = new ItemModelResolver(this.modelManager);
          this.palettedTextureManager = new PalettedTextureManager(this.resourceManager, this.textureManager);
@@ -132,14 +122,12 @@
          }
  
 @@ -866,7 +_,8 @@
-
-         builder.append(" ");
-@@ -853,7 +_,7 @@
      }
  
      private void rollbackResourcePacks(Throwable t, @Nullable GameLoadCookie loadCookie) {
 -        if (this.resourcePackRepository.getSelectedIds().size() > 1) {
-+        if (this.resourcePackRepository.getSelectedPacks().stream().anyMatch(e -> !e.isRequired())) { //Forge: This caused infinite loop if any resource packs are forced. Such as mod resources. So check if we can disable any.
++        // Neo: This caused infinite loop if any resource packs are forced. Such as mod resources. So check if we can disable any.
++        if (this.resourcePackRepository.getSelectedPacks().stream().anyMatch(e -> !e.isRequired())) {
              this.clearResourcePacksOnError(t, null, loadCookie);
          } else {
              Util.throwAsRuntime(t);
@@ -218,9 +206,7 @@
              profiler.popPush("frameLimiter");
              int framerateLimit = this.gameRenderer.gameRenderState().framerateLimit;
              if (framerateLimit < 260) {
-@@ -1450,12 +_,18 @@
-
-@@ -1423,6 +_,14 @@
+@@ -1443,6 +_,14 @@
      @Override
      public void framebufferSizeChanged() {
          this.invalidateSurfaceConfiguration();
@@ -233,7 +219,9 @@
 +            return;
 +        }
          this.resizeGui();
-@@ -1430,12 +_,18 @@
+     }
+ 
+@@ -1450,12 +_,18 @@
      public void resizeGui() {
          int guiScale = this.window.calculateScale(this.options.guiScale().get(), this.isEnforceUnicode());
          this.window.setGuiScale(guiScale);
@@ -253,12 +241,12 @@
  
      @Override
 @@ -1619,6 +_,9 @@
-
-@@ -1595,6 +_,7 @@
      }
  
      public void stop() {
-+        if (this.isRunning()) net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.GameShuttingDownEvent());
++        if (this.isRunning()) {
++            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.GameShuttingDownEvent());
++        }
          this.running = false;
      }
  
@@ -388,12 +376,12 @@
  
      private boolean isLevelRunningNormally() {
 @@ -2117,6 +_,9 @@
-
-@@ -2088,6 +_,7 @@
      }
  
      public void setLevel(ClientLevel level) {
-+        if (this.level != null) net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.level.LevelEvent.Unload(this.level));
++        if (this.level != null) {
++            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.level.LevelEvent.Unload(this.level));
++        }
          this.level = level;
          this.updateLevelInEngines(level);
      }
@@ -415,43 +403,43 @@
  
              this.level = null;
 @@ -2209,6 +_,10 @@
-
-@@ -2180,6 +_,7 @@
          } finally {
              this.gui.setClientLevelTeardownInProgress(false);
          }
-+        if (shouldRevertRegistriesToFrozen) net.neoforged.neoforge.registries.RegistryManager.revertToFrozen(); // Neo: Revert registries to frozen on disconnect
++        if (shouldRevertRegistriesToFrozen) {
++            // Neo: Revert registries to frozen on disconnect
++            net.neoforged.neoforge.registries.RegistryManager.revertToFrozen();
++        }
      }
  
      public void clearDownloadedResourcePacks() {
 @@ -2234,6 +_,9 @@
-
-@@ -2205,6 +_,7 @@
          try {
              this.setScreenAndShow(screen);
              this.gui.hud.onDisconnected();
-+            if (this.level != null) net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.level.LevelEvent.Unload(this.level));
++            if (this.level != null) {
++                net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.level.LevelEvent.Unload(this.level));
++            }
              this.level = null;
              this.updateLevelInEngines(null);
              this.player = null;
 @@ -2436,6 +_,9 @@
-
-@@ -2403,6 +_,7 @@
  
      private void pickBlockOrEntity() {
          if (this.hitResult != null && this.hitResult.getType() != HitResult.Type.MISS) {
-+            if (net.neoforged.neoforge.client.ClientHooks.onClickInput(2, this.options.keyPickItem, InteractionHand.MAIN_HAND).isCanceled()) return;
++            if (net.neoforged.neoforge.client.ClientHooks.onClickInput(InputConstants.MOUSE_BUTTON_MIDDLE, this.options.keyPickItem, InteractionHand.MAIN_HAND).isCanceled()) {
++                return;
++            }
              boolean includeData = this.hasControlDown();
              switch (this.hitResult) {
                  case BlockHitResult blockHitResult:
 @@ -2999,6 +_,11 @@
-
-@@ -2957,6 +_,10 @@
          }
  
          return defaultTickTargetMillis;
 +    }
 +
++    /// Neo: {@return the BlockModelResolver for use outside of BE and entity rendering}
 +    public BlockModelResolver getBlockModelResolver() {
 +        return this.blockModelResolver;
      }

@@ -18,8 +18,6 @@
              player.giveExperienceLevels(-this.cost.get());
          }
 @@ -111,10 +_,28 @@
-
-@@ -112,10 +_,30 @@
                  level.levelEvent(1030, pos, 0);
              }
          });
@@ -40,20 +38,16 @@
 +        net.neoforged.neoforge.common.CommonHooks.onAnvilUpdate(this, leftInput, rightInput, resultSlots, itemName, this.player);
 +    }
 +
-+    /**
-+     * Neo: This is the original createResult() method, which is called by the above method ({@link #createResult()}.
-+     * <p>
-+     * If you would normally override {@link #createResult()}, you should override this method instead.
-+     *
-+     * @implNote This replacement exists so we can fire the AnvilUpdateEvent with the vanilla result, despite the multiple returns in the original method.
-+     */
++    /// Neo: This is the original createResult() method, which is called by the above method ([#createResult()].
++    ///
++    /// If you would normally override [#createResult()], you should override this method instead.
++    ///
++    /// @implNote This replacement exists so we can fire the `AnvilUpdateEvent` with the vanilla result, despite the multiple returns in the original method.
 +    protected void createResultInternal() {
          ItemStack input = this.inputSlots.getItem(0);
          this.onlyRenaming = false;
          this.cost.set(1);
-@@ -179,8 +_,10 @@
-
-@@ -180,8 +_,13 @@
+@@ -179,8 +_,13 @@
                          int level = entry.getIntValue();
                          level = current == level ? level + 1 : Math.max(level, current);
                          Enchantment enchantment = enchantmentHolder.value();
@@ -65,22 +59,18 @@
 +                        // AnvilMenuMixin redirects exactly that call to fire its AllowEnchanting event; the extension check keeps
 +                        // its say, which mirrors how ForgifiedFabricAPI combines the two (fabric check OR neo check).
 +                        boolean compatible = enchantment.canEnchant(input) || input.supportsEnchantment(enchantmentHolder);
-+                        if (this.player.getAbilities().instabuild) {
++                        if (this.player.hasInfiniteMaterials()) {
                              compatible = true;
                          }
  
 @@ -303,5 +_,10 @@
  
-
-@@ -305,4 +_,11 @@
      public int getCost() {
          return this.cost.get();
-     }
++    }
 +
-+    /**
-+     * Neo: Sets the cost. Negative values are clamped to zero.
-+     */
++    /// Neo: Sets the cost. Negative values are clamped to zero.
 +    public void setCost(int value) {
 +        this.cost.set(Math.max(0, value));
-+     }
+     }
  }

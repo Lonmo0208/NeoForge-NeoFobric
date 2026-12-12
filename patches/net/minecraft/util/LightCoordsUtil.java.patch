@@ -1,10 +1,11 @@
 --- a/net/minecraft/util/LightCoordsUtil.java
 +++ b/net/minecraft/util/LightCoordsUtil.java
-@@ -104,7 +_,14 @@
+@@ -104,7 +_,15 @@
  
          int packedBrightness = brightnessGetter.packedBrightness(level, pos);
          int block = block(packedBrightness);
 -        int blockSelfEmission = state.getLightEmission();
++        // Neo: use level-sensitive light getter
 +        // NeoFobric: the vanilla-shaped call is asked first (a Fabric-side mixin replaces that one), and the
 +        // platform's position-aware answer is used when the block overrides it - BlockStateBase
 +        // #rawLightEmission tells the two apart. With neither kind of mod in play this is the value it always was.

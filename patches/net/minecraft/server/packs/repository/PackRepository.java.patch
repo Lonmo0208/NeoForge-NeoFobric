@@ -1,6 +1,6 @@
 --- a/net/minecraft/server/packs/repository/PackRepository.java
 +++ b/net/minecraft/server/packs/repository/PackRepository.java
-@@ -19,11 +_,12 @@
+@@ -19,11 +_,13 @@
  
  public class PackRepository {
      private final Set<RepositorySource> sources;
@@ -10,7 +10,8 @@
  
      public PackRepository(RepositorySource... sources) {
 -        this.sources = ImmutableSet.copyOf(sources);
-+        this.sources = new java.util.LinkedHashSet<>(List.of(sources)); //Neo: This needs to be a mutable set, so that we can add to it later on.
++        // Neo: This needs to be a mutable set, so that we can add to it later on.
++        this.sources = new java.util.LinkedHashSet<>(List.of(sources));
      }
  
      public static String displayPackList(Collection<Pack> packs) {
@@ -36,7 +37,7 @@
          }
  
          return ImmutableMap.copyOf(discovered);
-@@ -52,12 +_,15 @@
+@@ -52,13 +_,16 @@
      }
  
      public void setSelected(Collection<String> packs) {
@@ -48,18 +49,22 @@
      public boolean addPack(String packId) {
          Pack pack = this.available.get(packId);
          if (pack != null && !this.selected.contains(pack)) {
+-            List<Pack> selectedCopy = new ArrayList<>(this.selected);
 +            this.explicitlyRemoved.remove(packId); // NeoFobric: adding clears an earlier removal
-             List<Pack> selectedCopy = Lists.newArrayList(this.selected);
++            List<Pack> selectedCopy =  new ArrayList<>(this.selected);
              selectedCopy.add(pack);
              this.selected = selectedCopy;
-@@ -70,6 +_,7 @@
+             return true;
+@@ -70,7 +_,8 @@
      public boolean removePack(String packId) {
          Pack pack = this.available.get(packId);
          if (pack != null && this.selected.contains(pack)) {
+-            List<Pack> selectedCopy = new ArrayList<>(this.selected);
 +            this.explicitlyRemoved.add(packId); // NeoFobric: keep rebuildSelected from re-adding it
-             List<Pack> selectedCopy = Lists.newArrayList(this.selected);
++            List<Pack> selectedCopy =  new ArrayList<>(this.selected);
              selectedCopy.remove(pack);
              this.selected = selectedCopy;
+             return true;
 @@ -80,11 +_,19 @@
      }
  
@@ -83,30 +88,33 @@
              }
          }
  
-@@ -96,7 +_,7 @@
+@@ -96,7 +_,8 @@
      }
  
      public Collection<String> getAvailableIds() {
 -        return this.available.keySet();
++        // Neo: exclude hidden packs
 +        return this.available.values().stream().filter(p -> !p.isHidden()).map(Pack::getId).collect(ImmutableSet.toImmutableSet());
      }
  
      public Collection<Pack> getAvailablePacks() {
-@@ -104,7 +_,7 @@
+@@ -104,7 +_,8 @@
      }
  
      public Collection<String> getSelectedIds() {
 -        return this.selected.stream().map(Pack::getId).collect(ImmutableSet.toImmutableSet());
++        // Neo: exclude hidden packs
 +        return this.selected.stream().filter(p -> !p.isHidden()).map(Pack::getId).collect(ImmutableSet.toImmutableSet());
      }
  
      public FeatureFlagSet getRequestedFeatureFlags() {
-@@ -125,5 +_,9 @@
+@@ -125,5 +_,10 @@
  
      public List<PackResources> openAllSelected() {
          return this.selected.stream().flatMap(Pack::open).collect(ImmutableList.toImmutableList());
 +    }
 +
++    /// Neo: add the given source to this repository
 +    public synchronized void addPackFinder(RepositorySource packFinder) {
 +        this.sources.add(packFinder);
      }

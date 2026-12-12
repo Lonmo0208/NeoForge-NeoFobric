@@ -53,8 +53,8 @@ import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.layouts.LinearLayout.Orientation;
 import net.minecraft.client.gui.layouts.SpacerElement;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -296,7 +296,6 @@ public class ModListScreen extends Screen {
         main.addChild(this.displayPanel.getMainLayout());
 
         this.clearEntries();
-        this.everyEntry.clear();
         final Map<String, ModsList.Entry> byId = new java.util.HashMap<>();
         final List<ModsList.Entry> all = new ArrayList<>(mods.size());
         for (ModRow mod : mods) {
@@ -346,13 +345,17 @@ public class ModListScreen extends Screen {
 
     private void clearEntries() {
         TextureManager textureManager = this.minecraft.getTextureManager();
-        for (ModsList.Entry entry : this.allEntries) {
+        // NeoFobric: a bundled mod's row lives under the row of the mod whose jar carries it and is only in
+        // everyEntry, so release the icons over that list - it holds every row once the list was built.
+        List<ModsList.Entry> entries = this.everyEntry.isEmpty() ? this.allEntries : this.everyEntry;
+        for (ModsList.Entry entry : entries) {
             if (entry.iconData != null) {
                 textureManager.release(entry.iconData.sprite);
                 entry.iconData.resources.close();
             }
         }
         this.allEntries.clear();
+        this.everyEntry.clear();
     }
 
     private void updateModsList() {
@@ -570,7 +573,7 @@ public class ModListScreen extends Screen {
 
                 final int iconX = expandIconX();
                 if (iconX >= 0 && (hovered || this.expanded)) {
-                    graphics.blitSprite(RenderPipelines.GUI_TEXTURED,
+                    graphics.blitSprite(GuiPipeline.TEXTURED,
                             this.expanded ? COLLAPSE_ICON : EXPAND_ICON,
                             iconX, expandIconY(), EXPAND_ICON_WIDTH, EXPAND_ICON_HEIGHT);
                 }

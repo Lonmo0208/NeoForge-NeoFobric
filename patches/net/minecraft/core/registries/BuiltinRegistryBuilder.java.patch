@@ -9,7 +9,7 @@
  
      public BuiltinRegistryBuilder(Identifier root) {
          this.registry = new MappedRegistry<>(ResourceKey.createRegistryKey(root), Lifecycle.stable());
-@@ -49,6 +_,8 @@
+@@ -49,13 +_,15 @@
          Bootstrap.checkBootstrapCalled(() -> "registry " + name.identifier());
          this.loaders.add(() -> loader.run(registry));
          this.registry.register((ResourceKey<WritableRegistry<?>>)(ResourceKey<?>)name, registry, RegistrationInfo.BUILT_IN);
@@ -18,6 +18,64 @@
          return registry;
      }
  
+     public void bootStrap() {
+         this.createContents();
+         this.freeze();
+-        validate(this.registry);
++        validate(this.registry, this.registryOrder);
+     }
+ 
+     private void createContents() {
+@@ -65,14 +_,49 @@
+     private void freeze() {
+         this.registry.freeze();
+ 
++        // Neo: reopen the root registry right away. Vanilla freezes it to close the set of built-in
++        // registries, but that is not the state this game actually runs in: NeoForge reopens the root for
++        // NewRegistryEvent and never closes it again, and a mod is allowed to create its own registry on
++        // first use. Create does exactly that from a hook on this very method, so the freeze here turned
++        // "register a new registry" into "Registry is already frozen" and killed the whole bootstrap.
++        // Reopening it keeps that possible; the contained registries are still frozen below, so no
++        // built-in entry can be added either way.
++        ((MappedRegistry<?>) this.registry).unfreeze(true);
++
+         for (Registry<?> registry : this.registry) {
++            // Neo: this method runs more than once in practice. Fabric's registry sync defers the whole
++            // bootStrap() to after mod initialization and runs it again, and NeoForge has already frozen the
++            // registries by then. Re-binding the bootstrapped tags of a closed registry would wipe the
++            // tags mod init just bound and throws "Registry is already frozen" out of validateWrite, so a
++            // registry that is closed already has nothing left to do here.
++            if (registry instanceof MappedRegistry<?> mappedRegistry && mappedRegistry.isFrozen()) {
++                continue;
++            }
+             bindBootstrappedTagsToEmpty(registry);
+             registry.freeze();
+         }
+     }
+ 
++    /// NeoFobric: the vanilla one-argument shape, kept because Fabric's registry sync calls it directly -
++    /// its redirect handler in {@code BuiltInRegistries} spells exactly this descriptor, and a tree whose
++    /// {@code validate} only exists in the platform's two-argument form dies there with a
++    /// {@code NoSuchMethodError} on the second bootstrap, before the client window opens. It answers with
++    /// the order this builder captured, i.e. exactly what the platform's own call passes.
+     private static <T extends Registry<?>> void validate(Registry<T> registry) {
++        validate(registry, BuiltInRegistries.getVanillaRegistrationOrder());
++    }
++
++    private static <T extends Registry<?>> void validate(Registry<T> registry, List<Identifier> vanillaRegistries) {
+         registry.forEach(r -> {
++            // Neo: both checks below are about the registries the built-in bootstrap populates. A registry
++            // that a mod creates on the fly during bootstrap - the bridged Fabric mods build their own from
++            // a frozen-registry hook - is empty here by design: its contents arrive later, from its data
++            // pack or from mod initialization. Validating it would report "was empty after loading" for
++            // something that is simply not loaded yet.
++            if (!vanillaRegistries.contains(r.key().identifier())) {
++                return;
++            }
++
+             if (r.keySet().isEmpty()) {
+                 DevUtil.logAndPauseIfInIde("Registry '" + registry.getKey((T)r) + "' was empty after loading");
+             }
 @@ -94,6 +_,11 @@
  
      public Registry<? extends Registry<?>> build() {

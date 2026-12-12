@@ -1,12 +1,8 @@
 --- a/net/minecraft/world/level/block/FlowerPotBlock.java
 +++ b/net/minecraft/world/level/block/FlowerPotBlock.java
-@@ -32,12 +_,43 @@
+@@ -32,12 +_,49 @@
  public class FlowerPotBlock extends Block implements FlowerPotBlockExtension {
      private static final Map<Block, Block> POTTED_BY_CONTENT = new HashMap<>();
-
-@@ -30,12 +_,49 @@
- public class FlowerPotBlock extends Block {
-     private static final Map<Block, Block> POTTED_BY_CONTENT = Maps.newHashMap();
      private static final VoxelShape SHAPE = Block.column(6.0, 0.0, 6.0);
 +    /// Neo: Field accesses are redirected to [#getPotted()] with a coremod.
      private final Block potted;
@@ -73,17 +69,18 @@
          level.gameEvent(player, GameEvent.BLOCK_CHANGE, pos);
          return InteractionResult.SUCCESS;
      }
-@@ -110,7 +_,13 @@
-
-@@ -88,7 +_,9 @@
+@@ -90,7 +_,9 @@
      }
+ 
      private boolean isEmpty() {
 -        return this.potted == Blocks.AIR;
 +        // NeoFobric: the supplier-backed constructor leaves the backing field null; a null value must
 +        // count as empty instead of letting useWithoutItem/getCloneItemStack build an ItemStack of null.
 +        return this.potted == null || this.potted == Blocks.AIR;
+     }
+ 
      @Override
-@@ -108,7 +_,33 @@
+@@ -110,7 +_,13 @@
      }
  
      public Block getPotted() {

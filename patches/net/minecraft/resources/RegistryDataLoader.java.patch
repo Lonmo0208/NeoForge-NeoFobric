@@ -38,16 +38,12 @@
          new RegistryDataLoader.RegistryData<>(Registries.BLOCK_STATE_PROVIDER, BlockStateProvider.DIRECT_CODEC),
          new RegistryDataLoader.RegistryData<>(Registries.BLOCK_SOUND_SET, BlockSoundSet.DIRECT_CODEC),
          new RegistryDataLoader.RegistryData<>(Registries.DISPENSE_BEHAVIOR, DispenseBehavior.LIST_CODEC)
-
-@@ -194,20 +_,35 @@
-         new RegistryDataLoader.RegistryData<>(Registries.DECORATED_POT_PATTERN, DecoratedPotPattern.CODEC),
-         new RegistryDataLoader.RegistryData<>(Registries.BLOCK_TRANSFORMER, BlockTransformer.DIRECT_CODEC),
 -    );
 +    )); // Neo: Keep the list so custom registries can be added later
  
      public static Stream<ResourceKey<? extends Registry<?>>> allLoadableRegistries() {
          return Stream.of(WORLD_REGISTRIES, DIMENSION_REGISTRIES, RELOADABLE_REGISTRIES).flatMap(Collection::stream).map(RegistryDataLoader.RegistryData::key);
-@@ -213,19 +_,32 @@
+@@ -213,18 +_,34 @@
          return Stream.concat(BuiltInRegistries.REGISTRY.listElementIds(), allLoadableRegistries());
      }
  
@@ -73,6 +69,7 @@
              @Override
              public <T> RegistryLoadTask<T> create(RegistryDataLoader.RegistryData<T> data, Map<ResourceKey<?>, Exception> loadingErrors) {
 -                return new ResourceManagerRegistryLoadTask<>(data, Lifecycle.stable(), loadingErrors, resourceManager);
++                // Neo: add pending tags for use in loading conditions
 +                return new ResourceManagerRegistryLoadTask<>(data, Lifecycle.stable(), loadingErrors, resourceManager, pendingTags);
              }
          };
@@ -82,15 +79,7 @@
          return load(loaderFactory, contextRegistries, registriesToLoad, executor);
      }
  
-     public static CompletableFuture<RegistryAccess.Frozen> load(
-@@ -241,14 +_,16 @@
-                 return new NetworkRegistryLoadTask<>(data, Lifecycle.stable(), loadingErrors, entries, knownDataSource);
-             }
-         };
--        return load(loaderFactory, contextRegistries, registriesToLoad, executor);
-+        return load(loaderFactory, contextRegistries, registriesToLoad, executor, false);
-
-@@ -227,6 +_,9 @@
+@@ -244,6 +_,9 @@
          return load(loaderFactory, contextRegistries, registriesToLoad, executor);
      }
  
@@ -100,15 +89,7 @@
      public static CompletableFuture<RegistryAccess.Frozen> load(
          RegistryDataLoader.LoaderFactory loaderFactory,
          List<HolderLookup.RegistryLookup<?>> contextRegistries,
-         List<RegistryDataLoader.RegistryData<?>> registriesToLoad,
-         Executor executor
-+        , boolean fromResources
-     ) {
-         return CompletableFuture.<CompletableFuture<RegistryAccess.Frozen>>supplyAsync(
-                 () -> {
-@@ -267,6 +_,15 @@
-
-@@ -250,6 +_,28 @@
+@@ -267,6 +_,28 @@
                      return CompletableFuture.allOf(loadCompletions)
                          .thenApplyAsync(
                              ignored -> {
@@ -138,32 +119,6 @@
                                  if (!loadingErrors.isEmpty()) {
                                      throw logErrors(loadingErrors);
 @@ -357,7 +_,11 @@
-
-@@ -276,13 +_,25 @@
-         List<HolderLookup.RegistryLookup<?>> contextRegistries, List<RegistryLoadTask<?>> newRegistriesAndLoaders
-     ) {
-         final Map<ResourceKey<? extends Registry<?>>, HolderGetter<?>> result = new HashMap<>();
--        contextRegistries.forEach(e -> result.put(e.key(), e));
--        newRegistriesAndLoaders.forEach(e -> result.put(e.registryKey(), e.concurrentRegistrationGetter));
-+        final Map<ResourceKey<? extends Registry<?>>, HolderLookup<?>> fullLookups = new HashMap<>();
-+        contextRegistries.forEach(e -> {
-+            result.put(e.key(), e);
-+            fullLookups.put(e.key(), e);
-+        });
-+        newRegistriesAndLoaders.forEach(e -> {
-+            result.put(e.registryKey(), e.concurrentRegistrationGetter);
-+            fullLookups.put(e.registryKey(), e.registry);
-         return new RegistryOps.RegistryInfoLookup() {
-             @Override
-             public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
-                 return Optional.ofNullable((HolderGetter<T>)result.get(key));
-             }
-+            @Override
-+            public <T> Optional<HolderLookup<T>> fullLookup(ResourceKey<? extends Registry<? extends T>> key) {
-+                return Optional.ofNullable((HolderLookup<T>)fullLookups.get(key));
-+            }
-         };
-@@ -340,7 +_,11 @@
      public record NetworkedRegistryData(List<RegistrySynchronization.PackedRegistryEntry> elements, TagNetworkSerialization.NetworkPayload tags) {
      }
  

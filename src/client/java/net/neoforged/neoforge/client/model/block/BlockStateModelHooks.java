@@ -14,9 +14,9 @@ import java.util.function.Function;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelDispatcher;
 import net.minecraft.client.renderer.block.dispatch.SingleVariant;
-
 import net.minecraft.client.resources.model.ModelBaker;
 import net.minecraft.client.resources.model.ResolvableModel;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ExtraCodecs;
 import net.minecraft.util.random.Weighted;
@@ -27,9 +27,6 @@ import org.jetbrains.annotations.ApiStatus;
 @ApiStatus.Internal
 public final class BlockStateModelHooks {
     public static MapCodec<Either<CustomUnbakedBlockStateModel, SingleVariant.Unbaked>> makeSingleModelCodec() {
-        return NeoForgeExtraCodecs.dispatchMapOrElse(
-                NeoForgeClientRegistries.BLOCK_STATE_MODEL_TYPE.byNameCodec(),
-
         // NeoFabric: Fabric API's own blockstate model types are dispatched on a "fabric:type" key and
         // registered through its CustomUnbakedBlockStateModel.register, which the bridge points at
         // registerFabricModelType below - so those ids are in this registry too. Try the platform's key
@@ -37,13 +34,13 @@ public final class BlockStateModelHooks {
         // (Twilight Forest's noise_varying and giant_block among them) then decodes into the model the mod
         // registered instead of degrading to the missing model.
         var platformCodec = NeoForgeExtraCodecs.<MapCodec<? extends CustomUnbakedBlockStateModel>, CustomUnbakedBlockStateModel, SingleVariant.Unbaked>dispatchMapOrElse(
-                BLOCK_STATE_MODEL_IDS.codec(Identifier.CODEC),
+                NeoForgeClientRegistries.BLOCK_STATE_MODEL_TYPE.byNameCodec(),
                 CustomUnbakedBlockStateModel::codec,
                 c -> c,
                 SingleVariant.Unbaked.MAP_CODEC);
         var fabricAwareCodec = NeoForgeExtraCodecs.<MapCodec<? extends CustomUnbakedBlockStateModel>, CustomUnbakedBlockStateModel, Either<CustomUnbakedBlockStateModel, SingleVariant.Unbaked>>dispatchMapOrElse(
                 "fabric:type",
-                BLOCK_STATE_MODEL_IDS.codec(Identifier.CODEC),
+                NeoForgeClientRegistries.BLOCK_STATE_MODEL_TYPE.byNameCodec(),
                 CustomUnbakedBlockStateModel::codec,
                 c -> c,
                 platformCodec);
@@ -77,7 +74,7 @@ public final class BlockStateModelHooks {
      */
     public static void registerFabricModelType(Identifier id, MapCodec<?> codec) {
         net.neoforged.fabricbridge.FabricBridgeHooks.registerFabricBlockStateModelType(id, codec);
-        BLOCK_STATE_MODEL_IDS.put(id, adapterCodec(codec));
+        Registry.register(NeoForgeClientRegistries.BLOCK_STATE_MODEL_TYPE, id, adapterCodec(codec));
     }
 
     @SuppressWarnings("unchecked")

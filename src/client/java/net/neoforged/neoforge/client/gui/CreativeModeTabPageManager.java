@@ -74,6 +74,38 @@ public final class CreativeModeTabPageManager {
         return pages.size() > 1;
     }
 
+    /// NeoFobric: the page queries Fabric's creative-tab API is routed onto (see the creative inventory
+    /// screen's forwarders) - everything below is a read-only or bounds-checked view of this manager's
+    /// own state, so a Fabric mod sees and switches exactly the pages the screen shows.
+    public boolean switchToPage(int page) {
+        if (page < 0 || page >= pages.size()) {
+            return false;
+        }
+        setPage(page, true);
+        return true;
+    }
+
+    public int getCurrentPageIndex() {
+        return currentPageIdx;
+    }
+
+    public int getPageCount() {
+        return pages.size();
+    }
+
+    public List<CreativeModeTab> getTabsOnPage(int page) {
+        return page >= 0 && page < pages.size() ? List.copyOf(pages.get(page)) : List.of();
+    }
+
+    public int getPageOf(CreativeModeTab tab) {
+        for (int i = 0; i < pages.size(); i++) {
+            if (pages.get(i).contains(tab)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     public Iterable<CreativeModeTab> getCurrentTabs() {
         return Iterables.filter(Iterables.concat(currentPage, CreativeModeTabRegistry.getDefaultTabs()), CreativeModeTab::shouldDisplay);
     }

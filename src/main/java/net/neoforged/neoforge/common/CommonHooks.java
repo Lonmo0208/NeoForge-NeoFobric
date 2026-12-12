@@ -140,6 +140,7 @@ import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DispenserBlock;
 import net.minecraft.world.level.block.GameMasterBlock;
 import net.minecraft.world.level.block.Rotation;
@@ -917,67 +918,6 @@ public class CommonHooks {
         return Codec.of(LootPool.CODEC.listOf(), decoder);
     }
 
-
-    /**
-     * Returns a vanilla fluid type for the given fluid.
-     * @param fluid the fluid looking for its type
-     * @return the type of the fluid if vanilla
-     * @throws RuntimeException if the fluid is not a vanilla one
-     */
-    public static FluidType getVanillaFluidType(Fluid fluid) {
-        if (fluid == Fluids.EMPTY)
-            return NeoForgeMod.EMPTY_TYPE.value();
-        if (fluid == Fluids.WATER || fluid == Fluids.FLOWING_WATER)
-            return NeoForgeMod.WATER_TYPE.value();
-        if (fluid == Fluids.LAVA || fluid == Fluids.FLOWING_LAVA)
-            return NeoForgeMod.LAVA_TYPE.value();
-        if (NeoForgeMod.MILK.asOptional().filter(milk -> milk == fluid).isPresent() || NeoForgeMod.FLOWING_MILK.asOptional().filter(milk -> milk == fluid).isPresent())
-            return NeoForgeMod.MILK_TYPE.value();
-        // NeoFobric: a fluid from a mod that only knows Fabric cannot override getFluidType - Fabric has no
-        // such concept - so this guard can never be satisfied for it, and the throw turned every one of its
-        // tick-time lookups into a crash (reached from EntityFluidInteraction's tag lookup, where a Fabric
-        // mod's custom fluid is being queried while a player ticks). What Fabric mods do declare is a fluid
-        // behaviour against a fluid tag, and NeoForge reads the same physics off a fluid type - so the bridge
-        // translates that declaration here, and a fluid it says nothing about falls back to the empty type,
-        // the one NeoForge uses for "no fluid", so its tag-based queries land on a tracker instead of killing
-        // the server. Fluids from NeoForge mods keep the loud failure.
-        if (net.neoforged.fabricbridge.FabricBridgeHooks.isFabricModClass(fluid.getClass())) {
-            var behavior = net.neoforged.fabricbridge.FabricBridgeHooks.fabricFluidBehavior(fluid);
-            if (Boolean.getBoolean("neofobric.debugFluidTypes")) {
-                LOGGER.info("[NeoFobric] fluid type lookup for {}: {}", fluid, behavior);
-            }
-            return behavior != null ? fabricFluidType(behavior) : NeoForgeMod.EMPTY_TYPE.value();
-        throw new RuntimeException("Mod fluids must override getFluidType.");
-     * NeoFobric: the NeoForge fluid type a Fabric fluid declaration describes.
-     * <p>A fluid Fabric registered as water-like gets NeoForge's own water type: the two describe the same
-     * physics, and sharing the instance keeps every lookup - by tag, by type - on the same tracker.
-    private static FluidType fabricFluidType(net.neoforged.fabricbridge.FabricBridgeHooks.FabricFluidBehavior behavior) {
-        if (behavior.waterLike()) {
-        // NeoFobric: one type per Fabric behaviour, not one per lookup. NeoForge keys its per-entity fluid
-        // state (the trackers, the current accumulators, whether the entity is in the fluid at all) by the
-        // type instance, so a fresh instance on every getFluidType call made each query land on a different
-        // tracker - entities appeared to leave and re-enter the fluid every tick and the movement, floating
-        // and drowning Fabric declared for it never settled.
-        return FABRIC_FLUID_TYPES.computeIfAbsent(behavior.behavior(), ignored -> new FluidType(FluidType.Properties.create()
-                .canSwim(behavior.canSwim())
-                .canDrown(behavior.canDrown())
-                .canPushEntity(behavior.canPushEntity())
-                .supportsBoating(behavior.supportsBoating())
-                .motionScale(behavior.motionScale())
-                .fallDistanceModifier(behavior.fallDistanceModifier())) {
-            @Override
-            public boolean move(LivingEntity entity, Vec3 movementVector, double gravity) {
-                // NeoFobric: NeoForge hands movement in a modded fluid to its type, and everything Fabric
-                // declared about that movement - its gravity multiplier, its speed and slowdown, whether mobs
-                // float in it - is in the behaviour, so it is run from here. The two values its method takes
-                // that this hook does not pass are recomputed the way LivingEntity#travelInFluid computes
-                // them, which is where the hook is called from.
-                return net.neoforged.fabricbridge.FabricBridgeHooks.moveInFabricFluid(
-                        behavior.behavior(), behavior.tag(), entity, movementVector, gravity,
-                        entity.getDeltaMovement().y <= 0.0, entity.getY());
-        });
-    /** NeoFobric: the fluid types built for Fabric fluid behaviours, one per behaviour. */
-    private static final java.util.Map<Object, FluidType> FABRIC_FLUID_TYPES = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
     // FIXME: is this still needed
     /*public static TagKey<Block> getTagFromVanillaTier(Tiers tier) {
         return switch (tier) {
@@ -1459,11 +1399,7 @@ public class CommonHooks {
         boolean isAir = !entity.isEyeInFluidMatching((_, fluid, _) -> !fluid.value().defaultFluidState().isEmpty()) || entity.level().getBlockState(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())).is(Blocks.BUBBLE_COLUMN);
         boolean canBreathe = isAir;
         // The following effects cause the entity to not drown, but do not cause the air supply to be increased.
-        if (!isAir && (MobEffectUtil.hasWaterBreathing(entity) || !entity.isEyeInFluidMatching(entity, (e, fluid, _) -> !e.canBreatheUnderFluid(fluid.value())) || (entity instanceof Player player && player.getAbilities().invulnerable))) {
-
-        EntityFluidInteraction fluidInteraction = entity.getFluidInteraction();
-        boolean isAir = !fluidInteraction.isEyeInFluidMatching(entity, (_, type, _) -> !type.isAir()) || inBubbleColumn;
-        if (!isAir && (waterBreathing || !fluidInteraction.isEyeInFluidMatching(entity, (e, type, _) -> e.canDrownInFluidType(type)) || (entity instanceof Player player && player.getAbilities().invulnerable))) {
+        if (!isAir && (waterBreathing || !entity.isEyeInFluidMatching(entity, (e, fluid, _) -> !e.canBreatheUnderFluid(fluid.value())) || (entity instanceof Player player && player.getAbilities().invulnerable))) {
             canBreathe = true;
             refillAirAmount = 0;
         }

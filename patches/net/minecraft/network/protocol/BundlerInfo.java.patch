@@ -1,8 +1,6 @@
 --- a/net/minecraft/network/protocol/BundlerInfo.java
 +++ b/net/minecraft/network/protocol/BundlerInfo.java
-@@ -29,6 +_,26 @@
-
-@@ -27,6 +_,32 @@
+@@ -29,6 +_,32 @@
              }
  
              @Override

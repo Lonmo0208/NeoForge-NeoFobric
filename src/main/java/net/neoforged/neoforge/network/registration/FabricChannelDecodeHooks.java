@@ -44,8 +44,7 @@ public final class FabricChannelDecodeHooks {
      * platform's fallback codec would encode it as an "unknown channel" - which then dies with a cast
      * when the payload is Fabric's own class. The bridge installs the encoder.
      */
-    private static volatile java.util.function.BiPredicate<Object, Object> fabricPayloadEncoder =
-            (output, payload) -> false;
+    private static volatile java.util.function.BiPredicate<Object, Object> fabricPayloadEncoder = (output, payload) -> false;
 
     /** Installs the bridge's Fabric payload encoder. A null encoder restores the pass-through. */
     public static void setFabricPayloadEncoder(java.util.function.BiPredicate<Object, Object> encoder) {

@@ -24,7 +24,7 @@
  
      public BlockEntity(BlockEntityType<?> type, BlockPos worldPosition, BlockState blockState) {
          this.type = type;
-@@ -59,7 +_,14 @@
+@@ -60,7 +_,14 @@
  
      private void validateBlockState(BlockState blockState) {
          if (!this.isValidBlockState(blockState)) {

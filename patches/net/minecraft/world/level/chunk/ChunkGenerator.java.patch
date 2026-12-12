@@ -1,8 +1,6 @@
 --- a/net/minecraft/world/level/chunk/ChunkGenerator.java
 +++ b/net/minecraft/world/level/chunk/ChunkGenerator.java
-@@ -102,9 +_,16 @@
-
-@@ -91,7 +_,10 @@
+@@ -92,7 +_,10 @@
          .byNameCodec()
          .dispatchStable(ChunkGenerator::codec, Function.identity());
      protected final BiomeSource biomeSource;
@@ -12,17 +10,20 @@
 +    // always the platform's Lazy.
 +    private Supplier<List<FeatureSorter.StepFeatureData>> featuresPerStep;
      private final Function<Holder<Biome>, BiomeGenerationSettings> generationSettingsGetter;
+ 
      public ChunkGenerator(BiomeSource biomeSource) {
-@@ -101,9 +_,24 @@
+@@ -102,9 +_,26 @@
      public ChunkGenerator(BiomeSource biomeSource, Function<Holder<Biome>, BiomeGenerationSettings> generationSettingsGetter) {
          this.biomeSource = biomeSource;
          this.generationSettingsGetter = generationSettingsGetter;
 -        this.featuresPerStep = Suppliers.memoize(
++        // Neo: use a resettable memoized supplier
 +        this.featuresPerStep = net.neoforged.neoforge.common.util.Lazy.of(
              () -> FeatureSorter.buildFeaturesPerStep(List.copyOf(biomeSource.possibleBiomes()), b -> generationSettingsGetter.apply(b).features(), true)
          );
 +    }
 +
++    /// Neo: reset the features per step to let them recompute
 +    @org.jetbrains.annotations.ApiStatus.Internal
 +    public void refreshFeaturesPerStep() {
 +        // NeoFobric: the value is the platform's Lazy unless something replaced it - Fabric's biome API does,

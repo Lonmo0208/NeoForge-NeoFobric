@@ -1240,6 +1240,15 @@ public final class FabricBridgeHooks {
     private static volatile DeferredFabricWindow pendingFabricWindow;
 
     /**
+     * Owners of the bootstrap's tag-binding helper, most recent first: vanilla moved it from
+     * {@code BuiltInRegistries} into the new {@code BuiltinRegistryBuilder} in 26.4.
+     */
+    private static final String[] BIND_BOOTSTRAPPED_TAGS_OWNERS = {
+        "net.minecraft.core.registries.BuiltinRegistryBuilder",
+        "net.minecraft.core.registries.BuiltInRegistries"
+    };
+
+    /**
      * Closes the registry window once the second bootstrap is through. Injected at the tail of
      * {@code BuiltInRegistries.bootStrap()} (see the class tweaker), which Fabric API's registry sync
      * re-runs from its Minecraft-constructor mixin - the last registry-writing step of client startup.
@@ -1272,25 +1281,82 @@ public final class FabricBridgeHooks {
         return true;
     }
 
-    /** Binds the empty bootstrapped tags of every built-in registry, the step BuiltInRegistries.freeze does first. */
+    /**
+     * Stands in for the built-in registry bootstrap's own freeze call (see the bootstrap processor): it
+     * runs that call, unless {@link #shouldDeferBuiltInRegistriesFreeze} says a Fabric client window is
+     * going to close the registries later.
+     *
+     * <p>The call is replaced rather than guarded by a branch so the injected code keeps the stack shape
+     * of the call it replaces - since 26.4 the freeze is an instance call with its receiver on the stack.
+     *
+     * @param owner the object the replaced call was made on, or its {@link Class} for a static call
+     */
+    public static void freezeBuiltInRegistriesUnlessDeferred(Object owner) {
+        if (shouldDeferBuiltInRegistriesFreeze()) {
+            return;
+        }
+        try {
+            boolean staticCall = owner instanceof Class<?>;
+            var ownerType = staticCall ? (Class<?>) owner : owner.getClass();
+            var freeze = findMethod(ownerType, "freeze");
+            if (freeze == null) {
+                throw new NoSuchMethodException(ownerType.getName() + "#freeze()");
+            }
+            freeze.invoke(staticCall ? null : owner);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("[NeoFobric] Could not run the built-in registry freeze", e);
+        }
+    }
+
+    /**
+     * Binds the empty bootstrapped tags of every built-in registry - the first step of the bootstrap's
+     * own freeze, which is {@code BuiltinRegistryBuilder.freeze} since 26.4 and was
+     * {@code BuiltInRegistries.freeze} before. The helper is resolved by name on either owner and, when
+     * neither has it, replaced by the registry method both of them call.
+     */
     private static void bindBootstrappedTagsToEmpty() {
         try {
             var loader = Thread.currentThread().getContextClassLoader();
             var registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
             var rootRegistry = registries.getField("REGISTRY").get(null);
+            if (!(rootRegistry instanceof Iterable<?> values)) {
+                return;
+            }
             java.lang.reflect.Method bind = null;
-            for (var method : registries.getDeclaredMethods()) {
-                if ("bindBootstrappedTagsToEmpty".equals(method.getName()) && method.getParameterCount() == 1) {
-                    bind = method;
+            for (var ownerName : BIND_BOOTSTRAPPED_TAGS_OWNERS) {
+                Class<?> owner;
+                try {
+                    owner = Class.forName(ownerName, false, loader);
+                } catch (ClassNotFoundException notOnThisVersion) {
+                    continue;
+                }
+                for (var method : owner.getDeclaredMethods()) {
+                    if ("bindBootstrappedTagsToEmpty".equals(method.getName()) && method.getParameterCount() == 1
+                            && java.lang.reflect.Modifier.isStatic(method.getModifiers())) {
+                        bind = method;
+                        break;
+                    }
+                }
+                if (bind != null) {
                     break;
                 }
             }
-            if (bind == null || !(rootRegistry instanceof Iterable<?> values)) {
+            if (bind != null) {
+                bind.setAccessible(true);
+                for (var registry : values) {
+                    bind.invoke(null, registry);
+                }
                 return;
             }
-            bind.setAccessible(true);
+            var mappedRegistry = Class.forName("net.minecraft.core.MappedRegistry", false, loader);
+            var bindAllTags = findMethod(mappedRegistry, "bindAllTagsToEmpty");
+            if (bindAllTags == null) {
+                return;
+            }
             for (var registry : values) {
-                bind.invoke(null, registry);
+                if (mappedRegistry.isInstance(registry)) {
+                    bindAllTags.invoke(registry);
+                }
             }
         } catch (Throwable t) {
             org.slf4j.LoggerFactory.getLogger("NeoFobric").debug("[NeoFobric] Could not bind the bootstrapped tags before deferring the freeze", t);
@@ -1814,8 +1880,12 @@ public final class FabricBridgeHooks {
 
             var vanillaElement = java.lang.reflect.Proxy.newProxyInstance(modsLoader, new Class<?>[] { elementType },
                     (proxy, method, args) -> {
+                        // 26.3 and earlier hand the element the graphics and the tick delta; 26.4 moved the
+                        // delta to a separate update pass, and the element gets the graphics alone.
                         if (method.getName().equals("extractRenderState") && args != null && args.length == 2) {
                             vanilla.render(args[0], args[1]);
+                        } else if (method.getName().equals("extractRenderState") && args != null && args.length == 1) {
+                            vanilla.render(args[0], null);
                         }
                         return null;
                     });
@@ -1833,13 +1903,26 @@ public final class FabricBridgeHooks {
                 }
             }
 
-            var extractRenderState = root.getClass().getMethod("extractRenderState",
-                    Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, modsLoader),
-                    Class.forName("net.minecraft.client.DeltaTracker", false, modsLoader),
-                    elementType);
+            var graphicsType = Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, modsLoader);
+            java.lang.reflect.Method extractRenderState;
+            boolean takesDeltaTracker;
+            try {
+                extractRenderState = root.getClass().getMethod("extractRenderState", graphicsType,
+                        Class.forName("net.minecraft.client.DeltaTracker", false, modsLoader), elementType);
+                takesDeltaTracker = true;
+            } catch (NoSuchMethodException movedToAnUpdatePass) {
+                extractRenderState = root.getClass().getMethod("extractRenderState", graphicsType, elementType);
+                takesDeltaTracker = false;
+            }
+            final var rootExtract = extractRenderState;
+            final var withDeltaTracker = takesDeltaTracker;
             return (graphics, deltaTracker) -> {
                 try {
-                    extractRenderState.invoke(root, graphics, deltaTracker, vanillaElement);
+                    if (withDeltaTracker) {
+                        rootExtract.invoke(root, graphics, deltaTracker, vanillaElement);
+                    } else {
+                        rootExtract.invoke(root, graphics, vanillaElement);
+                    }
                 } catch (ReflectiveOperationException e) {
                     LOGGER.warn("[NeoFobric] Could not render Fabric's HUD elements for {}", fabricElementId, e);
                 }

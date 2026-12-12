@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java
 +++ b/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java
-@@ -65,8 +_,34 @@
+@@ -65,8 +_,38 @@
      }
  
      public static class Builder {
@@ -14,21 +14,25 @@
 +        // copy constructors, combine and hasAttribute) keep a parallel view of what went in.
 +        private final Map<Holder<Attribute>, AttributeInstance> entries = new java.util.HashMap<>();
          private boolean instanceFrozen;
++        /// Neo: holds the builder which were combined with this builder
 +        private final java.util.List<AttributeSupplier.Builder> others = new java.util.ArrayList<>();
 +
-+        public Builder() { }
++        public Builder() {}
 +
++        /// Neo: create a builder from an existing attribute supplier
 +        public Builder(AttributeSupplier attributeMap) {
 +            this.builder.putAll(attributeMap.instances);
 +            this.entries.putAll(attributeMap.instances);
 +        }
 +
++        /// Neo: combine this builder with the given one
 +        public void combine(Builder other) {
 +            this.builder.putAll(other.entries);
 +            this.entries.putAll(other.entries);
 +            others.add(other);
 +        }
 +
++        /// Neo: {@return whether this builder has the given attribute}
 +        public boolean hasAttribute(Holder<Attribute> attribute) {
 +            return this.entries.containsKey(attribute);
 +        }

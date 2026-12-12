@@ -37,6 +37,15 @@ import org.jetbrains.annotations.ApiStatus;
  */
 @ApiStatus.Internal
 public abstract class CommonModLoader {
+    // NeoFobric: ours alone since 26.4 - upstream dropped the flag together with the GameData class.
+    // ServerModLoader reads it to recognise a second server instance in one process (Fabric's client
+    // game tests start a dedicated server next to the running client), which must not load the mods again.
+    private static boolean registriesLoaded = false;
+
+    public static boolean areRegistriesLoaded() {
+        return registriesLoaded;
+    }
+
     protected static void beginServer(Runnable periodicTask, boolean datagen) {
         begin(periodicTask, RegistryManager.INSTANCE, datagen);
     }
@@ -66,20 +75,20 @@ public abstract class CommonModLoader {
         ModLoader.gatherAndInitializeMods(syncExecutor, constructionExecutor, periodicTask);
 
         ModLoader.runInitTask("Registry initialization", syncExecutor, periodicTask, () -> {
+            // NeoFobric: open the built-in registries before the NewRegistry events fire - that is
+            // postNewRegistryEvent's first step now. A Fabric mod's mixin can reach the built-in
+            // registries from inside those events - wover registers its structure type from a mixin on
+            // RegistryDataLoader's static initialiser, which the data pack registry event triggers - and
+            // Fabric never freezes them, so the upstream order (events, then unfreeze) turns that into a
+            // hard crash on a dedicated server: "Registry is already frozen (trying to add key
+            // ResourceKey[minecraft:worldgen/structure_type / wover:random_nbt_structure])".
             registryManager.postNewRegistryEvent();
             registryManager.validateRegistries();
-            registryManager.postRegisterEvents();
+            // NeoFobric: the register pass without its freeze, so the Fabric entrypoints below still find
+            // the registries open.
+            registryManager.postRegisterEvents(false);
             RegistryManager.runPostRegistrationTasks();
 
-            // NeoFobric: open the built-in registries before the NewRegistry events fire. A Fabric mod's
-            // mixin can reach the built-in registries from inside those events - wover registers its
-            // structure type from a mixin on RegistryDataLoader's static initialiser, which the data pack
-            // registry event triggers - and Fabric never freezes them, so the upstream order (events, then
-            // unfreeze) turns that into a hard crash on a dedicated server: "Registry is already frozen
-            // (trying to add key ResourceKey[minecraft:worldgen/structure_type / wover:random_nbt_structure])".
-            GameData.unfreezeData();
-            RegistryManager.postNewRegistryEvent();
-            GameData.postRegisterEvents();
             // NeoFobric: run the Fabric Loader entrypoints while the registries are still open, so
             // Fabric mods can register their content just like they do in a pure Fabric environment.
             // On a normal client run the whole Fabric side moves to the client window instead (the
@@ -93,13 +102,14 @@ public abstract class CommonModLoader {
                                 // NeoFobric: the Fabric entrypoints just ran inside the still-open window;
                                 // Architectury's listeners (only just registered on their shell mods' buses)
                                 // get their RegisterEvent pass here, before the freeze below closes it.
-                                GameData.postRegisterEventsForShellMods();
-                                GameData.freezeData();
+                                RegistryManager.postRegisterEventsForShellMods();
+                                registryManager.freezeRegistriesAndSnapshot();
                             },
                             net.neoforged.neoforge.common.CommonHooks::rebaseAttributesAfterFabricEntrypoints)) {
                 net.neoforged.fabricbridge.FabricBridgeHooks.runFabricEntrypoints();
                 // NeoFobric: the same late pass on the paths that run the entrypoints here (datagen and
-                // the dedicated server) - the registries are still open right up to freezeData below.
+                // the dedicated server) - the registries are still open right up to the freeze below.
+                RegistryManager.postRegisterEventsForShellMods();
                 // NeoFobric: Fabric's default attribute registry does not use NeoForge's
                 // EntityAttributeCreationEvent; it replaces the (immutable) vanilla default attribute map with a
                 // mutable copy - its mixin does that at the tail of DefaultAttributes' static initialiser - and
@@ -114,6 +124,8 @@ public abstract class CommonModLoader {
                 // NeoFobric: on a client the freeze is taken over with the entrypoints (deferFabricWindow)
                 // and runs once both entrypoint sets are through; datagen and the dedicated server freeze
                 // right here, as they always did.
+                registryManager.freezeRegistriesAndSnapshot();
+            }
             registriesLoaded = true;
         });
 

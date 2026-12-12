@@ -51,22 +51,4 @@ public class NewRegistryEvent extends Event implements IModBusEvent {
     public <T> void register(Registry<T> registry) {
         this.registries.add(registry);
     }
-
-    void fill() {
-        ((BaseMappedRegistry<?>) BuiltInRegistries.REGISTRY).unfreeze(true);
-        for (final var registry : this.registries) {
-            registerToRootRegistry(registry);
-        }
-        // Neo: the root registry stays open. Closing it again here only enforces "no new registries once
-        // this event is over", and that discipline is what blocks the other loader: Fabric mods create
-        // their registries on first use, from their entrypoints, which run after this event - Create
-        // registers a whole set of datapack registries that way. The contained registries are still closed
-        // by GameData.freezeData, so built-in content cannot be added either way.
-        // ((WritableRegistry<?>) BuiltInRegistries.REGISTRY).freeze();
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    private void registerToRootRegistry(Registry<?> registry) {
-        Identifier registryName = registry.key().identifier();
-        if (BuiltInRegistries.REGISTRY.containsKey(registryName))
-            throw new IllegalStateException("Attempted duplicate registration of registry " + registryName);
-        ((WritableRegistry) BuiltInRegistries.REGISTRY).register(registry.key(), registry, RegistrationInfo.BUILT_IN);
 }

@@ -1,12 +1,10 @@
 --- a/net/minecraft/network/protocol/common/custom/CustomPacketPayload.java
 +++ b/net/minecraft/network/protocol/common/custom/CustomPacketPayload.java
-@@ -25,19 +_,28 @@
-
-@@ -22,20 +_,53 @@
-     }
+@@ -25,19 +_,54 @@
  
      static <B extends FriendlyByteBuf> StreamCodec<B, CustomPacketPayload> codec(
-+        final CustomPacketPayload.FallbackProvider<B> fallback, List<CustomPacketPayload.TypeAndCodec<? super B, ?>> types, net.minecraft.network.ConnectionProtocol protocol, net.minecraft.network.protocol.PacketFlow packetFlow
+         CustomPacketPayload.FallbackProvider<B> fallback, List<CustomPacketPayload.TypeAndCodec<? super B, ?>> types
++        , net.minecraft.network.ConnectionProtocol protocol, net.minecraft.network.protocol.PacketFlow packetFlow
 +    ) {
 +        return codec(fallback, types, typeId -> net.neoforged.neoforge.network.registration.NetworkRegistry.getCodec(typeId, protocol, packetFlow));
 +    }
@@ -20,15 +18,15 @@
 +     * context-free lookup.
 +     */
 +    static <B extends FriendlyByteBuf> StreamCodec<B, CustomPacketPayload> codec(
-         CustomPacketPayload.FallbackProvider<B> fallback, List<CustomPacketPayload.TypeAndCodec<? super B, ?>> types
-     ) {
++        CustomPacketPayload.FallbackProvider<B> fallback, List<CustomPacketPayload.TypeAndCodec<? super B, ?>> types
++    ) {
 +        return codec(fallback, types, net.neoforged.neoforge.network.registration.NetworkRegistry.registeredCodecLookup(types));
 +    }
 +
 +    private static <B extends FriendlyByteBuf> StreamCodec<B, CustomPacketPayload> codec(
 +        final CustomPacketPayload.FallbackProvider<B> fallback, List<CustomPacketPayload.TypeAndCodec<? super B, ?>> types,
 +        java.util.function.Function<Identifier, StreamCodec<? super B, ? extends CustomPacketPayload>> registeredCodecs
-+    ) {
+     ) {
          final Map<Identifier, StreamCodec<? super B, ? extends CustomPacketPayload>> idToType = types.stream()
              .collect(Collectors.toUnmodifiableMap(t -> t.type().id(), CustomPacketPayload.TypeAndCodec::codec));
          return new StreamCodec<B, CustomPacketPayload>() {
@@ -51,18 +49,16 @@
 +                }
                  codec.encode(output, (T)payload);
 +                } catch (RuntimeException e) {
-+                    throw new RuntimeException("Failed encoding custom payload " + type.id() + ": " + e, e); // Make it easier to debug which mod payload failed to be encoded
++                    // Neo: Make it easier to debug which mod payload failed to be encoded
++                    throw new RuntimeException("Failed encoding custom payload " + type.id() + ": " + e, e);
 +                }
              }
  
              public void encode(B output, CustomPacketPayload value) {
-@@ -46,7 +_,12 @@
-
-@@ -44,9 +_,51 @@
+@@ -46,9 +_,38 @@
  
              public CustomPacketPayload decode(B input) {
                  Identifier identifier = input.readIdentifier();
--                return (CustomPacketPayload)this.findCodec(identifier).decode(input);
 +                try {
 +                    // NeoFobric: a channel a Fabric mod registered with Fabric's networking API has its codec
 +                    // in Fabric's own registry, and the mixin Fabric prepends to this method looks there - but
@@ -75,29 +71,26 @@
 +                            .letFabricDecode(identifier)) {
 +                        throw new FabricDecodeEverything(identifier);
 +                    }
-+                    return (CustomPacketPayload)this.findCodec(identifier).decode(input);
+                 return (CustomPacketPayload)this.findCodec(identifier).decode(input);
 +                } catch (FabricDecodeEverything forwarded) {
 +                    throw forwarded;
 +                } catch (RuntimeException e) {
-+                    throw new RuntimeException("Failed decoding custom payload " + identifier + ": " + e, e); // Make it easier to debug which mod payload failed to be decoded
++                    // Neo: Make it easier to debug which mod payload failed to be decoded
++                    throw new RuntimeException("Failed decoding custom payload " + identifier + ": " + e, e);
 +                }
              }
          };
-
 +    }
++
 +    /**
-+     * {@return the vanilla clientbound packet representation of this payload}
-+     */
-+    default net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket toVanillaClientbound() {
-+        return new net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket(this);
-+     * {@return the vanilla serverbound packet representation of this payload}
-+    default net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket toVanillaServerbound() {
-+        return new net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket(this);
 +     * NeoFobric: what the vanilla decode path throws for a channel Fabric registered, so that the decode
 +     * mixin Fabric prepends to that path gets the chance to decode it first. Only the type matters; the id
 +     * is carried so a stack trace names the channel.
++     */
 +    class FabricDecodeEverything extends RuntimeException {
 +        FabricDecodeEverything(Identifier id) {
 +            super("Forwarding " + id + " to Fabric's networking", null, false, false);
 +        }
      }
+ 
+     interface FallbackProvider<B extends FriendlyByteBuf> {

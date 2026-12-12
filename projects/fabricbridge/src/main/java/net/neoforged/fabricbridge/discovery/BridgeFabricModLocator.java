@@ -356,7 +356,14 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             // Matrix3x2fStack for braid's matrix stacks. Without this the mixin never applies (the
             // library sits on the system classpath, outside the transformation pipeline) and every
             // owo braid screen/HUD dies with a ClassCastException when it pushes a matrix.
-            "org/joml/Matrix3x2fStack.class"
+            "org/joml/Matrix3x2fStack.class",
+            // Brigadier, mixin-ed by Fabric API 26.4's command and entity-event modules: the command
+            // module adds the requirement validator to ArgumentBuilder (its CommandsMixin casts every
+            // literal the vanilla registry builds to that extension, so an untransformed brigadier
+            // dies on the very first command with a ClassCastException during Bootstrap), and the
+            // entity-event module hooks ContextChain. Brigadier is a plain classpath library, so
+            // without this its classes never reach the mixin pipeline.
+            "com/mojang/brigadier/builder/ArgumentBuilder.class"
     };
 
     @Override

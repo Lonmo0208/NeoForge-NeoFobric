@@ -5,9 +5,9 @@
 
 package net.neoforged.neoforge.event;
 
+import com.mojang.logging.LogUtils;
 import java.util.Optional;
 import java.util.function.Consumer;
-import com.mojang.logging.LogUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackLocationInfo;

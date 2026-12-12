@@ -1,11 +1,12 @@
 --- a/net/minecraft/world/entity/Leashable.java
 +++ b/net/minecraft/world/entity/Leashable.java
-@@ -188,7 +_,14 @@
+@@ -188,7 +_,15 @@
  
      static <E extends Entity & Leashable> float angularFriction(E entity) {
          if (entity.onGround()) {
 -            return entity.level().getBlockState(entity.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction() * 0.91F;
 +            var groundPos = entity.getBlockPosBelowThatAffectsMyMovement();
++            // Neo: use level-sensitive friction getter
 +            // NeoFobric: vanilla-shaped call first (a Fabric-side mixin replaces it), the platform's
 +            // context-aware answer only when the block overrides it - see Block#rawFriction.
 +            net.minecraft.world.level.block.state.BlockState groundState = entity.level().getBlockState(groundPos);

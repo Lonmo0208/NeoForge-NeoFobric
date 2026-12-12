@@ -537,10 +537,29 @@ public final class FabricTransferHooks {
         ITEMS.neoCapability = load("net.neoforged.neoforge.capabilities.Capabilities$Item").getField("BLOCK").get(null);
         FLUIDS.neoCapability = load("net.neoforged.neoforge.capabilities.Capabilities$Fluid").getField("BLOCK").get(null);
 
-        var bucketVolume = (int) load("net.neoforged.neoforge.fluids.FluidType").getField("BUCKET_VOLUME").get(null);
+        var bucketVolume = neoBucketVolume();
         var fabricBucket = (long) load("net.fabricmc.fabric.api.transfer.v1.fluid.FluidConstants")
                 .getField("BUCKET").get(null);
         FLUIDS.neoUnitsPerFabricUnit = fabricBucket / bucketVolume;
+    }
+
+    /**
+     * {@return how many NeoForge fluid units go into one bucket}
+     *
+     * <p>The constant moved with the fluid system: 26.4 dissolved the {@code FluidType} class and keeps
+     * the volume on {@code FluidInstance}. Both are read by name so the lookup keeps working on either
+     * tree, and a tree with neither still gets the value the platform has always used - it is a
+     * definition (a bucket is 1000 mB), not a tunable.
+     */
+    private static int neoBucketVolume() {
+        for (var owner : new String[] { "net.neoforged.neoforge.fluids.FluidInstance", "net.neoforged.neoforge.fluids.FluidType" }) {
+            try {
+                return load(owner).getField("BUCKET_VOLUME").getInt(null);
+            } catch (ReflectiveOperationException notOnThisVersion) {
+                // try the next owner
+            }
+        }
+        return 1000;
     }
 
     private static Object neoResourceOf(Kind kind, Object variant) throws Exception {

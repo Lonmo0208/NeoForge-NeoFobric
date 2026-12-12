@@ -1,8 +1,6 @@
 --- a/net/minecraft/client/gui/render/GuiRenderer.java
 +++ b/net/minecraft/client/gui/render/GuiRenderer.java
-@@ -87,7 +_,8 @@
-
-@@ -88,7 +_,13 @@
+@@ -87,7 +_,13 @@
      private final Projection guiProjection = new Projection();
      private final ProjectionMatrixBuffer guiProjectionMatrixBuffer = new ProjectionMatrixBuffer("gui");
      private final FeatureRenderDispatcher featureRenderDispatcher;
@@ -16,9 +14,7 @@
      private @Nullable GuiItemAtlas itemAtlas;
      private int cachedGuiScale;
      private final CubeMap cubeMap = new CubeMap(Identifier.withDefaultNamespace("textures/gui/title/background/panorama"));
-@@ -96,16 +_,10 @@
-
-@@ -97,16 +_,17 @@
+@@ -96,16 +_,17 @@
      private @Nullable TextureSetup previousTextureSetup = null;
      private StagedVertexBuffer.@Nullable Draw previousDraw;
  
@@ -60,13 +56,12 @@
              || this.scissorChanged(scissorArea, this.previousScissorArea)
              || !textureSetup.equals(this.previousTextureSetup)) {
              this.previousPipeline = pipeline;
-@@ -285,14 +_,34 @@
-
-@@ -292,14 +_,42 @@
+@@ -285,14 +_,45 @@
  
      private void preparePictureInPicture() {
          int guiScale = Minecraft.getInstance().gameRenderer.gameRenderState().windowRenderState.guiScale;
 -        this.renderState.forEachPictureInPicture(pictureInPictureState -> this.preparePictureInPictureState(pictureInPictureState, guiScale));
++        // Neo: allow multiple uses of a given PiP in a single frame, re-using render states from the previous frame where possible
 +        this.pictureInPictureRenderStatesScratch.clear();
 +        this.renderState.forEachPictureInPicture(state -> {
 +            if (this.preparePictureInPictureState(state, guiScale, true)) {
@@ -86,6 +81,8 @@
 -        if (renderer != null) {
 -            renderer.prepare(picturesInPictureState, this.renderState, this.featureRenderDispatcher, guiScale);
 -        }
++    /// Neo: allow multiple uses of a given PiP in a single frame, re-using render states from the previous frame where possible
++    /// {@return whether a PiP was found which accepted and re-used the given render state}
 +    private <T extends PictureInPictureRenderState> boolean preparePictureInPictureState(T picturesInPictureState, int guiScale, boolean firstPass) {
 +        var pool = (net.neoforged.neoforge.client.gui.PictureInPictureRendererPool<T>)this.pictureInPictureRendererPools.get(picturesInPictureState.getClass());
 +        if (pool != null) {
@@ -111,9 +108,7 @@
      }
  
      private void submitBlitFromItemAtlas(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView) {
-@@ -429,7 +_,7 @@
-
-@@ -427,6 +_,9 @@
+@@ -429,6 +_,9 @@
              this.itemAtlas = null;
          }
  

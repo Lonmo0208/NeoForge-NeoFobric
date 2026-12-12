@@ -39,6 +39,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRuleCategory;
 import net.minecraft.world.level.material.FluidState;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.loading.progress.StartupNotificationManager;
 import net.neoforged.neoforge.common.CommonHooks;
@@ -106,10 +108,9 @@ public class RegistryManager {
             // Let the creation through with a loud warning; the registry then works locally but
             // stays outside the sync snapshots, so its numerical ids are not synced to clients.
             LOGGER.warn(
-                REGISTRIES,
-                "Registry with name {} was instantiated after NewRegistryEvent was fired; it will work locally but is not part of registry sync. This usually comes from a Fabric-style lazily created registry.",
-                registry
-            );
+                    REGISTRIES,
+                    "Registry with name {} was instantiated after NewRegistryEvent was fired; it will work locally but is not part of registry sync. This usually comes from a Fabric-style lazily created registry.",
+                    registry);
             return;
         }
 
@@ -123,7 +124,12 @@ public class RegistryManager {
         for (Registry<?> registry : registries) {
             registerToRootRegistry(rootRegistry, registry);
         }
-        ((WritableRegistry<?>) rootRegistry).freeze();
+        // Neo: the root registry stays open. Closing it again here only enforces "no new registries once
+        // this event is over", and that discipline is what blocks the other loader: Fabric mods create
+        // their registries on first use, from their entrypoints, which run after this event - Create
+        // registers a whole set of datapack registries that way. The contained registries are still closed
+        // by freezeRegistries, so built-in content cannot be added either way.
+        // ((WritableRegistry<?>) rootRegistry).freeze();
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
@@ -142,6 +148,17 @@ public class RegistryManager {
 
     protected static void freezeRegistries(Registry<? extends Registry<?>> rootRegistry) {
         rootRegistry.stream().filter(r -> r instanceof MappedRegistry).forEach(r -> {
+            // NeoFobric: this freeze can be reached more than once. The bridge holds a Fabric registry
+            // window past NeoForge's own close point, and by the time that window closes the second
+            // bootstrap's BuiltInRegistries freeze - or Fabric's registry sync - may already have closed
+            // some registries. Re-binding their tags throws "Registry is already frozen" out of
+            // validateWrite *before* the snapshot below, which left the client with no frozen snapshot at
+            // all ("Cannot invoke Map.forEach(...) because snapshots is null" on the next disconnect).
+            // A registry that is closed already has nothing left to do here.
+            if (((MappedRegistry<?>) r).isFrozen()) {
+                return;
+            }
+
             // HolderSet.Named may be used for registry objects, vanilla binds these tags so freeze doesn't throw for unbound tags
             ((MappedRegistry<?>) r).bindAllTagsToEmpty();
             ((MappedRegistry<?>) r).freeze();
@@ -169,6 +186,10 @@ public class RegistryManager {
     }
 
     public void postNewRegistryEvent() {
+        // NeoFobric: open the built-in registries before the NewRegistry events fire. A Fabric mod's
+        // mixin can reach them from inside those events, and Fabric never freezes them, so meeting a
+        // closed registry there is a hard crash ("Registry is already frozen (trying to add key ...)").
+        unfreezeRegistries(BuiltInRegistries.REGISTRY);
         vanillaRegistryKeys = Set.copyOf(BuiltInRegistries.REGISTRY.keySet());
 
         NewRegistryEvent staticEvent = new NewRegistryEvent();
@@ -202,6 +223,16 @@ public class RegistryManager {
     }
 
     public void postRegisterEvents() {
+        postRegisterEvents(true);
+    }
+
+    /**
+     * NeoFobric: {@code freeze} false runs the register pass and leaves the registries open, for the
+     * loader sequence that runs the Fabric entrypoints inside the open window - see
+     * {@link net.neoforged.neoforge.internal.CommonModLoader#begin}. The freeze then comes from
+     * {@link #freezeRegistriesAndSnapshot()}.
+     */
+    public void postRegisterEvents(boolean freeze) {
         unfreezeRegistries(BuiltInRegistries.REGISTRY);
         for (Identifier registryName : getRegistrationOrder()) {
             try {
@@ -213,8 +244,58 @@ public class RegistryManager {
             }
         }
         CommonHooks.modifyAttributes();
+        if (freeze) {
+            freezeRegistriesAndSnapshot();
+        }
+    }
+
+    /**
+     * NeoFobric: closes the registries a {@link #postRegisterEvents(boolean)} pass left open and takes
+     * the frozen snapshot - the tail of the plain {@link #postRegisterEvents()}.
+     */
+    public void freezeRegistriesAndSnapshot() {
         freezeRegistries(BuiltInRegistries.REGISTRY);
         takeFrozenSnapshot();
+    }
+
+    /**
+     * NeoFobric: a second register pass for the shell FML mods the bridge creates for bridged Fabric mods
+     * ({@code neofobric.shellMods}). A Fabric mod's registrations arrive late - the Fabric entrypoints run
+     * inside the open registry window, after {@link #postRegisterEvents()} already posted the
+     * {@code RegisterEvent} on every mod's bus - and Architectury queues its {@code DeferredRegister}
+     * entries for exactly that event, so without this pass they are never registered at all (the entry
+     * stays quiet and, say, an enchantment effect type the world's data packs reference simply does not
+     * exist). Only the shell buses are posted to, and nothing but the bridge's listeners sits on those.
+     */
+    public static void postRegisterEventsForShellMods() {
+        String shells = System.getProperty("neofobric.shellMods");
+        if (shells == null || shells.isBlank()) {
+            BridgeLateRegistration.closeWindow();
+            return;
+        }
+
+        RuntimeException aggregate = new RuntimeException();
+        for (String modId : shells.split(",")) {
+            try {
+                // BridgeLateRegistration unfreezes each registry for the call: by the time this pass
+                // runs, the client has already frozen the registry state once, and a plain post dies
+                // with "Registry is already frozen" for every entry (an attachment type, say) that is
+                // not in a datapack registry.
+                ModList.get().getModContainerById(modId).map(ModContainer::getEventBus)
+                        .ifPresent(BridgeLateRegistration::postForBus);
+            } catch (Throwable t) {
+                aggregate.addSuppressed(t);
+            }
+        }
+        if (aggregate.getSuppressed().length > 0) {
+            LOGGER.error("Failed to register some bridged Fabric entries, see suppressed exceptions for details",
+                    aggregate);
+        } else {
+            LOGGER.info("[NeoFobric] Register events re-posted for the bridged mods: {}", shells);
+        }
+        // Listeners that arrive later - a bridged mod reaching a platform library's registry manager
+        // from gameplay - are replayed by BridgeLateRegistration, see the bus the bridge gives shells.
+        BridgeLateRegistration.closeWindow();
     }
 
     public static void runPostRegistrationTasks() {
@@ -327,14 +408,6 @@ public class RegistryManager {
         }
 
         snapshot.getAliases().forEach(registry::addAlias);
-        // NeoFobric: a Fabric mod declares ID syncing through Fabric's RegistryAttribute.SYNCED, which
-        // the platform never sees. Honour it here so Fabric's id-based payloads (attachment sync and
-        // registry-entry codecs) stay encodable instead of failing with "Cannot use ID syncing for
-        // non-synced built-in registry" and dropping the connection - both sides run the same Fabric
-        // mods, so their ids match the way they do on Fabric.
-        if (net.neoforged.fabricbridge.FabricBridgeHooks.isFabricRegistrySynced(registry.key())) {
-            return false;
-        }
 
         forgeRegistry.freeze();
     }
@@ -428,7 +501,12 @@ public class RegistryManager {
     @SuppressWarnings({ "unchecked", "rawtypes" })
     public static void assertIsSyncedBuiltInRegistry(ResourceKey<? extends Registry<?>> registryKey) {
         Registry<?> value = BuiltInRegistries.REGISTRY.getValue((ResourceKey) registryKey);
-        if (value != null && !value.doesSync()) {
+        // NeoFobric: a Fabric mod declares ID syncing through Fabric's RegistryAttribute.SYNCED, which
+        // the platform never sees. Honour it here so Fabric's id-based payloads (attachment sync and
+        // registry-entry codecs) stay encodable instead of failing with "Cannot use ID syncing for
+        // non-synced built-in registry" and dropping the connection - both sides run the same Fabric
+        // mods, so their ids match the way they do on Fabric.
+        if (value != null && !value.doesSync() && !net.neoforged.fabricbridge.FabricBridgeHooks.isFabricRegistrySynced(value.key())) {
             throw new CodecException("Cannot use ID syncing for non-synced built-in registry: " + registryKey.identifier());
         }
     }

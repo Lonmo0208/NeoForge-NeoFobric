@@ -1,35 +1,35 @@
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -509,18 +_,24 @@
-
-@@ -507,18 +_,21 @@
  
                  if (fail && level.noCollision(vehicle, oldAABB) || this.isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ)) {
                      vehicle.absSnapTo(oldX, oldY, oldZ, targetYRot, targetXRot);
-+                    resyncPlayerWithVehicle(vehicle); // Neo - Resync player position on vehicle moving
++                    // Neo: resync player position on vehicle moving
++                    this.resyncPlayerWithVehicle(vehicle);
                      this.send(ClientboundMoveVehiclePacket.fromEntity(vehicle));
                      vehicle.removeLatestMovementRecording();
                      return;
                  }
  
                  vehicle.absSnapTo(targetX, targetY, targetZ, targetYRot, targetXRot);
-+                resyncPlayerWithVehicle(vehicle); // Neo - Resync player position on vehicle moving
++                // Neo: resync player position on vehicle moving
++                this.resyncPlayerWithVehicle(vehicle);
                  this.player.level().getChunkSource().move(this.player);
                  Vec3 clientDeltaMovement = new Vec3(vehicle.getX() - oldX, vehicle.getY() - oldY, vehicle.getZ() - oldZ);
                  this.handlePlayerKnownMovement(clientDeltaMovement);
                  vehicle.setOnGroundWithMovement(packet.onGround(), clientDeltaMovement);
                  vehicle.updateFallDistanceAndCheckFallDamageForClientControlledEntity(clientDeltaMovement, packet.onGround());
                  this.player.checkMovementStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z);
-+                this.player.checkRidingStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z); // Neo: check riding stats too as vanilla checks them in rideTick based on the assumption that Entity#rideTick will move the entity, which we break
++                // Neo: check riding stats too as vanilla checks them in rideTick based on the assumption that Entity#rideTick will move the entity, which we break
++                this.player.checkRidingStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z);
                  this.clientVehicleIsFloating = oyDist >= -0.03125
                      && !vehicleRestsOnSomething
                      && !this.server.allowFlight()
 @@ -542,6 +_,24 @@
-
-@@ -540,6 +_,23 @@
          }
      }
  
++    /// Neo: resync the player with the given vehicle
 +    private void resyncPlayerWithVehicle(Entity vehicle) {
 +        Vec3 oldPos = this.player.position();
 +        float yRot = this.player.getYRot();
@@ -50,20 +50,19 @@
      private boolean noBlocksAround(Entity entity) {
          AABB box = entity.getBoundingBox().inflate(0.0625).expandTowards(0.0, -0.55, 0.0);
          return entity.level().findBlocksIn(box).filterState(BlockBehaviour.BlockStateBase::isAir).allMatched();
-@@ -718,7 +_,8 @@
-
-@@ -716,7 +_,13 @@
+@@ -718,7 +_,14 @@
              if (level.isLoaded(pos)) {
                  BlockState blockState = level.getBlockState(pos);
                  boolean includeData = this.player.hasInfiniteMaterials() && packet.includeData();
 -                ItemStack itemStack = blockState.getCloneItemStack(level, pos, includeData);
++                // Neo: add player context
 +                // NeoFobric: Fabric's PlayerPickItemEvents.BLOCK used to wrap the three-argument
 +                // getCloneItemStack; the platform calls the four-argument form, so the event is offered from
 +                // here instead of from an injection. The listener sees the packet's own flag, as Fabric passes
 +                // it (the platform's copy is already narrowed by the player's infinite-materials mode).
 +                ItemStack itemStack = (ItemStack) net.neoforged.fabricbridge.FabricBridgeHooks.fireFabricPickItemFromBlock(
 +                        this.player, pos, blockState, packet.includeData(),
-+                        blockState.getCloneItemStack(pos, level, includeData, player));
++                        blockState.getCloneItemStack(pos, level, includeData, this.player));
                  if (!itemStack.isEmpty()) {
                      if (includeData) {
                          addBlockDataToItem(blockState, level, pos, itemStack);
@@ -72,22 +71,21 @@
                          && !this.player.isSpectator()
                          && !this.server.allowFlight()
 -                        && !this.player.getAbilities().mayfly
-+                        && !this.player.mayFly()
++                        && !this.player.mayFly() // Neo: check creative flight attribute
                          && !this.player.hasEffect(MobEffects.LEVITATION)
                          && !isFallFlying
                          && !isAutoSpinAttack
 @@ -1354,9 +_,12 @@
                      break;
-
-@@ -1355,9 +_,10 @@
-                     }
                  case SWAP_ITEM_WITH_OFFHAND:
                      if (!this.player.isSpectator()) {
 -                        ItemStack swap = this.player.getItemInHand(InteractionHand.OFF_HAND);
 -                        this.player.setItemInHand(InteractionHand.OFF_HAND, this.player.getItemInHand(InteractionHand.MAIN_HAND));
 -                        this.player.setItemInHand(InteractionHand.MAIN_HAND, swap);
 +                        var event = net.neoforged.neoforge.common.CommonHooks.onLivingSwapHandItems(this.player);
-+                        if (event.isCanceled()) return;
++                        if (event.isCanceled()) {
++                            return;
++                        }
 +                        this.player.setItemInHand(InteractionHand.OFF_HAND, event.getItemSwappedToOffHand());
 +                        this.player.setItemInHand(InteractionHand.MAIN_HAND, event.getItemSwappedToMainHand());
                          this.player.stopUsingItem();
@@ -98,8 +96,8 @@
      public void handleSetCarriedItem(ServerboundSetCarriedItemPacket packet) {
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
 +
-+        if (this.player.getInventory().getSelectedSlot() != packet.getSlot()) {
-+            if (net.neoforged.neoforge.event.EventHooks.onSwitchHotbarSlotPre(this.player, this.player.getInventory().getSelectedSlot(), packet.getSlot())) return;
++        if (net.neoforged.neoforge.event.EventHooks.onSwitchHotbarSlotPre(this.player, this.player.getInventory().getSelectedSlot(), packet.getSlot())) {
++            return;
 +        }
 +
          if (packet.getSlot() >= 0 && packet.getSlot() < Inventory.getSelectionSize()) {
@@ -119,25 +117,25 @@
              LOGGER.warn("{} tried to set an invalid carried item", this.player.getPlainTextName());
          }
 @@ -1579,8 +_,12 @@
-
-@@ -1575,8 +_,9 @@
                  }
  
                  CompletableFuture<FilteredText> filteredFuture = this.filterTextPacket(signedMessage.signedContent());
 -                Component decorated = this.server.getChatDecorator().decorate(this.player, signedMessage.decoratedContent());
 +                Component decorated = net.neoforged.neoforge.common.CommonHooks.getServerChatSubmittedDecorator().decorate(this.player, signedMessage.decoratedContent());
                  this.chatMessageChain.append(filteredFuture, filtered -> {
-+                    if (decorated == null) return; // Forge: ServerChatEvent was canceled if this is null.
++                    if (decorated == null) {
++                        // Neo: ServerChatEvent was canceled if this is null.
++                        return;
++                    }
                      PlayerChatMessage filteredMessage = signedMessage.withUnsignedContent(decorated).filter(filtered.mask());
                      this.broadcastChatMessage(filteredMessage);
                  });
 @@ -2143,14 +_,17 @@
-
-@@ -2140,14 +_,16 @@
      @Override
      public void handlePlayerAbilities(ServerboundPlayerAbilitiesPacket packet) {
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
 -        this.player.getAbilities().flying = packet.isFlying() && this.player.getAbilities().mayfly;
++        // Neo: check creative flight attribute
 +        this.player.getAbilities().flying = packet.isFlying() && this.player.mayFly();
      }
  
@@ -152,12 +150,11 @@
              this.server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_HAT, this.player));
          }
 @@ -2227,7 +_,8 @@
-
-@@ -2224,7 +_,7 @@
          this.connection
              .setupInboundProtocol(
                  ConfigurationProtocols.SERVERBOUND,
 -                new ServerConfigurationPacketListenerImpl(this.server, this.connection, this.createCookie(this.player.clientInformation()))
++                // Neo: retain connection type over protocol changes
 +                new ServerConfigurationPacketListenerImpl(this.server, this.connection, this.createCookie(this.player.clientInformation(), this.connectionType))
              );
      }

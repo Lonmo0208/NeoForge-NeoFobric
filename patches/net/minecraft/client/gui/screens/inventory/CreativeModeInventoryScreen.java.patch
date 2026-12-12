@@ -24,11 +24,55 @@
                      linesToDisplay.add(i++, tab.getDisplayName().copy().withStyle(ChatFormatting.BLUE));
                  }
              }
-@@ -144,6 +_,7 @@
+@@ -144,6 +_,51 @@
              return Tooltip.createForItem(originalLines, item);
          }
      };
 +    private final net.neoforged.neoforge.client.gui.CreativeModeTabPageManager pages = new net.neoforged.neoforge.client.gui.CreativeModeTabPageManager(this, this::rebuildWidgets);
++
++    /// NeoFobric: the page API Fabric's creative-tab module is routed onto. Its screen interface
++    /// (`FabricCreativeModeInventoryScreen`) is attached to this screen by the loader bridge, and the
++    /// default bodies of its methods call these - so a Fabric mod sees and switches exactly the pages
++    /// the screen shows. Each one answers from the page manager, none keeps state of its own.
++    public boolean switchToCreativeTabPage(int page) {
++        return this.pages.switchToPage(page);
++    }
++
++    public int getCreativeTabPageIndex() {
++        return this.pages.getCurrentPageIndex();
++    }
++
++    public int getCreativeTabPageCount() {
++        return this.pages.getPageCount();
++    }
++
++    public List<CreativeModeTab> getCreativeTabPageTabs(int page) {
++        return this.pages.getTabsOnPage(page);
++    }
++
++    public int getCreativeTabPageOf(CreativeModeTab tab) {
++        return this.pages.getPageOf(tab);
++    }
++
++    public boolean hasAdditionalCreativeTabPages() {
++        return this.pages.hasMultiplePages();
++    }
++
++    public static CreativeModeTab getSelectedCreativeTab() {
++        return selectedTab;
++    }
++
++    /// Selects the tab when it is on the page being shown; a tab on another page is left alone, the way
++    /// Fabric's own implementation does - switching pages is the caller's separate decision. A default tab
++    /// (one every page carries) always takes it.
++    public boolean selectCreativeTab(CreativeModeTab tab) {
++        int page = this.pages.getPageOf(tab);
++        if (page >= 0 && page != this.pages.getCurrentPageIndex()) {
++            return false;
++        }
++        this.selectTab(tab);
++        return true;
++    }
  
      public CreativeModeInventoryScreen(LocalPlayer player, FeatureFlagSet enabledFeatures, boolean displayOperatorCreativeTab) {
          super(new CreativeModeInventoryScreen.ItemPickerMenu(player), player.getInventory(), TITLE, 195, 136);

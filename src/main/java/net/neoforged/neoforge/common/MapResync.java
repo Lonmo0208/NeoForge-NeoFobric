@@ -32,7 +32,7 @@ public final class MapResync {
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("NeoForge/MapResync");
 
     /** Attempts after login/dimension change, in ticks: 10s, 30s and 60s. */
-    private static final int[] DELAY_TICKS = {200, 600, 1200};
+    private static final int[] DELAY_TICKS = { 200, 600, 1200 };
 
     private static final Map<ServerPlayer, ArrayDeque<Integer>> PENDING = new IdentityHashMap<>();
     private static int ticks;

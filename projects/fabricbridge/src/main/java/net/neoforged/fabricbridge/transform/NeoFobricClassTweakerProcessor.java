@@ -646,6 +646,13 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         map.put("net/minecraft/server/packs/metadata/pack/PackMetadataSection", new java.util.TreeSet<>(Set.of("codecForPackType", "<init>")));
         map.put("net/minecraft/server/packs/repository/FolderRepositorySource", new java.util.TreeSet<>(Set.of("packSource")));
         map.put("net/minecraft/server/packs/repository/PackRepository", new java.util.TreeSet<>(Set.of("sources")));
+        // 26.4 moved the built-in registry bootstrap into BuiltinRegistryBuilder, and Fabric's registry
+        // sync calls straight into it from its redirect handler: createContents() on the first bootstrap,
+        // freeze() and validate(Registry) on the deferred second one. Vanilla keeps all three private
+        // (Fabric's own access widener opens them on a real Fabric install), so without the widening the
+        // very first bootstrap dies with an IllegalAccessError out of BuiltInRegistriesMixin.
+        map.put("net/minecraft/core/registries/BuiltinRegistryBuilder",
+                new java.util.TreeSet<>(Set.of("createContents", "freeze", "validate")));
         return map;
     }
 

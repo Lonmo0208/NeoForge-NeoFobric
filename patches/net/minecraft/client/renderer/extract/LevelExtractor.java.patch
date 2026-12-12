@@ -1,8 +1,6 @@
 --- a/net/minecraft/client/renderer/extract/LevelExtractor.java
 +++ b/net/minecraft/client/renderer/extract/LevelExtractor.java
 @@ -177,11 +_,13 @@
-
-@@ -173,11 +_,12 @@
                          section.sectionMesh.get() != CompiledSectionMesh.UNCOMPILED
                              || this.sectionUpdateTracker.hasAllNeighbors(this.level, section.getSectionNode())
                      )) {
@@ -11,8 +9,8 @@
                          .sectionUpdateRenderStates
                          .add(
                              new SectionUpdateRenderState(
--                                section.getSectionNode(), dirtyState.isDirtyFromPlayer(), cache.createRegion(this.level, section.getSectionNode())
-+                                section.getSectionNode(), dirtyState.isDirtyFromPlayer(), cache.createRegion(this.level, section.getSectionNode()), additionalRenderers
+                                 section.getSectionNode(), dirtyState.isDirtyFromPlayer(), cache.createRegion(this.level, section.getSectionNode())
++                                , additionalRenderers
                              )
                          );
                      dirtyState.setNotDirty();
@@ -35,7 +33,7 @@
              if (this.isEntityVisible(entity, frustum, camX, camY, camZ, entityPartialTicks, chunkFadeDuration)
                  && (entity != camera.entity() || camera.isDetached() || camera.entity() instanceof LivingEntity && ((LivingEntity)camera.entity()).isSleeping())
 -                && (!(entity instanceof LocalPlayer) || camera.entity() == entity)) {
-+                && (!(entity instanceof LocalPlayer) || camera.entity() == entity || (entity == minecraft.player && !minecraft.player.isSpectator()))) { // Neo: render local player entity when it is not the camera entity
++                && (!(entity instanceof LocalPlayer) || camera.entity() == entity || (entity == this.minecraft.player && !this.minecraft.player.isSpectator()))) { // Neo: render local player entity when it is not the camera entity
                  if (entity.tickCount == 0) {
                      entity.xOld = entity.getX();
                      entity.yOld = entity.getY();
@@ -48,34 +46,31 @@
          double camX = cameraPos.x();
          double camY = cameraPos.y();
 @@ -333,7 +_,8 @@
-
-@@ -329,7 +_,7 @@
  
                      BlockEntityRenderState state = this.levelRenderer
                          .blockEntityRenderDispatcher()
 -                        .tryExtractRenderState(blockEntity, deltaPartialTick, breakProgress, false);
++                        // Neo: frustum-cull blockentity renderers
 +                        .tryExtractRenderState(blockEntity, deltaPartialTick, breakProgress, false, cullFrustum);
                      if (state != null) {
                          levelRenderState.blockEntityRenderStates.add(state);
                      }
 @@ -350,7 +_,8 @@
-
-@@ -346,7 +_,7 @@
              } else {
                  BlockEntityRenderState state = this.levelRenderer
                      .blockEntityRenderDispatcher()
 -                    .tryExtractRenderState(blockEntity, deltaPartialTick, null, true);
++                    // Neo: frustum-cull blockentity renderers
 +                    .tryExtractRenderState(blockEntity, deltaPartialTick, null, true, cullFrustum);
                  if (state != null) {
                      levelRenderState.blockEntityRenderStates.add(state);
                  }
-@@ -385,9 +_,14 @@
-
-@@ -381,19 +_,29 @@
+@@ -385,9 +_,20 @@
                  BlockState state = this.level.getBlockState(pos);
                  if (!state.isAir() && this.level.getWorldBorder().isWithinBounds(pos)) {
                      BlockStateModel blockStateModel = this.minecraft.getModelManager().getBlockStateModelSet().get(state);
 -                    boolean isBlockTranslucent = blockStateModel.hasMaterialFlag(1);
++                    // Neo: query level-aware material flag getter
 +                    // NeoFobric: the renderer API's models decide their material flags from the level, position,
 +                    // state and a seeded random source; this call site uses the platform's four-argument form, so
 +                    // the bridge asks the Fabric side first and keeps the platform answer as the fallback.
@@ -93,12 +88,10 @@
                      if (SharedConstants.DEBUG_SHAPES) {
                          VoxelShape collisionShape = state.getCollisionShape(this.level, pos, context);
 @@ -395,9 +_,10 @@
-
-                         VoxelShape occlusionShape = state.getOcclusionShape();
                          VoxelShape interactionShape = state.getInteractionShape(this.level, pos);
                          levelRenderState.blockOutlineRenderState = new BlockOutlineRenderState(
--                            pos, isBlockTranslucent, highContrast, shape, collisionShape, occlusionShape, interactionShape
-+                            pos, isBlockTranslucent, highContrast, shape, collisionShape, occlusionShape, interactionShape, event.getCustomRenderers()
+                             pos, isBlockTranslucent, highContrast, shape, collisionShape, occlusionShape, interactionShape
++                            , event.getCustomRenderers()
                          );
                      } else {
 -                        levelRenderState.blockOutlineRenderState = new BlockOutlineRenderState(pos, isBlockTranslucent, highContrast, shape);
@@ -113,7 +106,7 @@
 -                    BlockState viewBlockingState = getViewBlockingState(player, camera.getCullFrustum());
 -                    if (viewBlockingState != null) {
 +                    var stateAndPos = getViewBlockingStateAndPos(player, camera.getCullFrustum());
-+                    if (stateAndPos != null && !net.neoforged.neoforge.client.ClientHooks.extractBlockScreenEffect(player, state,stateAndPos.getRight(), stateAndPos.getLeft(), camera, worldPartialTicks, playerPartialTick)) {
++                    if (stateAndPos != null && !net.neoforged.neoforge.client.ClientHooks.extractBlockScreenEffect(player, state, stateAndPos.getRight(), stateAndPos.getLeft(), camera, worldPartialTicks, playerPartialTick)) {
 +                        BlockState viewBlockingState = stateAndPos.getLeft();
                          TextureAtlasSprite sprite = this.minecraft.getModelManager().getBlockStateModelSet().getParticleMaterial(viewBlockingState).sprite();
                          state.blockOverlay = new PlayerRenderState.BlockOverlay(
@@ -168,13 +161,12 @@
              } else {
                  return Continuation.CONTINUE;
 @@ -609,6 +_,14 @@
-
-@@ -605,6 +_,13 @@
          }
  
          return rendered;
 +    }
 +
++    /// Neo: iterates over all block entities in visible chunk sections and all "global" block entities in loaded chunks
 +    public void iterateVisibleBlockEntities(java.util.function.Consumer<BlockEntity> blockEntityConsumer) {
 +        for (var chunkInfo : this.levelRenderer.visibleSections()) {
 +            chunkInfo.getSectionMesh().getRenderableBlockEntities().forEach(blockEntityConsumer);
