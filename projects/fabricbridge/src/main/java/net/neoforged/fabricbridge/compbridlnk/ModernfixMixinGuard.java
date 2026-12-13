@@ -51,9 +51,17 @@ public final class ModernfixMixinGuard {
                 return;
             }
             var configFile = FMLPaths.CONFIGDIR.get().resolve("modernfix-mixins.properties");
-            List<String> lines = Files.exists(configFile)
-                    ? Files.readAllLines(configFile, StandardCharsets.UTF_8)
-                    : List.of();
+            if (!Files.exists(configFile)) {
+                // Writing a file here would be worse than useless: modernfix 5.27 treats the options
+                // file as complete - a key it expects but does not find makes its early config NPE
+                // ("Cannot invoke Option.asBoolean() ... Map.get(Object) is null" from
+                // checkBlockstateCacheRebuilds). Left absent, modernfix writes its own full defaults on
+                // the next boot, and this guard disables the option on the boot after that.
+                LOGGER.info("[NeoFobric] modernfix has no options file yet - letting it write its defaults;"
+                        + " the attribute supplier dedup mixin stays as modernfix ships it for this boot");
+                return;
+            }
+            List<String> lines = Files.readAllLines(configFile, StandardCharsets.UTF_8);
             var linesOut = new ArrayList<>(lines);
             var active = false;
             for (int i = 0; i < linesOut.size(); i++) {
