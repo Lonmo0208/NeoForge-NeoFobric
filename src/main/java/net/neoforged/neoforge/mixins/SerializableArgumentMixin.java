@@ -41,8 +41,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * recoverable: a bool is the singleton, the numeric types carry min/max, and string types carry one of the
  * three quoting modes. This mixin maps them onto those equivalents before the cast gives up, so the tree can
  * be encoded and the client parses the node exactly like it did before 26.4. The node on the server keeps the
- * mod's original type, so command execution is unchanged. Custom argument types with no serializable
- * equivalent still fail at this gate - they cannot be expressed in the packet.
+ * mod's original type, so command execution is unchanged. Any other argument type cannot be expressed in the
+ * packet at all; those travel as greedy strings, since a single unknown type would otherwise fail the whole
+ * command tree and disconnect every joining player (see the fallback below).
  *
  * <p>Fabric's command API validates every {@code Commands.argument} call through this same method, so the
  * mapping also lets Fabric mods use the legacy types.
@@ -85,7 +86,15 @@ public interface SerializableArgumentMixin {
                 case GREEDY_PHRASE -> neofobric$wrap(StringArgument.Greedy.INSTANCE);
             };
         }
-        return null;
+        // Anything else - a mod's own ArgumentType, which has no serializable equivalent here - still
+        // cannot be encoded as itself. Failing the cast takes the whole command tree down: the packet is
+        // built for every command at once, so one unknown type disconnects every player that joins, with
+        // nothing but "network protocol error" on the client (fzzy_config's ValidScopesArgumentType did
+        // exactly that). The node travels as a greedy string instead: the server keeps the mod's type and
+        // parses and executes with it, while the client gets a permissive stand-in - its local parse of
+        // that node matches anything, and the suggestions the server computes for it degrade to none.
+        net.neoforged.neoforge.common.CommandArgumentCompat.noteSerializedAsGreedyString(argument);
+        return neofobric$wrap(StringArgument.Greedy.INSTANCE);
     }
 
     /// Rebuilds the min/max pair the way the 26.4 argument classes encode it: an omitted bound means
