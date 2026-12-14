@@ -84,6 +84,24 @@ public final class MixinConflictFilter {
             "BlockStateModelUnbakedMixin");
 
     /**
+     * Mixin classes that are dropped for one specific mod only, keyed by mod id.
+     *
+     * <p>These are mixins written against the <em>vanilla</em> shape of a class this platform has
+     * deliberately rewritten. The automatic conflict detection cannot see them - the mixin binds, and
+     * only fails later, at run time - so they are named here, one mod at a time.
+     *
+     * <p>{@code supermartijn642corelib}'s {@code GuiRendererMixin} casts the entries of the
+     * picture-in-picture renderer list to {@code PictureInPictureRenderer}. NeoForge 26.4 replaced that
+     * list with {@code PictureInPictureRendererRegistration} entries backed by a renderer pool, so the
+     * cast throws {@code ClassCastException: ...Registration cannot be cast to ...PictureInPictureRenderer}
+     * inside the {@code GuiRenderer} constructor and the client never starts. Dropping the mixin costs
+     * the library's GUI picture-in-picture tweak and nothing else; the game's own PIP rendering is
+     * untouched.
+     */
+    private static final java.util.Map<String, java.util.Set<String>> SKIPPED_MIXINS_BY_MOD = java.util.Map.of(
+            "supermartijn642corelib", java.util.Set.of("GuiRendererMixin"));
+
+    /**
      * {@return whether {@code mixinClass} names exactly the class {@code simpleName}}
      *
      * <p>Mixin entries in a config are relative to its {@code package} and may be nested
@@ -195,6 +213,15 @@ public final class MixinConflictFilter {
                     // enough that a substring test also catches longer siblings, and silently
                     // dropping e.g. RegistryFriendlyByteBufMixin alongside FriendlyByteBufMixin
                     // costs working functionality.
+                    var modSkips = SKIPPED_MIXINS_BY_MOD.get(modId);
+                    if (!Boolean.getBoolean("neofobric.registerAllMixinConfigs")
+                            && !Boolean.getBoolean("neofobric.noDefaultMixinSkips")
+                            && modSkips != null && modSkips.stream().anyMatch(skipped -> isSameMixinClass(mixinClass, skipped))) {
+                        LOGGER.warn("[NeoFobric] Skipping mixin class {} from {} - it is written against a vanilla shape"
+                                + " this tree rewrote", mixinClass, modId);
+                        removals.add(mixinClass);
+                        continue;
+                    }
                     if (!Boolean.getBoolean("neofobric.registerAllMixinConfigs")
                             && !Boolean.getBoolean("neofobric.noDefaultMixinSkips")
                             && DEFAULT_SKIPPED_MIXIN_CLASSES.stream().anyMatch(skipped -> isSameMixinClass(mixinClass, skipped))) {
