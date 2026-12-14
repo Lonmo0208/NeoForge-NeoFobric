@@ -184,6 +184,25 @@ public final class MixinJarPatcher {
             Map.of(
                     "(Lnet/minecraft/core/RegistryAccess;)",
                     "(Lnet/minecraft/core/RegistryAccess;Lnet/neoforged/neoforge/network/connection/ConnectionType;)"),
+            // CreativeCore carries its own copy of the same redirect: it swaps the outbound buffer factory
+            // for its CreativeByteBuf (a RegistryFriendlyByteBuf that remembers the connection) so its own
+            // packets survive the configuration-to-play protocol switch. The one-argument decorator call it
+            // anchors on went away with the same NeoForge overload, and the mixin is required: the injector
+            // found 0/1 targets, aborted ServerConfigurationPacketListenerImpl, and every login died with
+            // "Internal Exception: MixinTransformerError" - the client dropped the connection so early that
+            // neither it nor the server logged a reason. The handler's missing parameter is appended by
+            // {@link #widenRedirectHandlers}.
+            "team/creative/creativecore/mixin/ServerConfigurationPacketListenerImplMixin",
+            Map.of(
+                    "(Lnet/minecraft/core/RegistryAccess;)",
+                    "(Lnet/minecraft/core/RegistryAccess;Lnet/neoforged/neoforge/network/connection/ConnectionType;)"),
+            // The client half of the same redirect pair - both the incoming and the outgoing protocol
+            // binding inside ClientConfigurationPacketListenerImpl are anchored, and both became
+            // two-argument decorator calls as well.
+            "team/creative/creativecore/mixin/ClientConfigurationPacketListenerImplMixin",
+            Map.of(
+                    "(Lnet/minecraft/core/RegistryAccess;)",
+                    "(Lnet/minecraft/core/RegistryAccess;Lnet/neoforged/neoforge/network/connection/ConnectionType;)"),
             // fabric-gametest-api-v1 starts its server-side game tests from a HEAD injection into
             // RegistryDataLoader's four-argument load(...): it records there whether the load carries the test
             // registries, and its freeze-time hook then registers the tests into them. NeoForge moved the
@@ -5089,6 +5108,130 @@ public final class MixinJarPatcher {
     }
 
     /**
+     * Widens a {@code @Redirect} handler whose call target a scoped realignment moved to a wider overload.
+     *
+     * <p>sponge-mixin accepts a redirect handler that declares a prefix of the redirected call's arguments
+     * and leaves the rest (and the host method's own parameters) off, which is how CreativeCore's
+     * configuration-finished redirect is written: it takes the {@code RegistryAccess} the one-argument
+     * {@code RegistryFriendlyByteBuf#decorator} received. Once the annotation is realigned to NeoForge's
+     * two-argument overload ({@link #SCOPED_ANNOTATION_TARGET_REALIGNMENTS}), the handler no longer declares
+     * a prefix of the call, and the injector rejects it with "has an invalid signature" - under
+     * {@code require = 1} that aborts the class, and every login died with a
+     * {@code MixinTransformerError} on {@code ServerConfigurationPacketListenerImpl}.
+     *
+     * <p>The missing trailing arguments are appended here. That is safe only when the body never read them,
+     * so the pass fires just for handlers that declare no local variables past their parameters; any other
+     * shape is left alone. Only static callees are handled - an instance call hands the receiver to the
+     * handler as its first parameter, a layout this repair does not need yet and should not guess.
+     */
+    private static byte[] widenRedirectHandlers(byte[] classBytes, String entryName,
+            java.util.function.Function<String, byte[]> targetBytecode) {
+        ClassNode node;
+        try {
+            node = new ClassNode();
+            new ClassReader(classBytes).accept(node, 0);
+        } catch (Throwable t) {
+            return null;
+        }
+        var changed = false;
+        var resolvedOwners = new java.util.HashMap<String, ClassNode>();
+        for (var handler : node.methods) {
+            var redirect = findAnnotation(handler, "Lorg/spongepowered/asm/mixin/injection/Redirect;");
+            if (redirect == null) {
+                continue;
+            }
+            var at = singleInvokeAt(redirect);
+            if (at == null) {
+                continue;
+            }
+            var target = readStringValue(at, "target");
+            if (target == null) {
+                continue;
+            }
+            var callee = parseCallTarget(target);
+            if (callee == null || callee.name().equals("<init>")) {
+                continue;
+            }
+            ClassNode ownerNode;
+            if (resolvedOwners.containsKey(callee.owner())) {
+                ownerNode = resolvedOwners.get(callee.owner());
+            } else {
+                ClassNode resolved = null;
+                var ownerBytes = targetBytecode.apply(callee.owner());
+                if (ownerBytes != null) {
+                    try {
+                        resolved = new ClassNode();
+                        new ClassReader(ownerBytes).accept(resolved, 0);
+                    } catch (Throwable t) {
+                        // Treated as unresolvable below.
+                    }
+                }
+                resolvedOwners.put(callee.owner(), resolved);
+                ownerNode = resolved;
+            }
+            if (ownerNode == null) {
+                continue;
+            }
+            MethodNode wrapped = null;
+            for (var candidate : ownerNode.methods) {
+                if (candidate.name.equals(callee.name()) && candidate.desc.equals(callee.desc())) {
+                    wrapped = candidate;
+                    break;
+                }
+            }
+            if (wrapped == null || (wrapped.access & Opcodes.ACC_STATIC) == 0) {
+                continue;
+            }
+            var callArgs = Type.getArgumentTypes(callee.desc());
+            var handlerArgs = Type.getArgumentTypes(handler.desc);
+            if (handlerArgs.length >= callArgs.length) {
+                continue;
+            }
+            var prefixMatches = true;
+            for (var i = 0; i < handlerArgs.length; i++) {
+                if (!handlerArgs[i].equals(callArgs[i])) {
+                    prefixMatches = false;
+                    break;
+                }
+            }
+            if (!prefixMatches) {
+                continue;
+            }
+            var isStatic = (handler.access & Opcodes.ACC_STATIC) != 0;
+            var paramSlots = isStatic ? 0 : 1;
+            for (var arg : handlerArgs) {
+                paramSlots += arg.getSize();
+            }
+            if (handler.maxLocals != paramSlots) {
+                // The body keeps locals past its parameters; appended parameters would renumber them.
+                continue;
+            }
+            var missing = new Type[callArgs.length - handlerArgs.length];
+            System.arraycopy(callArgs, handlerArgs.length, missing, 0, missing.length);
+            var addedSlots = 0;
+            for (var missingType : missing) {
+                addedSlots += missingType.getSize();
+            }
+            var newArgs = new Type[callArgs.length];
+            System.arraycopy(handlerArgs, 0, newArgs, 0, handlerArgs.length);
+            System.arraycopy(missing, 0, newArgs, handlerArgs.length, missing.length);
+            handler.desc = Type.getMethodDescriptor(Type.getReturnType(handler.desc), newArgs);
+            handler.signature = null;
+            handler.maxLocals += addedSlots;
+            padParameterAnnotations(handler);
+            LOGGER.info("[NeoFobric] Widened @Redirect handler {}#{} for {}.{}{}", node.name.replace('/', '.'),
+                    handler.name, ownerNode.name.replace('/', '.'), wrapped.name, wrapped.desc);
+            changed = true;
+        }
+        if (!changed) {
+            return null;
+        }
+        var writer = frameWriter();
+        node.accept(writer);
+        return writer.toByteArray();
+    }
+
+    /**
      * Grows the {@code new Object[n]{...}} a {@code @WrapOperation} handler builds for
      * {@code Operation.call} by the appended parameters. The array is built right before the call, in the
      * straight-line shape javac emits for it.
@@ -7370,6 +7513,10 @@ public final class MixinJarPatcher {
                 var wrapsWidened = widenWrapOperationHandlers(source, entry.getName(), resolver);
                 if (wrapsWidened != null) {
                     source = wrapsWidened;
+                }
+                var redirectsWidened = widenRedirectHandlers(source, entry.getName(), resolver);
+                if (redirectsWidened != null) {
+                    source = redirectsWidened;
                 }
                 // Off by default; the method itself carries the reasoning.
                 var trimmed = neutralizeProvidedAccessors(source, entry.getName(), resolver);
