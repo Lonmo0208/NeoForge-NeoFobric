@@ -372,8 +372,19 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         }
         var mutableFields = rules.mutableFields().get(node.name);
         if (mutableFields != null) {
+            // Fields declared in an interface are implicitly public static final, and the JVM refuses a
+            // class file that says otherwise ("ClassFormatError: Illegal field modifiers in class
+            // ...: 0x9" - public static without final). Fabric's own access-widener applier leaves the
+            // final flag on interface fields alone for that reason, so a mod's "mutable" rule for one
+            // (farmersdelight's recipe types, among others) must not be honoured here either.
+            var interfaceNode = (node.access & Opcodes.ACC_INTERFACE) != 0 && (node.access & Opcodes.ACC_ANNOTATION) == 0;
             for (var field : node.fields) {
                 if ((field.access & Opcodes.ACC_FINAL) != 0 && mutableFields.contains(field.name + field.desc)) {
+                    if (interfaceNode) {
+                        LOGGER.debug("[NeoFobric] Leaving {}.{} final - the class is an interface and the JVM"
+                                + " requires its fields to be final", node.name.replace('/', '.'), field.name);
+                        continue;
+                    }
                     field.access &= ~Opcodes.ACC_FINAL;
                     changed = true;
                 }
