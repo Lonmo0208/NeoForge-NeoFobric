@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.core.registries.BuiltInClientRegistries;
+import net.minecraft.client.core.registries.ClientRegistries;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
@@ -90,10 +91,16 @@ public final class ClientRegistryManager extends RegistryManager {
     /// NeoFobric: the client registries close with the root ones - the deferred window closes both, so a
     /// Fabric mod registering a client registry from its entrypoints finds them open, and they are frozen
     /// exactly once the window ends.
+    ///
+    /// <p>The particle-provider registry is the one exception: Fabric's particle API registers its
+    /// providers while {@code ParticleResources} builds its provider lookup - inside the client
+    /// constructor, after this window - and Fabric never freezes that registry, so writing there is
+    /// legal on a Fabric install. It stays open.
     @Override
     public void freezeRegistriesAndSnapshot() {
         super.freezeRegistriesAndSnapshot();
-        RegistryManager.freezeRegistries(BuiltInClientRegistries.REGISTRY);
+        RegistryManager.freezeRegistries(BuiltInClientRegistries.REGISTRY,
+                java.util.Set.of(ClientRegistries.PARTICLE_PROVIDER.identifier()));
     }
 
     @Override

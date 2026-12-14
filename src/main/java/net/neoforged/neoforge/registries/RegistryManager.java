@@ -147,7 +147,22 @@ public class RegistryManager {
     }
 
     protected static void freezeRegistries(Registry<? extends Registry<?>> rootRegistry) {
+        freezeRegistries(rootRegistry, java.util.Set.of());
+    }
+
+    /**
+     * NeoFobric: as {@link #freezeRegistries(Registry)}, but leaves the registries named in {@code skip}
+     * open. A loader bridge runs Fabric mods, and Fabric's own registry API never freezes the registries
+     * its mods write to - the client particle-provider registry is written while {@code ParticleResources}
+     * builds its provider lookup inside the client constructor, after this platform's client registry
+     * window has closed. Freezing it anyway turned that write into
+     * "Registry is already frozen (trying to add key ...:particle_provider / ...)".
+     */
+    protected static void freezeRegistries(Registry<? extends Registry<?>> rootRegistry, java.util.Set<Identifier> skip) {
         rootRegistry.stream().filter(r -> r instanceof MappedRegistry).forEach(r -> {
+            if (skip.contains(r.key().identifier())) {
+                return;
+            }
             // NeoFobric: this freeze can be reached more than once. The bridge holds a Fabric registry
             // window past NeoForge's own close point, and by the time that window closes the second
             // bootstrap's BuiltInRegistries freeze - or Fabric's registry sync - may already have closed
