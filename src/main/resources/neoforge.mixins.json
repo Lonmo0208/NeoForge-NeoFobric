@@ -4,7 +4,8 @@
   "mixins": [
     "BlockEntityTypeAccessor",
     "MappedRegistryAccessor",
-    "SerializableArgumentMixin"
+    "SerializableArgumentMixin",
+    "CustomSuggestionMixin"
   ],
   "client": [],
   "injectors": {
