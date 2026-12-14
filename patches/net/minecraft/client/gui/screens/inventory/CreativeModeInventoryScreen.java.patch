@@ -195,25 +195,33 @@
              this.refreshSearchResults();
          } else {
              this.menu.items.addAll(displayList);
-@@ -448,7 +_,8 @@
-         if (this.ignoreTextInput) {
-             return false;
-         } else {
+@@ -448,7 +_,12 @@
+        if (this.ignoreTextInput) {
+            return false;
+        } else {
 -            return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : super.charTyped(event);
-+            // Neo: add support for search bars in "standard" creative tabs
++            // NeoFobric: the creative-tab search box is a text field on every creative screen, so a
++            // focused EditBox takes the characters even when the selected tab itself has no search bar.
++            if (this.getFocused() instanceof EditBox) {
++                return super.charTyped(event);
++            }
 +            return !selectedTab.hasSearchBar() ? false : super.charTyped(event);
-         }
-     }
+        }
+    }
  
-@@ -457,7 +_,8 @@
-         if (this.ignoreTextInput) {
-             return false;
-         } else {
+@@ -457,7 +_,12 @@
+        if (this.ignoreTextInput) {
+            return false;
+        } else {
 -            return selectedTab.getType() != CreativeModeTab.Type.SEARCH ? false : super.preeditUpdated(event);
-+            // Neo: add support for search bars in "standard" creative tabs
++            // NeoFobric: same reasoning as charTyped - a focused text box keeps taking the
++            // composition events, whatever tab is selected.
++            if (this.getFocused() instanceof EditBox) {
++                return super.preeditUpdated(event);
++            }
 +            return !selectedTab.hasSearchBar() ? false : super.preeditUpdated(event);
-         }
-     }
+        }
+    }
  
 @@ -468,7 +_,8 @@
              return true;
