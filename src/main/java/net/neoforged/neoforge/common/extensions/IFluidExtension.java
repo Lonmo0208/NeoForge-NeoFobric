@@ -69,6 +69,13 @@ public interface IFluidExtension {
     /// @param entity the entity in the fluid
     /// @return `true` if the entity can drown in the fluid, `false` otherwise
     default boolean canDrownIn(LivingEntity entity) {
+        // NeoFobric: a fluid carrying Fabric's fluid extension answers with the Fabric property
+        // (water tag or canDrownIn(), false for custom fluids by default) instead of NeoForge's
+        // always-drown default for custom fluids.
+        Boolean fabricAnswer = net.neoforged.fabricbridge.FabricBridgeHooks.fabricFluidCanDrownIn(self(), entity);
+        if (fabricAnswer != null) {
+            return fabricAnswer;
+        }
         return getExtendedProperties().canDrown();
     }
 

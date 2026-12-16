@@ -17,6 +17,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
+import net.neoforged.fabricbridge.FabricBridgeHooks;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.common.CreativeModeTabRegistry;
 import org.jetbrains.annotations.ApiStatus;
@@ -43,8 +44,19 @@ public final class CreativeModeTabPageManager {
     public CreativeModeTabPageManager(CreativeModeInventoryScreen owner, Runnable rebuildWidgets) {
         this.owner = owner;
         this.rebuildWidgets = rebuildWidgets;
-        this.buttonDecrement = Button.builder(ClientHooks.getPageButtonComponent(true), this::decrementPage).size(NAV_BTN_SIZE, NAV_BTN_SIZE).build();
-        this.buttonIncrement = Button.builder(ClientHooks.getPageButtonComponent(false), this::incrementPage).size(NAV_BTN_SIZE, NAV_BTN_SIZE).build();
+        Button decrement = Button.builder(ClientHooks.getPageButtonComponent(true), this::decrementPage).size(NAV_BTN_SIZE, NAV_BTN_SIZE).build();
+        Button increment = Button.builder(ClientHooks.getPageButtonComponent(false), this::incrementPage).size(NAV_BTN_SIZE, NAV_BTN_SIZE).build();
+        // NeoFobric: when Fabric's creative-tab module is present, use its page arrows. They drive
+        // the same page manager through the bridged FabricCreativeModeInventoryScreen interface, and
+        // Fabric-facing code (including Fabric's client gametest) recognizes the button class.
+        Object[] fabricButtons = FabricBridgeHooks.createFabricCreativePageButtons(owner, 0, 0, 0, 0);
+        if (fabricButtons != null && fabricButtons.length == 2
+                && fabricButtons[0] instanceof Button previous && fabricButtons[1] instanceof Button next) {
+            decrement = previous;
+            increment = next;
+        }
+        this.buttonDecrement = decrement;
+        this.buttonIncrement = increment;
     }
 
     public void update(CreativeModeTab selectedTab, boolean initial) {
@@ -123,10 +135,24 @@ public final class CreativeModeTabPageManager {
     }
 
     public List<CreativeModeTab> getTabsOnPage(int page) {
-        return page >= 0 && page < pages.size() ? List.copyOf(pages.get(page)) : List.of();
+        if (page < 0 || page >= pages.size()) {
+            return List.of();
+        }
+        // NeoFobric: the default tabs (hotbar, search, op blocks, inventory) are shown on every
+        // page by getCurrentTabs, so Fabric's page API must report them on every page as well.
+        List<CreativeModeTab> tabs = new ArrayList<>(pages.get(page));
+        for (CreativeModeTab tab : CreativeModeTabRegistry.getDefaultTabs()) {
+            if (tab.shouldDisplay() && !tabs.contains(tab)) {
+                tabs.add(tab);
+            }
+        }
+        return List.copyOf(tabs);
     }
 
     public int getPageOf(CreativeModeTab tab) {
+        if (CreativeModeTabRegistry.getDefaultTabs().contains(tab)) {
+            return currentPageIdx;
+        }
         for (int i = 0; i < pages.size(); i++) {
             if (pages.get(i).contains(tab)) {
                 return i;

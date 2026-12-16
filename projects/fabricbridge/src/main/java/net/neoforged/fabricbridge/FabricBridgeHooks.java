@@ -30,6 +30,126 @@ public final class FabricBridgeHooks {
     /** The Fabric window NeoForge handed over, held until the game instance exists. */
     private static volatile DeferredFabricWindow deferredFabricWindow;
 
+    /** Cached Fabric {@code FabricFluid#canEntityDrownInFluid} lookup; null once resolved as absent. */
+    private static volatile boolean fabricFluidDrowningResolved;
+    private static volatile java.lang.reflect.Method fabricFluidCanDrownIn;
+
+    /** Cached Fabric creative-tab page button constructor and enum values; null once resolved as absent. */
+    private static volatile boolean fabricCreativeButtonsResolved;
+    private static volatile java.lang.reflect.Constructor<?> fabricCreativeButtonCtor;
+    private static volatile Object fabricCreativePreviousType;
+    private static volatile Object fabricCreativeNextType;
+
+    /**
+     * Creates Fabric's creative-tab page arrow buttons for {@code screen}, or returns {@code null}
+     * when Fabric's creative-tab module is absent and the platform should keep its own buttons.
+     *
+     * <p>NeoFobric routes Fabric's creative-tab page API onto the platform's page manager and does not
+     * register Fabric's client creative-screen mixin, which would install a second, disagreeing page
+     * model. Fabric-facing code (and Fabric's own client gametest) still recognizes Fabric's
+     * {@code CreativeModeTabButton} instances, and those buttons drive the page API through the
+     * bridged interface defaults, so the platform uses them for its page arrows whenever available.
+     */
+    public static Object[] createFabricCreativePageButtons(Object screen, int previousX, int previousY, int nextX, int nextY) {
+        try {
+            if (!fabricCreativeButtonsResolved) {
+                synchronized (FabricBridgeHooks.class) {
+                    if (!fabricCreativeButtonsResolved) {
+                        try {
+                            var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
+                                    .getTargetClassLoader();
+                            var buttonClass = Class.forName(
+                                    "net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$CreativeModeTabButton",
+                                    false, loader);
+                            var typeClass = Class.forName(
+                                    "net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$Type",
+                                    false, loader);
+                            @SuppressWarnings({"unchecked", "rawtypes"})
+                            var previous = Enum.valueOf((Class) typeClass, "PREVIOUS");
+                            @SuppressWarnings({"unchecked", "rawtypes"})
+                            var next = Enum.valueOf((Class) typeClass, "NEXT");
+                            for (var candidate : buttonClass.getConstructors()) {
+                                var parameters = candidate.getParameterTypes();
+                                if (parameters.length == 4 && parameters[0] == int.class
+                                        && parameters[1] == int.class && parameters[2] == typeClass
+                                        && parameters[3].isInstance(screen)) {
+                                    fabricCreativeButtonCtor = candidate;
+                                    break;
+                                }
+                            }
+                            if (fabricCreativeButtonCtor != null) {
+                                fabricCreativePreviousType = previous;
+                                fabricCreativeNextType = next;
+                            }
+                        } catch (ClassNotFoundException | LinkageError | RuntimeException absent) {
+                            fabricCreativeButtonCtor = null;
+                        }
+                        fabricCreativeButtonsResolved = true;
+                    }
+                }
+            }
+            var constructor = fabricCreativeButtonCtor;
+            if (constructor == null) {
+                return null;
+            }
+            return new Object[] {
+                    constructor.newInstance(previousX, previousY, fabricCreativePreviousType, screen),
+                    constructor.newInstance(nextX, nextY, fabricCreativeNextType, screen)
+            };
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LOGGER.debug("[NeoFobric] Could not create Fabric's creative-tab page buttons", e);
+            return null;
+        }
+    }
+
+    /**
+     * Asks Fabric's fluid API whether {@code entity} can drown in {@code fluid}. Returns null when
+     * Fabric API's block module is absent or the fluid does not carry its extension interface, so the
+     * caller keeps the platform's own answer.
+     *
+     * <p>Fabric keeps its drowning switch on {@code Fluid.Properties} ({@code canDrownIn()}, false by
+     * default and true on water), while NeoForge's own extended properties default to drowning in any
+     * custom fluid. Without this hand-off a Fabric fluid that deliberately did not opt into drowning
+     * hurts submerged entities through the platform's breathing hook.
+     */
+    public static Boolean fabricFluidCanDrownIn(Object fluid, Object entity) {
+        try {
+            if (!fabricFluidDrowningResolved) {
+                synchronized (FabricBridgeHooks.class) {
+                    if (!fabricFluidDrowningResolved) {
+                        try {
+                            ClassLoader loader = fluid.getClass().getClassLoader();
+                            if (loader == null) {
+                                loader = FabricBridgeHooks.class.getClassLoader();
+                            }
+                            Class<?> fabricFluid = Class.forName(
+                                    "net.fabricmc.fabric.api.block.v1.fluid.FabricFluid", false, loader);
+                            for (java.lang.reflect.Method candidate : fabricFluid.getMethods()) {
+                                if (candidate.getName().equals("canEntityDrownInFluid")
+                                        && candidate.getParameterCount() == 1) {
+                                    fabricFluidCanDrownIn = candidate;
+                                    break;
+                                }
+                            }
+                        } catch (ClassNotFoundException | RuntimeException absent) {
+                            fabricFluidCanDrownIn = null;
+                        }
+                        fabricFluidDrowningResolved = true;
+                    }
+                }
+            }
+            java.lang.reflect.Method method = fabricFluidCanDrownIn;
+            if (method == null || !method.getDeclaringClass().isInstance(fluid)) {
+                return null;
+            }
+            Object result = method.invoke(fluid, entity);
+            return result instanceof Boolean answer ? answer : null;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOGGER.debug("[NeoFobric] Could not ask Fabric's fluid API whether {} drowns entities", fluid, e);
+            return null;
+        }
+    }
+
     /**
      * The callbacks of a Fabric window handed over by NeoForge: the attribute pass that runs directly
      * behind the Fabric entrypoints, and the registry freeze the entrypoints need kept back.

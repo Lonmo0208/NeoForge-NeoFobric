@@ -1,11 +1,14 @@
 --- a/net/minecraft/world/level/block/LiquidBlock.java
 +++ b/net/minecraft/world/level/block/LiquidBlock.java
-@@ -130,7 +_,7 @@
+@@ -130,7 +_,10 @@
  
      @Override
      protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
 -        if (this.shouldSpreadLiquid(level, pos, state)) {
-+        if (!net.neoforged.neoforge.fluids.FluidInteractionRegistry.canInteract(level, pos)) {
++        // NeoFobric: keep vanilla's own condition on the flow a placement triggers, next to NeoForge's.
++        // shouldSpreadLiquid is where Fabric's flow events see placement-driven flow, so with the call
++        // gone a fluid Fabric asked to stop spreading flows into the air next to it.
++        if (this.shouldSpreadLiquid(level, pos, state) && !net.neoforged.neoforge.fluids.FluidInteractionRegistry.canInteract(level, pos)) {
              level.scheduleTick(pos, state.getFluidState().getType(), this.fluid.getTickDelay(level));
          }
  
