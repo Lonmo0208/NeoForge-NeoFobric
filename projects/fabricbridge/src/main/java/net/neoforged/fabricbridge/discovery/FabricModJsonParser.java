@@ -129,6 +129,70 @@ public final class FabricModJsonParser {
     }
 
     /**
+     * {@return whether the metadata declares at least one non-empty entrypoint}
+     *
+     * <p>Used to tell a Fabric build that accidentally carries a neoforge.mods.toml (its entrypoints
+     * would never run under FML) from a resources-only or mixin-only jar, which FML loads fine and
+     * whose resources NeoForge-side mods may expect to see in FML's mod list.
+     */
+    public static boolean parseDeclaresEntrypoints(byte[] content) {
+        try (var reader = new JsonReader(new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8))) {
+            reader.setLenient(true);
+            boolean found = false;
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if ("entrypoints".equals(reader.nextName()) && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        reader.nextName();
+                        if (consumeNonEmpty(reader)) {
+                            found = true;
+                        }
+                    }
+                    reader.endObject();
+                } else {
+                    reader.skipValue();
+                }
+            }
+            reader.endObject();
+            return found;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean consumeNonEmpty(JsonReader reader) throws IOException {
+        return switch (reader.peek()) {
+            case BEGIN_ARRAY -> {
+                reader.beginArray();
+                boolean any = false;
+                while (reader.hasNext()) {
+                    any = true;
+                    reader.skipValue();
+                }
+                reader.endArray();
+                yield any;
+            }
+            case BEGIN_OBJECT -> {
+                reader.beginObject();
+                boolean any = false;
+                while (reader.hasNext()) {
+                    reader.nextName();
+                    any = true;
+                    reader.skipValue();
+                }
+                reader.endObject();
+                yield any;
+            }
+            case STRING -> !reader.nextString().isEmpty();
+            default -> {
+                reader.skipValue();
+                yield false;
+            }
+        };
+    }
+
+    /**
      * The {@code depends} object: its member names are the mod ids, its values are version predicates
      * the bridge does not need here - fabric-loader enforces them itself.
      */

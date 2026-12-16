@@ -123,6 +123,11 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     continue;
                 }
                 try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
+                    // A Fabric build carrying a dead neoforge.mods.toml is claimed by the bridge
+                    // (examineJar), so its [[mixins]] configs are registered on the Fabric side.
+                    if (isFabricOnlyHybrid(zip)) {
+                        continue;
+                    }
                     collectDeclaredMixinConfigs(zip, configs);
                     // JarJar's metadata names the files it loads, and they can live outside
                     // META-INF/jarjar/ (spell_power keeps its tiny-config build under META-INF/jars/).
@@ -293,9 +298,17 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             for (var jarPath : (Iterable<Path>) jars::iterator) {
                 if (Files.isRegularFile(jarPath)
                         && jarPath.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-                    for (var mod : readForgeModsDotToml(jarPath)) {
-                        if (!mod[0].isEmpty()) {
-                            ids.add(normalizeModId(mod[0]));
+                    boolean fabricOnlyHybrid;
+                    try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
+                        fabricOnlyHybrid = isFabricOnlyHybrid(zip);
+                    } catch (IOException | RuntimeException e) {
+                        fabricOnlyHybrid = false;
+                    }
+                    if (!fabricOnlyHybrid) {
+                        for (var mod : readForgeModsDotToml(jarPath)) {
+                            if (!mod[0].isEmpty()) {
+                                ids.add(normalizeModId(mod[0]));
+                            }
                         }
                     }
                     // FML's JarJar loads the nested NeoForge modules declared in this jar as mods of
@@ -988,31 +1001,43 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 LOGGER.warn("[NeoFobric] {} ships an unfinished neoforge.mods.toml (its version is a build"
                         + " placeholder) - loading its Fabric build instead of aborting the launch", path.getFileName());
             } else if (fmlToml != null && (bundledBy.isEmpty() || metadata == null)) {
-                LOGGER.info("[NeoFobric] Leaving {} to FML - it declares META-INF/neoforge.mods.toml",
-                        path.getFileName());
-                FabricJarRegistry.markForeignModPath(path);
-                noteFmlSidePackages(path);
-                // A multi-loader jar can bundle Fabric mods of its own (Distant Horizons ships the Fabric API
-                // modules its code compiles against). FML's JarJar does not load a nested jar that only has a
-                // fabric.mod.json, so those modules were never on the Fabric side either - and the parent's
-                // own references to them died with NoClassDefFoundError. Take them into the composite the same
-                // way a Fabric parent's nested jars are taken.
-                if (metadata != null) {
-                    var foreignInfo = FabricModJsonParser.parse(metadata);
-                    if (foreignInfo != null) {
-                        pruneNestedCache(foreignInfo);
-                        for (var nestedJar : foreignInfo.nestedJarPaths()) {
-                            try {
-                                var extracted = extractNestedJar(path, foreignInfo, nestedJar);
-                                examineJar(extracted, fabricJars, depth + 1, foreignInfo.modId());
-                            } catch (Exception e) {
-                                LOGGER.error("[NeoFobric] Failed to process the nested jar {} of {}",
-                                        nestedJar, path.getFileName(), e);
+                // A Fabric build occasionally ships a neoforge.mods.toml template without any class the
+                // FML side could start (no @Mod annotation): FML then registers the mod and applies its
+                // mixins, but no initializer ever runs, so static configuration stays null. When there is
+                // a fabric.mod.json next to it, the Fabric build is the one that actually works.
+                boolean fmlStartsWithNothing = metadata != null && bundledBy.isEmpty()
+                        && !declaresFmlModEntrypoint(jar)
+                        && FabricModJsonParser.parseDeclaresEntrypoints(metadata);
+                if (fmlStartsWithNothing) {
+                    LOGGER.warn("[NeoFobric] {} declares META-INF/neoforge.mods.toml but has no @Mod class -"
+                            + " its FML side would never start, loading its Fabric build instead", path.getFileName());
+                } else {
+                    LOGGER.info("[NeoFobric] Leaving {} to FML - it declares META-INF/neoforge.mods.toml",
+                            path.getFileName());
+                    FabricJarRegistry.markForeignModPath(path);
+                    noteFmlSidePackages(path);
+                    // A multi-loader jar can bundle Fabric mods of its own (Distant Horizons ships the Fabric API
+                    // modules its code compiles against). FML's JarJar does not load a nested jar that only has a
+                    // fabric.mod.json, so those modules were never on the Fabric side either - and the parent's
+                    // own references to them died with NoClassDefFoundError. Take them into the composite the same
+                    // way a Fabric parent's nested jars are taken.
+                    if (metadata != null) {
+                        var foreignInfo = FabricModJsonParser.parse(metadata);
+                        if (foreignInfo != null) {
+                            pruneNestedCache(foreignInfo);
+                            for (var nestedJar : foreignInfo.nestedJarPaths()) {
+                                try {
+                                    var extracted = extractNestedJar(path, foreignInfo, nestedJar);
+                                    examineJar(extracted, fabricJars, depth + 1, foreignInfo.modId());
+                                } catch (Exception e) {
+                                    LOGGER.error("[NeoFobric] Failed to process the nested jar {} of {}",
+                                            nestedJar, path.getFileName(), e);
+                                }
                             }
                         }
                     }
+                    return;
                 }
-                return;
             }
             // Below NeoForge sits Fabric. A Fabric build that also ships a stray legacy mods.toml is still a
             // Fabric mod - Create: Ultimate Factory's carries one with modLoader="javafml" and
@@ -1782,6 +1807,11 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             for (var jarPath : (Iterable<Path>) jars::iterator) {
                 var fileName = jarPath.getFileName().toString();
                 if (!Files.isRegularFile(jarPath) || !fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+                    continue;
+                }
+                if (fabricJars.containsKey(jarPath)) {
+                    // Already claimed by the bridge as a Fabric mod (including Fabric builds that carry a
+                    // dead neoforge.mods.toml): FML never sees this file, so it must not get an FML copy.
                     continue;
                 }
                 if (sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
@@ -2937,6 +2967,75 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         while (matcher.find()) {
             if (matcher.group(1).contains("${")) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@return whether any class in the jar carries NeoForge's {@code @Mod} annotation}
+     *
+     * <p>FML's javafml only instantiates a mod when it finds a class annotated with
+     * {@code net.neoforged.fml.common.Mod}. A fabric.mod.json build whose neoforge.mods.toml is just a
+     * packaging leftover has none, so FML would apply its mixins while never running its initializer.
+     */
+    private static boolean declaresFmlModEntrypoint(JarContents jar) {
+        var found = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            jar.visitContent((relativePath, resource) -> {
+                if (found.get() || !relativePath.endsWith(".class") || relativePath.startsWith("META-INF/")) {
+                    return;
+                }
+                try {
+                    byte[] bytes = jar.readFile(relativePath);
+                    if (bytes != null && new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                            .contains("Lnet/neoforged/fml/common/Mod;")) {
+                        found.set(true);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception e) {
+            return false;
+        }
+        return found.get();
+    }
+
+    /** {@return whether the jar is a Fabric build whose neoforge.mods.toml cannot start anything} */
+    private static boolean isFabricOnlyHybrid(java.util.zip.ZipFile zip) {
+        if (zip.getEntry("META-INF/neoforge.mods.toml") == null) {
+            return false;
+        }
+        var fabricMetadata = zip.getEntry(FabricJarRegistry.FABRIC_MOD_JSON);
+        if (fabricMetadata == null) {
+            return false;
+        }
+        byte[] metadata;
+        try {
+            metadata = readEntry(zip, fabricMetadata);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return FabricModJsonParser.parseDeclaresEntrypoints(metadata) && !declaresFmlModEntrypoint(zip);
+    }
+
+    private static boolean declaresFmlModEntrypoint(java.util.zip.ZipFile zip) {
+        var entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            var entry = entries.nextElement();
+            if (entry.isDirectory()) {
+                continue;
+            }
+            var name = entry.getName();
+            if (!name.endsWith(".class") || name.startsWith("META-INF/")) {
+                continue;
+            }
+            try (var in = zip.getInputStream(entry)) {
+                if (new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1)
+                        .contains("Lnet/neoforged/fml/common/Mod;")) {
+                    return true;
+                }
+            } catch (IOException ignored) {
             }
         }
         return false;
