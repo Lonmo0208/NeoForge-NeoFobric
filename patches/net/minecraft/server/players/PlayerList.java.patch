@@ -1,14 +1,5 @@
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
-@@ -129,6 +_,8 @@
-     private int viewDistance;
-     private int simulationDistance;
-     private int sendAllPlayerInfoIn;
-+    /// Neo: holds an unmodifiable view of the players
-+    private final List<ServerPlayer> playersView = java.util.Collections.unmodifiableList(this.players);
- 
-     public PlayerList(
-         MinecraftServer server, LayeredRegistryAccess<RegistryLayer> registries, PlayerDataStorage playerIo, NotificationService notificationService
 @@ -162,7 +_,8 @@
          LevelData levelData = level.getLevelData();
          ServerGamePacketListenerImpl playerConnection = new ServerGamePacketListenerImpl(this.server, connection, player, cookie);
@@ -134,13 +125,14 @@
          UUID uuid = player.getUUID();
          PlayerAdvancements result = this.advancements.get(uuid);
          if (result == null) {
-@@ -820,7 +_,8 @@
+@@ -820,7 +_,9 @@
      }
  
      public List<ServerPlayer> getPlayers() {
 -        return this.players;
 +        // Neo: Return an unmodifiable view, we don't want people removing things without us knowing.
-+        return this.playersView;
++        // Rebuild the view each time so a mod that swaps the players list stays visible here as well.
++        return java.util.Collections.unmodifiableList(this.players);
      }
  
      public Map<UUID, ServerPlayer> getPlayersByUUID() {
