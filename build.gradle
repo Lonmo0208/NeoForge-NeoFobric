@@ -48,9 +48,10 @@ final fabricLoaderVersionMatcher = ext.fabricLoaderDir.exists()
 final boolean fabricLoaderCheckout = fabricLoaderVersionMatcher != null && fabricLoaderVersionMatcher.count > 0
 if (fabricLoaderCheckout) {
     ext.fabricLoaderBaseVersion = fabricLoaderVersionMatcher[0][1]
-    // Mirrors how the fabric-loader build derives its own version outside of CI. Only the locally
-    // built fat jar carries that suffix; the Maven coordinate stays the released one.
-    ext.fabricLoaderVersion = ext.fabricLoaderBaseVersion + (System.getenv("GITHUB_ACTIONS") ? "" : "+local")
+    // Build the checkout with the released version, not fabric-loader's "+local" development
+    // suffix: the installer records the fat jar's SHA-1 and our Pages Maven hosts the same jar, so a
+    // local build and a CI build of the same commit must produce identical bytes and metadata.
+    ext.fabricLoaderVersion = ext.fabricLoaderBaseVersion
 } else {
     ext.fabricLoaderBaseVersion = ext.fabricLoaderPinnedVersion
     ext.fabricLoaderVersion = ext.fabricLoaderPinnedVersion
@@ -58,10 +59,8 @@ if (fabricLoaderCheckout) {
 if (ext.fabricLoaderBaseVersion == null || ext.fabricLoaderBaseVersion.isEmpty()) {
     throw new IllegalStateException("Cannot determine the fabric-loader version: there is no checkout at ${ext.fabricLoaderDir} and neofobric.fabricLoader.version is not set in gradle.properties.")
 }
-// The version fabric-loader is published and embedded under. The locally built fat jar carries a
-// "+local" file name, but every coordinate it is referenced by (the dev runtime's capability, the
-// installer's embedded maven directory, install_profile.json) stays the released one, so nothing a
-// distribution ships depends on a version that exists nowhere else.
+// The version fabric-loader is published and embedded under (also the dev runtime's capability,
+// the installer's embedded maven directory and install_profile.json).
 ext.fabricLoaderEmbedVersion = ext.fabricLoaderBaseVersion
 ext.fabricLoaderFatJar = !fabricLoaderCheckout
         ? null
@@ -83,6 +82,9 @@ if (ext.fabricLoaderLocalMode) {
         workingDir = fabricLoaderCheckoutDir
         commandLine System.getProperty("java.home") + '/bin/java', '-cp', 'gradle/wrapper/gradle-wrapper.jar', 'org.gradle.wrapper.GradleWrapperMain', ':fatJar', '--console=plain', '--stacktrace'
         environment 'JAVA_HOME', System.getProperty("java.home")
+        // fabric-loader only uses this to drop its "+local" version suffix; set it for local builds
+        // too so the jar matches what CI publishes.
+        environment 'GITHUB_ACTIONS', 'true'
         inputs.dir new File(fabricLoaderCheckoutDir, 'src')
         inputs.files new File(fabricLoaderCheckoutDir, 'build.gradle'), new File(fabricLoaderCheckoutDir, 'settings.gradle'),
                 new File(fabricLoaderCheckoutDir, 'gradle.properties')
@@ -92,6 +94,40 @@ if (ext.fabricLoaderLocalMode) {
         // exists to pick up (measured: a pull that touched src/ still reported UP-TO-DATE). The declared
         // inputs above are what decide, so a checkout that changed rebuilds and one that did not is
         // reused.
+        doLast {
+            // JarNester stamps the nested MixinExtras jar with the current time and keeps each entry's
+            // original compression. Rewrite the archive with fixed entry times and stored entries so a
+            // local build and a CI build of the same checkout are byte-identical - the installer's
+            // version.json records the SHA-1, and our Pages Maven serves those exact bytes.
+            File jar = fabricLoaderJarFile
+            File normalized = new File(jar.parentFile, jar.name + '.normalized')
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar)
+            try {
+                java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(new FileOutputStream(normalized))
+                try {
+                    zip.entries().each { java.util.zip.ZipEntry entry ->
+                        byte[] data = entry.isDirectory() ? new byte[0] : zip.getInputStream(entry).withCloseable { it.bytes }
+                        java.util.zip.ZipEntry copy = new java.util.zip.ZipEntry(entry.name)
+                        copy.setTimeLocal(java.time.LocalDateTime.of(1980, 1, 1, 0, 0))
+                        copy.setMethod(java.util.zip.ZipEntry.STORED)
+                        copy.setSize(data.length)
+                        java.util.zip.CRC32 crc = new java.util.zip.CRC32()
+                        crc.update(data)
+                        copy.setCrc(crc.value)
+                        out.putNextEntry(copy)
+                        if (data.length > 0) {
+                            out.write(data)
+                        }
+                        out.closeEntry()
+                    }
+                } finally {
+                    out.close()
+                }
+            } finally {
+                zip.close()
+            }
+            java.nio.file.Files.move(normalized.toPath(), jar.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 }
 // =========================================================================================

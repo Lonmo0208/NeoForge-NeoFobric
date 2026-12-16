@@ -39,7 +39,7 @@ jobs:
           if [ ! -f fabric-loader/gradlew ]; then
             rm -rf fabric-loader
             git clone https://github.com/Lonmo0208/fabric-loader.git fabric-loader
-            git -C fabric-loader checkout 3232eb6829d817e02f2a1a25e7ba2f0d9881f628
+            git -C fabric-loader checkout 1695d0755722e867938e7f9670ad4b054567f4e5
           fi
 
       - name: Setup JDK 25
@@ -61,7 +61,23 @@ jobs:
         run: |
           set -euo pipefail
 
+          ./gradlew :buildFabricLoader --no-configuration-cache
           ./gradlew publishAllPublicationsTo --no-configuration-cache
+
+          # Publish the patched fabric-loader build as well: our installer's version.json points at
+          # this repository for it, and the official NeoForged repository does not host it.
+          FABRIC_LOADER_VERSION=$(sed -n 's/^neofobric.fabricLoader.version=//p' gradle.properties)
+          FL_DIR="repo/net/fabricmc/fabric-loader/${FABRIC_LOADER_VERSION}"
+          FL_NAME="fabric-loader-${FABRIC_LOADER_VERSION}.jar"
+          mkdir -p "$FL_DIR"
+          cp "fabric-loader/build/libs/fabric-loader-${FABRIC_LOADER_VERSION}-fat.jar" "$FL_DIR/$FL_NAME"
+          (
+            cd "$FL_DIR"
+            sha1sum "$FL_NAME" | cut -d' ' -f1 > "$FL_NAME.sha1"
+            md5sum "$FL_NAME" | cut -d' ' -f1 > "$FL_NAME.md5"
+            sha256sum "$FL_NAME" | cut -d' ' -f1 > "$FL_NAME.sha256"
+            sha512sum "$FL_NAME" | cut -d' ' -f1 > "$FL_NAME.sha512"
+          )
 
           git config --global user.name "Lonmo"
           git config --global user.email "Lonmo0208@users.noreply.github.com"
