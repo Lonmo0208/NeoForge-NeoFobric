@@ -67,7 +67,7 @@
 +        return this.pages.hasMultiplePages();
 +    }
 +
-+    public static CreativeModeTab getSelectedCreativeTab() {
++    public CreativeModeTab getSelectedCreativeTab() {
 +        return selectedTab;
 +    }
 +

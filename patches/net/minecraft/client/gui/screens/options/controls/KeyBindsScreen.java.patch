@@ -27,7 +27,7 @@
              }
  
              this.keyBindsList.resetMappingAndUpdateButtons();
-@@ -90,15 +_,63 @@
+@@ -90,15 +_,72 @@
      @Override
      public boolean keyPressed(KeyEvent event) {
          if (this.selectedKey != null) {
@@ -39,10 +39,19 @@
 +            if (this.lastPressedModifier == InputConstants.UNKNOWN && net.neoforged.neoforge.client.settings.KeyModifier.isKeyCodeModifier(key)) {
 +                this.lastPressedModifier = key;
 +                this.isLastModifierHeldDown = true;
-+            } else {
-+                this.lastPressedKey = key;
-+                this.isLastKeyHeldDown = true;
++                return true;
 +            }
++            // NeoFobric: a plain press completes the capture right away, the way vanilla and Fabric
++            // expect. Waiting for the release is only needed while a modifier is being combined.
++            if (this.lastPressedModifier == InputConstants.UNKNOWN) {
++                this.selectedKey.setKey(key);
++                this.selectedKey = null;
++                this.lastKeySelection = Util.getMillis();
++                this.keyBindsList.resetMappingAndUpdateButtons();
++                return true;
++            }
++            this.lastPressedKey = key;
++            this.isLastKeyHeldDown = true;
 +            return true;
 +        } else {
 +            return super.keyPressed(event);
