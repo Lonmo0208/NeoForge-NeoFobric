@@ -62,6 +62,16 @@ dependencyResolutionManagement {
                 includeModule('net.fabricmc', 'fabric-loader')
             }
         }
+        // NeoFobric's own Maven repository (published by the tag workflow). The installer's library
+        // collector reads this repository list, so fabric-loader and fabricbridge resolve to URLs the
+        // launcher can actually download instead of falling back to a NeoForged path that hosts neither.
+        maven {
+            url = 'https://lonmo0208.github.io/Neofobric/'
+            content {
+                includeGroup 'net.neoforged'
+                includeGroup 'net.fabricmc'
+            }
+        }
     }
 }
 

@@ -53,7 +53,8 @@ class LibraryCollector {
     private static final List<String> HOST_WHITELIST = List.of(
             "minecraft.net",
             "neoforged.net",
-            "mojang.com");
+            "mojang.com",
+            "lonmo0208.github.io");
 
     private static final URI MOJANG_MAVEN = URI.create("https://libraries.minecraft.net");
     private static final URI NEOFORGED_MAVEN = URI.create("https://maven.neoforged.net/releases");
