@@ -143,13 +143,7 @@ public class FakePlayer extends ServerPlayer {
         }
 
         @Override
-        protected void load(ServerAdvancementManager manager) {}
-
-        @Override
         public void setPlayer(ServerPlayer player) {}
-
-        @Override
-        public void clearTriggers() {}
 
         @Override
         public void reload(ServerAdvancementManager manager) {}
