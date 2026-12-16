@@ -1,19 +1,6 @@
 --- a/net/minecraft/client/renderer/texture/atlas/SpriteSourceList.java
 +++ b/net/minecraft/client/renderer/texture/atlas/SpriteSourceList.java
-@@ -29,11 +_,21 @@
-     private static final Logger LOGGER = LogUtils.getLogger();
-     private static final FileToIdConverter ATLAS_INFO_CONVERTER = new FileToIdConverter("atlases", ".json");
-     private final List<SpriteSource> sources;
-+    /**
-+     * NeoFobric: the atlas metadata the overload below hands to the vanilla-shaped method above. It travels
-+     * through this ThreadLocal rather than a parameter because that method's locals must stay exactly as
-+     * vanilla had them - a Fabric mixin captures them with {@code LocalCapture.CAPTURE_FAILHARD} to wrap the
-+     * {@code ImmutableList.builder()} call - and through a field rather than a local because atlas loads run
-+     * on the sprite-load executor, where several atlases load in parallel.
-+     */
-+    private static final ThreadLocal<java.util.Set<net.minecraft.server.packs.metadata.MetadataSectionType<?>>> NEOFORGE_ADDITIONAL_METADATA = ThreadLocal.withInitial(java.util.Set::of);
- 
-     private SpriteSourceList(List<SpriteSource> sources) {
+@@ -34,6 +_,8 @@
          this.sources = sources;
      }
  
@@ -22,29 +9,50 @@
      public List<SpriteSource.Loader> list(ResourceManager resourceManager) {
          final Map<Identifier, SpriteSource.DiscardableLoader> sprites = new HashMap<>();
          SpriteSource.Output output = new SpriteSource.Output() {
-@@ -58,11 +_,24 @@
+@@ -58,7 +_,45 @@
                  }
              }
          };
 -        this.sources.forEach(s -> s.run(resourceManager, output));
 +        // Neo: pass additional metadata types to the sprite sources
-+        this.sources.forEach(s -> s.run(resourceManager, output, NEOFORGE_ADDITIONAL_METADATA.get()));
-         Builder<SpriteSource.Loader> result = ImmutableList.builder();
-         result.add(loader -> MissingTextureAtlasSprite.create());
-         result.addAll(sprites.values());
-         return result.build();
++        this.sources.forEach(s -> s.run(resourceManager, output, java.util.Set.of()));
++        Builder<SpriteSource.Loader> result = ImmutableList.builder();
++        result.add(loader -> MissingTextureAtlasSprite.create());
++        result.addAll(sprites.values());
++        return result.build();
 +    }
 +
 +    public List<SpriteSource.Loader> list(ResourceManager resourceManager, java.util.Set<net.minecraft.server.packs.metadata.MetadataSectionType<?>> additionalMetadata) {
-+        // NeoFobric: this overload feeds the metadata through the ThreadLocal and runs the vanilla-shaped
-+        // method above - the per-atlas call site in SpriteLoader goes through here, so the body with its
-+        // builder call and its locals stays where the Fabric mixin and the vanilla shape expect it.
-+        NEOFORGE_ADDITIONAL_METADATA.set(additionalMetadata);
-+        try {
-+            return this.list(resourceManager);
-+        } finally {
-+            NEOFORGE_ADDITIONAL_METADATA.remove();
-+        }
-     }
- 
-     public static SpriteSourceList load(ResourceManager resourceManager, Identifier atlasId) {
++        // NeoFobric: the body is duplicated here instead of delegating to the vanilla-shaped overload.
++        // Fabric mods (Continuity) capture the locals of list(ResourceManager) and wrap the
++        // ImmutableList.builder() call with LocalCapture.CAPTURE_FAILHARD, while NeoForge mods
++        // (InventoryParticles) inject into this overload's List.forEach call. Keeping the full
++        // vanilla-shaped body in both methods satisfies both anchors.
++        final Map<Identifier, SpriteSource.DiscardableLoader> sprites = new HashMap<>();
++        SpriteSource.Output output = new SpriteSource.Output() {
++            @Override
++            public void add(Identifier id, SpriteSource.DiscardableLoader sprite) {
++                SpriteSource.DiscardableLoader previous = sprites.put(id, sprite);
++                if (previous != null) {
++                    previous.discard();
++                }
++            }
++
++            @Override
++            public void removeAll(Predicate<Identifier> predicate) {
++                Iterator<Entry<Identifier, SpriteSource.DiscardableLoader>> it = sprites.entrySet().iterator();
++
++                while (it.hasNext()) {
++                    Entry<Identifier, SpriteSource.DiscardableLoader> entry = it.next();
++                    if (predicate.test(entry.getKey())) {
++                        entry.getValue().discard();
++                        it.remove();
++                    }
++                }
++            }
++        };
++        // Neo: pass additional metadata types to the sprite sources
++        this.sources.forEach(s -> s.run(resourceManager, output, additionalMetadata));
+         Builder<SpriteSource.Loader> result = ImmutableList.builder();
+         result.add(loader -> MissingTextureAtlasSprite.create());
+         result.addAll(sprites.values());

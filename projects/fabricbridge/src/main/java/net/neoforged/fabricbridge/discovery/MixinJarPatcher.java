@@ -1116,22 +1116,24 @@ public final class MixinJarPatcher {
     }
 
     /**
-     * Writes a minimal stub class for every frame type that exists nowhere the loader can reach.
+     * Collects every frame type that exists nowhere the loader can reach, so
+     * {@link net.neoforged.fabricbridge.transform.FrameTypeStubProcessor} can synthesize it on demand.
      *
      * <p>Fabric's mixin class writer falls back to {@code Object} when it cannot find a type while
      * computing a merged frame; the platform's writer looks the class file up instead and fails the whole
      * class load with {@code Cannot find class com/replaymod/...} when there is none. The referenced class
      * belongs to an optional integration whose every use sits behind a guard, so the program never needs
-     * it - only the frame computation wants to know its shape. A stub whose sole parent is {@code Object}
-     * gives that shape back: the merge resolves, the class loads, and the guard keeps the integration
-     * inert exactly like it is on Fabric.
+     * it - only the frame computation wants to know its shape. A synthesized stub whose sole parent is
+     * {@code Object} gives that shape back: the merge resolves, the class loads, and the guard keeps the
+     * integration inert exactly like it is on Fabric.
      *
-     * <p>Only names absent from the resolver's content and from every mod jar on disk are stubbed, so a
+     * <p>Only names absent from the resolver's content and from every mod jar on disk are recorded, so a
      * real class can never be shadowed - including the NeoForge mods, which the resolver cannot see
-     * because FML loads them.
+     * because FML loads them. No class entry is written into the jar: a fake resource would be visible to
+     * mods that probe the classpath with {@code getResource}.
      */
-    private static void writeFrameTypeStubs(Path jarPath, TargetResolver resolver, java.util.Set<String> candidates,
-            java.util.List<String> entries, java.util.Map<String, byte[]> patched) {
+    private static void writeFrameTypeStubs(Path jarPath, TargetResolver resolver,
+            java.util.Set<String> candidates, java.util.List<String> entries, java.util.Map<String, byte[]> patched) {
         if (candidates.isEmpty()) {
             return;
         }
@@ -1166,32 +1168,18 @@ public final class MixinJarPatcher {
             } catch (Throwable absent) {
                 // Falls through: nothing provides this name.
             }
-            var entryName = name + ".class";
-            if (patched.containsKey(entryName) || entries.contains(entryName)) {
+            if (entries.contains(name + ".class") || patched.containsKey(name + ".class")) {
                 continue;
             }
-            patched.put(entryName, generateStubClass(name));
-            entries.add(entryName);
-            LOGGER.info("[NeoFobric] Stubbed the absent frame type {} in {} so the platform's frame computation can resolve it",
-                    name, jarPath.getFileName());
+            // Not written into the jar: a stub class entry would show up in classpath resource
+            // lookups (PolyCompose rejects the set when it sees an org/jetbrains/skia/Canvas.class
+            // resource). FrameTypeStubProcessor synthesizes the class when frame computation asks
+            // for it instead.
+            if (net.neoforged.fabricbridge.transform.FrameTypeStubs.register(name)) {
+                LOGGER.info("[NeoFobric] Will synthesize the absent frame type {} on demand (first seen in {}) so the platform's frame computation can resolve it",
+                        name, jarPath.getFileName());
+            }
         }
-    }
-
-    /** {@return a minimal public class extending Object, for a name nothing on disk provides} */
-    private static byte[] generateStubClass(String internalName) {
-        var cls = new ClassNode();
-        cls.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, internalName, null, "java/lang/Object", null);
-        var ctor = cls.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
-        ctor.visitCode();
-        ctor.visitVarInsn(Opcodes.ALOAD, 0);
-        ctor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        ctor.visitInsn(Opcodes.RETURN);
-        ctor.visitMaxs(1, 1);
-        ctor.visitEnd();
-        cls.visitEnd();
-        var writer = new ClassWriter(0);
-        cls.accept(writer);
-        return writer.toByteArray();
     }
 
     /** Class names of every mod jar on disk, for the "exists nowhere" check; built once, lazily. */
@@ -1225,8 +1213,15 @@ public final class MixinJarPatcher {
                 var name = entry.getName();
                 if (name.endsWith(".class")) {
                     names.add(name.substring(0, name.length() - ".class".length()));
-                } else if (nestedDepth > 0 && name.startsWith("META-INF/jarjar/") && name.endsWith(".jar")) {
-                    // FML's jar-in-jar jars carry their classes too; copied out just far enough to read names.
+                } else if (nestedDepth > 0 && (name.startsWith("META-INF/jarjar/") || name.startsWith("META-INF/jars/"))
+                        && name.endsWith(".jar")) {
+                    // Nested jars carry their classes too; copied out just far enough to read names.
+                    // Both folders occur in the wild: JarJar's metadata lives under META-INF/jarjar/,
+                    // while a mod may store the jars it declares there under META-INF/jars/ (LibJF keeps
+                    // its libjf-base module there). Scanning only jarjar/ counted those classes as absent
+                    // and stubbed them into the composite module, which then exported the same package as
+                    // the FML module: "Modules neofobric.fabric.mods and libjf_base export package
+                    // dev.jfronny.commons.throwable".
                     var temp = Files.createTempFile("neofobric-jij-", ".jar");
                     try (var stream = zip.getInputStream(entry)) {
                         Files.copy(stream, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

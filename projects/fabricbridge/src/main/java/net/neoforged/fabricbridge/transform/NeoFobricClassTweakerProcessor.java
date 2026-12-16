@@ -521,10 +521,50 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         if (cached != null) {
             return cached;
         }
-        var provider = bytecodeProvider;
-        var frozen = ClassTweakerHierarchy.supertypes(node, provider == null ? null : provider::getByteCode);
+        var frozen = ClassTweakerHierarchy.supertypes(node, NeoFobricClassTweakerProcessor::rawClassBytes);
         SUPERTYPES.put(node.name, frozen);
         return frozen;
+    }
+
+    /**
+     * {@return the raw bytes of another class, read as a resource instead of through FML's bytecode
+     * provider}
+     *
+     * <p>The provider transforms the requested class through the whole processor chain. Asking it for
+     * an ancestor while defining a class re-enters that chain for the ancestor, and a mod transformer
+     * that loads a helper class while it runs (LibJF's unsafe transformer builds its domain class on
+     * first use) then re-enters the class being defined - an endless class-loading recursion that
+     * filled the stack, and once the stack exceeded the exception's 1024-frame limit it also broke the
+     * mixin-preparation guard and aborted the launch with a ConcurrentModificationException. The
+     * hierarchy walk only needs the super name and interfaces, which are the same in the untransformed
+     * bytes; reading them as a resource from the game layer cannot re-enter.
+     */
+    private static byte[] rawClassBytes(String dotName) throws ClassNotFoundException {
+        var resource = dotName.replace('.', '/') + ".class";
+        var loaders = new java.util.ArrayList<ClassLoader>();
+        try {
+            var loader = net.neoforged.fml.loading.FMLLoader.getCurrentOrNull();
+            if (loader != null) {
+                loaders.add(loader.getCurrentClassLoader());
+            }
+        } catch (Throwable ignored) {
+            // Not published yet; the other loaders still get their chance.
+        }
+        loaders.add(Thread.currentThread().getContextClassLoader());
+        loaders.add(NeoFobricClassTweakerProcessor.class.getClassLoader());
+        for (var loader : loaders) {
+            if (loader == null) {
+                continue;
+            }
+            try (var in = loader.getResourceAsStream(resource)) {
+                if (in != null) {
+                    return in.readAllBytes();
+                }
+            } catch (java.io.IOException ignored) {
+                // Try the next loader.
+            }
+        }
+        throw new ClassNotFoundException(dotName);
     }
 
     /** Interfaces already reported, so each transitive rule names one example instead of thousands. */

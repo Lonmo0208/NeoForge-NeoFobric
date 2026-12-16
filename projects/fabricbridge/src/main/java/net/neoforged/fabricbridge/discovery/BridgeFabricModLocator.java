@@ -223,6 +223,26 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
     private static final java.util.List<Path> fmlProvidedJars = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /**
+     * The mod ids of the Fabric jars skipped because an FML mod provides the same normalised id (see
+     * examineJar). Most pairs spell the id the same way on both sides (sodium, iris), but a few differ in
+     * the dash: Cloth Config's NeoForge build declares {@code cloth_config} while the Fabric build - and
+     * every Fabric mod depending on it - says {@code cloth-config}. The skipped jar is hidden from
+     * fabric-loader, so without exposing the loaded FML build under the Fabric spelling, a Fabric mod
+     * depending on {@code cloth-config} resolves whatever stale copy happens to sit in some mod's nested
+     * jars (Toms Storage bundles cloth-config 26.3.159) or finds no provider at all.
+     */
+    private static final java.util.Set<String> fmlProvidedFabricIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * The ids the skipped Fabric jars declare under {@code provides} (Cloth Config's Fabric build lists
+     * {@code cloth-config2}), keyed by the Fabric mod id. The FML build does not declare Fabric's
+     * provided ids, so the Fabric-id alias written by exposeFabricIdAliases has to carry them or a
+     * Fabric mod depending on the alias finds no provider.
+     */
+    private static final java.util.Map<String, java.util.Set<String>> fmlProvidedFabricProvides =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * Packages the FML side of the game layer will provide, so the Fabric composite module must not claim
      * them. Filled while the mods folder is scanned: every jar that is not a Fabric mod (an FML mod, or a
      * jar with no metadata at all) contributes the packages of its classes - recursively, because these
@@ -278,6 +298,13 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                             ids.add(normalizeModId(mod[0]));
                         }
                     }
+                    // FML's JarJar loads the nested NeoForge modules declared in this jar as mods of
+                    // their own, with their own module and packages. A Fabric mod (or Fabric JiJ
+                    // entry) carrying the same id has to be skipped exactly like a top-level NeoForge
+                    // build: the FML module owns the package, so the Fabric entrypoint class resolves
+                    // to the NeoForge build's class and fails its entrypoint cast (meza_core nested in
+                    // inventorysorter-fabric vs in soundsbegone-neoforge).
+                    collectJarJarModIds(jarPath, ids);
                 }
             }
         } catch (IOException e) {
@@ -397,6 +424,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // and into the Fabric one, and the JDK refuses to resolve that (Sodium and Iris both died with
         // "Modules neofobric.fabric.mods and sodium export package net.caffeinemc.mods.sodium.api.util").
         fmlProvidedJars.clear();
+        fmlProvidedFabricIds.clear();
+        fmlProvidedFabricProvides.clear();
         fmlSidePackages.clear();
         fmlPackagesByJar.clear();
         fmlProvidedModIds = readForgeModIds(modsDir);
@@ -627,6 +656,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 gameLibraryContents.add(content);
             }
         }
+
+        appendVanillaVersionMetadata(gameLibraryContents, contentFilters);
 
         // A composite is only needed when it actually combines something or filters something:
         // CompositeJarContents rejects a single unfiltered delegate.
@@ -929,6 +960,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         deleteQuietly(path.resolveSibling(path.getFileName() + MixinJarPatcher.PATCHED_SUFFIX));
 
         FabricModInfo info;
+        java.util.List<String> provides = java.util.List.of();
         try (var jar = JarContents.ofPath(path)) {
             // Which loader a jar belongs to follows its metadata, newest first: NeoForge, then Fabric, and
             // only then the Forge era.
@@ -1005,6 +1037,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 LOGGER.warn("[NeoFobric] {} carries a fabric.mod.json that could not be parsed - the jar is ignored", path.getFileName());
                 return;
             }
+            provides = FabricModJsonParser.parseProvides(metadata);
         } catch (Exception e) {
             LOGGER.warn("[NeoFobric] Could not read {} while checking for Fabric metadata - the jar is ignored", path, e);
             return;
@@ -1018,6 +1051,11 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     path.getFileName(), info.modId());
             FabricJarRegistry.markForeignModPath(path);
             fmlProvidedJars.add(path);
+            fmlProvidedFabricIds.add(info.modId());
+            if (!provides.isEmpty()) {
+                fmlProvidedFabricProvides.computeIfAbsent(info.modId(),
+                        ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet()).addAll(provides);
+            }
             return;
         }
 
@@ -1125,8 +1163,11 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         }
                     } catch (java.io.IOException ignored) {
                     }
+                    var version = sanitizeFabricVersion(mod[1]);
+                    var name = mod[2].isEmpty() ? id : mod[2];
                     writePlatformModJar(view.resolve("neofobric-platform-" + id + ".jar"), id,
-                            sanitizeFabricVersion(mod[1]), mod[2].isEmpty() ? id : mod[2], effectiveCustom, jarPath, exposed);
+                            version, name, effectiveCustom, jarPath, exposed);
+                    exposeFabricIdAliases(view, id, version, name, claimed, exposed);
                 }
                 // The same data gap exists one level down: FML loads a nested jar through its own JarInJar
                 // mechanics, so a multi-loader library shipped inside a platform mod (Tapestry inside
@@ -1144,6 +1185,27 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         if (!exposed.isEmpty()) {
             LOGGER.info("[NeoFobric] Exposed {} NeoForge mod(s) to fabric-loader (mods probing isModLoaded see them): {}",
                     exposed.size(), String.join(", ", exposed));
+        }
+    }
+
+    /**
+     * Exposes an FML mod that the Fabric side knows under another spelling of the same normalised id under
+     * that Fabric id as well (Cloth Config: the NeoForge build declares {@code cloth_config}, the Fabric
+     * build - and every Fabric mod depending on it - says {@code cloth-config}). The Fabric jar carrying
+     * the second spelling was skipped in examineJar and is hidden from fabric-loader, so without this
+     * alias those dependencies either found no provider or resolved a stale copy nested inside another
+     * mod. The alias is metadata only; the classes stay in the FML module layer.
+     */
+    private static void exposeFabricIdAliases(Path view, String fmlId, String version, String name,
+            java.util.Set<String> claimed, ArrayList<String> exposed) {
+        for (var fabricId : fmlProvidedFabricIds) {
+            if (fabricId.equals(fmlId) || claimed.contains(fabricId) || !MOD_ID.matcher(fabricId).matches()
+                    || !normalizeModId(fabricId).equals(normalizeModId(fmlId))) {
+                continue;
+            }
+            claimed.add(fabricId);
+            writePlatformModJar(view.resolve("neofobric-platform-" + fabricId + ".jar"), fabricId, version, name,
+                    null, null, fmlProvidedFabricProvides.getOrDefault(fabricId, java.util.Set.of()), exposed);
         }
     }
 
@@ -1234,14 +1296,31 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      */
     private static void writePlatformModJar(Path target, String id, String version, String name,
             String customInner, Path sourceJar, ArrayList<String> exposed) {
+        writePlatformModJar(target, id, version, name, customInner, sourceJar, java.util.Set.of(), exposed);
+    }
+
+    private static void writePlatformModJar(Path target, String id, String version, String name,
+            String customInner, Path sourceJar, java.util.Collection<String> provides, ArrayList<String> exposed) {
         var customJson = customInner == null || customInner.isBlank()
                 ? "{\"neofobric\":\"platform-mod\"}"
                 // The original object's members are spliced in verbatim: the text is lifted from a
                 // fabric.mod.json that already parsed, so it needs no re-encoding.
                 : "{\"neofobric\":\"platform-mod\"," + customInner + "}";
+        var providesJson = new StringBuilder();
+        for (var provided : provides) {
+            if (provided == null || provided.isBlank()) {
+                continue;
+            }
+            if (providesJson.length() > 0) {
+                providesJson.append(',');
+            }
+            providesJson.append('"').append(escapeJson(provided)).append('"');
+        }
         var metadata = ("{\"schemaVersion\":1,\"id\":\"" + id + "\",\"version\":\"" + version
                 + "\",\"name\":\"" + escapeJson(name)
-                + "\",\"environment\":\"*\",\"custom\":" + customJson + "}")
+                + "\",\"environment\":\"*\""
+                + (providesJson.length() > 0 ? ",\"provides\":[" + providesJson + "]" : "")
+                + ",\"custom\":" + customJson + "}")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (sourceJar == null) {
             try (var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(target))) {
@@ -1903,6 +1982,18 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             try (var zip = new java.util.zip.ZipFile(jarPath.toFile());
                     var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(copy,
                             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING))) {
+                // The nested jars the relaxation drops are the META-INF/jars ones; the metadata
+                // declarations of those must go with them, while the declarations of the META-INF/jarjar
+                // jars (the FML mod's own dependencies, e.g. chunksfadein's toml4j) have to stay - removing
+                // the whole metadata file orphaned every JarJar dependency of a relaxed mod.
+                var droppedJars = new java.util.HashSet<String>();
+                var names = zip.entries();
+                while (names.hasMoreElements()) {
+                    var name = names.nextElement().getName();
+                    if (name.startsWith("META-INF/jars/") && name.endsWith(".jar")) {
+                        droppedJars.add(name);
+                    }
+                }
                 var entries = zip.entries();
                 while (entries.hasMoreElements()) {
                     var entry = entries.nextElement();
@@ -1915,12 +2006,18 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     // lambdynamiclights' spruceui, for example) then reaches FML's MixinFacade twice -
                     // its unguarded decoration of an already-registered config kills the launch. The
                     // Fabric side answers for these libraries at runtime, which is the whole premise of
-                    // the relaxation. jarjar's metadata.json declares the same nested jars and must go
-                    // with them - FML validates every declaration against the file's contents.
+                    // the relaxation.
                     if (entryName.startsWith("META-INF/jars/") && entryName.endsWith(".jar")) {
                         continue;
                     }
                     if (entryName.equals("META-INF/jarjar/metadata.json")) {
+                        var filtered = filterJarJarMetadata(zip, entry, droppedJars);
+                        if (filtered == null) {
+                            continue;
+                        }
+                        out.putNextEntry(new java.util.zip.ZipEntry(entryName));
+                        out.write(filtered);
+                        out.closeEntry();
                         continue;
                     }
                     out.putNextEntry(new java.util.zip.ZipEntry(entryName));
@@ -1944,6 +2041,46 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             return copy;
         } catch (IOException e) {
             LOGGER.error("[NeoFobric] Could not write the relaxed copy of {}", jarPath, e);
+            return null;
+        }
+    }
+
+    /**
+     * {@return the JarJar metadata with the declarations of the dropped nested jars removed, or
+     * {@code null} when nothing remains to declare}
+     *
+     * <p>FML validates every declared jar against the file's contents, so the declarations pointing at
+     * the dropped {@code META-INF/jars/} members must go. The jars under {@code META-INF/jarjar/} stay in
+     * the relaxed copy - they are the FML mod's own dependencies - and so must their declarations;
+     * dropping the whole metadata file left those jars orphaned and the mod died with
+     * {@code NoClassDefFoundError: com/moandjiezana/toml/Toml} (chunksfadein).
+     */
+    private static byte[] filterJarJarMetadata(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry,
+            java.util.Set<String> droppedJars) {
+        try (var in = zip.getInputStream(entry)) {
+            var root = com.google.gson.JsonParser.parseReader(
+                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            var jars = root.getAsJsonArray("jars");
+            if (jars == null) {
+                return null;
+            }
+            var kept = new com.google.gson.JsonArray();
+            for (var element : jars) {
+                if (element.isJsonObject()) {
+                    var path = element.getAsJsonObject().get("path");
+                    if (path != null && path.isJsonPrimitive() && droppedJars.contains(path.getAsString())) {
+                        continue;
+                    }
+                }
+                kept.add(element);
+            }
+            if (kept.isEmpty()) {
+                return null;
+            }
+            root.add("jars", kept);
+            return root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            // Unreadable metadata: keep the old conservative behaviour and omit it.
             return null;
         }
     }
@@ -2537,6 +2674,49 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * content - in dev the extracted class folders plus FML/NeoForge/library jars, in production
      * the patched game jars plus the launcher libraries.
      */
+    /**
+     * Adds the game's {@code version.json} as an extra delegate of the composite module when the game
+     * class loader does not serve it to Fabric classes on its own.
+     *
+     * <p>Fabric mods read {@code /version.json} through their own class loader to check the game version
+     * (Axiom's {@code LatticeMixinConfigPlugin} does, and throws when the stream is null). In a production
+     * install the vanilla jar is part of the game layer and carries the file; in dev it sits in
+     * {@code minecraft-resources.jar} on the plain classpath, which the layer's class loader does not
+     * hand to the composite module's classes. Copying the same bytes into a tiny delegate makes the
+     * resource resolve from the composite module exactly like it does in production.
+     */
+    private static void appendVanillaVersionMetadata(ArrayList<JarContents> gameLibraryContents,
+            ArrayList<JarContents.PathFilter> contentFilters) {
+        byte[] versionJson;
+        try (var in = ClassLoader.getSystemResourceAsStream("version.json")) {
+            if (in == null) {
+                return;
+            }
+            versionJson = in.readAllBytes();
+        } catch (IOException e) {
+            return;
+        }
+        for (var content : gameLibraryContents) {
+            if (content.containsFile("version.json")) {
+                return;
+            }
+        }
+        try {
+            var cacheDir = getCacheDirectory().resolve("vanilla-metadata");
+            java.nio.file.Files.createDirectories(cacheDir);
+            var jarPath = cacheDir.resolve("version-json.jar");
+            try (var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(jarPath))) {
+                out.putNextEntry(new java.util.zip.ZipEntry("version.json"));
+                out.write(versionJson);
+                out.closeEntry();
+            }
+            gameLibraryContents.add(JarContents.ofPath(jarPath));
+            contentFilters.add(null);
+        } catch (IOException e) {
+            LOGGER.debug("[NeoFobric] Could not expose version.json to the Fabric module", e);
+        }
+    }
+
     private static java.util.Set<String> platformProvidedPackages(java.util.Collection<Path> fabricJars) {
         var fabricPackages = new java.util.HashSet<String>();
         for (var path : fabricJars) {

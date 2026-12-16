@@ -598,12 +598,18 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 } else {
                     try (var jar = net.neoforged.fml.jarcontents.JarContents.ofPath(configJarPath)) {
                         configContent = jar.readFile(configPath);
+                        if (configContent != null && declaresNonDefaultMixinEnvironment(configContent)) {
+                            LOGGER.info("[NeoFobric] Not registering mixin config {} from {} - it targets a mixin"
+                                    + " environment other than DEFAULT, which FML's mixin service never runs",
+                                    configPath, info.modId());
+                            continue;
+                        }
                         if (configContent != null) {
                             configContent = relaxMixinConfig(configContent, client, configPath);
                             configContent = MixinConflictFilter.filter(configContent, jar, info.modId(), client);
                             // A config may build on a "parent" config - a settings carrier no mod declares as
                             // one of its own; feed those into the service too (see feedParentMixinConfigs).
-                            feedParentMixinConfigs(fmlMixinService, configContent, jar, fedParentConfigs);
+                            feedParentMixinConfigs(fmlMixinService, configContent, jar, fedParentConfigs, client);
                         }
                     } catch (Exception e) {
                         configContent = null;
@@ -617,6 +623,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 try {
                     fmlMixinService.addMixinConfigContent(configPath, configContent);
                     Mixins.addConfiguration(configPath);
+                    registeredFabricConfigs.add(configPath);
 
                     // Tag the config the same way fabric-loader does, so FML's mixin behaviour
                     // versioning applies to it. Guarded: several Fabric mods can ship the same config
@@ -658,15 +665,50 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         try {
             var text = new String(content, java.nio.charset.StandardCharsets.UTF_8);
             var root = com.google.gson.JsonParser.parseString(text).getAsJsonObject();
-            var current = root.get("environment");
-            if (current != null && "DEFAULT".equals(current.getAsString())) {
+            // The selector lives under "target" (@SerializedName("target") in MixinConfig); an
+            // "environment" member means nothing to Mixin. A config that already names a target keeps
+            // it (non-DEFAULT ones are skipped before this runs, dynamic selectors are left alone).
+            if (root.has("target")) {
                 return content;
             }
-            root.addProperty("environment", "DEFAULT");
+            root.addProperty("target", "@env(DEFAULT)");
             return root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable t) {
             LOGGER.debug("[NeoFobric] Could not pin a mixin config to the DEFAULT environment", t);
             return content;
+        }
+    }
+
+    /**
+     * {@return whether the mixin config names a mixin environment other than DEFAULT}
+     *
+     * <p>A Fabric mixin config may carry {@code "target": "@env(INIT)"} - OneConfig's
+     * {@code mixins.oneconfigv1.init.json} does, purely to bootstrap MixinSquared before the game
+     * starts. FML's mixin service only ever runs the DEFAULT environment, so such a config's
+     * {@code select()} returns false forever: it stays in {@code Mixins.getConfigs()} and the forced
+     * preparation waits for it on every class transformation. It never applied in DEFAULT either, so
+     * leaving it unregistered changes no mixin and lets preparation complete.
+     */
+    private static boolean declaresNonDefaultMixinEnvironment(byte[] content) {
+        try {
+            var root = com.google.gson.JsonParser.parseString(
+                    new String(content, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            var target = root.get("target");
+            if (target == null || !target.isJsonPrimitive()) {
+                return false;
+            }
+            var text = target.getAsString().trim();
+            var matcher = java.util.regex.Pattern.compile("@env(?:ironment)?\\(([A-Z_]+)\\)").matcher(text);
+            if (matcher.find()) {
+                return !"DEFAULT".equals(matcher.group(1));
+            }
+            // A bare phase name (INIT, CLIENT, SERVER, MOD, ...) selects that phase too.
+            return switch (text) {
+                case "INIT", "PREINIT", "AGENT", "CLIENT", "SERVER", "MOD" -> true;
+                default -> false;
+            };
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -719,7 +761,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
      * register it either, it just resolves it as a resource.
      */
     private static void feedParentMixinConfigs(FMLMixinService service, byte[] configContent,
-            net.neoforged.fml.jarcontents.JarContents jar, java.util.Set<String> fed) {
+            net.neoforged.fml.jarcontents.JarContents jar, java.util.Set<String> fed, boolean client) {
         try {
             var parent = parentConfigOf(configContent);
             for (var depth = 0; parent != null && depth < 4 && fed.add(parent); depth++) {
@@ -728,9 +770,14 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                     LOGGER.warn("[NeoFobric] Mixin config parent {} is referenced but exists in no Fabric jar", parent);
                     return;
                 }
-                // Pinned like a registered config: Mixin reads the parent while the child is created at
-                // this same phase, so an unpinned parent would land in the phase the platform has left.
-                parentContent = pinMixinEnvironment(parentContent);
+                // Relaxed and pinned like a registered config: the child inherits the parent's
+                // "required" and "injectors.defaultRequire" - a parent carrying
+                // {"required": true, "injectors": {"defaultRequire": 1}} (adventure-platform-mod-shared's
+                // does) made every failed injection in the otherwise lenient child throw InjectionError,
+                // an Error the platform turns into a fatal MixinTransformerError. Pinning is needed too:
+                // Mixin reads the parent while the child is created at this same phase, so an unpinned
+                // parent would land in the phase the platform has left.
+                parentContent = relaxMixinConfig(parentContent, client, parent);
                 service.addMixinConfigContent(parent, parentContent);
                 parent = parentConfigOf(parentContent);
             }
@@ -805,6 +852,15 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
      * Fabric config is pinned to by {@link #pinMixinEnvironment}. Both the phase change and the select are
      * the same operations the platform performs on its phase transitions, only earlier.
      */
+    /** Set while this method is inside {@code MixinProcessor.select}; see the re-entrancy note below. */
+    private static boolean forcingPreparation;
+
+    /** The mixin config paths the bridge registered for Fabric jars (see registerFabricMixinConfigs). */
+    private static final java.util.Set<String> registeredFabricConfigs = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Last logged set of Fabric configs still pending, so the retry path does not log on every attempt. */
+    private static volatile String lastPendingFabricSignature = "";
+
     static synchronized void forceMixinPreparationIfPending() {
         if (mixinPrepared || Boolean.getBoolean("neofobric.noForcedMixinPreparation")) {
             return;
@@ -814,9 +870,13 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         // a second select into the platform's own, which prepares the same configs twice and leaves every
         // mixin of theirs without a pending validation state (Mixin then fails them one by one, on every
         // application, for as many classes as it is asked about).
-        if (insideMixin()) {
+        // The explicit flag is needed as well as the stack walk: once a deep class-loading recursion pushes
+        // the mixin frames past the JVM's 1024-frame stack trace limit, insideMixin() no longer sees them
+        // and a nested select modified the config collection being iterated (ConcurrentModificationException).
+        if (forcingPreparation || insideMixin()) {
             return;
         }
+        forcingPreparation = true;
         try {
             var environmentClass = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment");
             var phaseClass = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment$Phase");
@@ -850,20 +910,37 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
 
             var select = processorClass.getDeclaredMethod("select", environmentClass);
             select.setAccessible(true);
-            var pendingBefore = Mixins.getConfigs().size();
             select.invoke(processor, environment);
             forcedPreparationFailures = 0;
-            var pending = Mixins.getConfigs().size();
-            if (pending == 0) {
-                mixinPrepared = true;
-                LOGGER.info("[NeoFobric] Made Mixin prepare the Fabric mixin configs before the game started");
-            } else {
-                if (pending == pendingBefore) {
-                    // The old comparison read the same map twice and was always true, so every retry
-                    // claimed "kept N pending" at INFO.
-                    LOGGER.info("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending after select", pending);
+            var pendingFabric = new java.util.ArrayList<String>();
+            var pendingOther = 0;
+            for (var config : Mixins.getConfigs()) {
+                if (registeredFabricConfigs.contains(config.getName())) {
+                    pendingFabric.add(config.getName());
+                } else {
+                    pendingOther++;
                 }
-                LOGGER.debug("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending, will retry", pending);
+            }
+            // Only the Fabric configs this bridge registered are ours to wait for: a config of another
+            // owner can stay in the pending set forever (its environment selector differs from DEFAULT),
+            // and requiring an empty set kept the retry loop alive on every class transformation - each
+            // one ran select again and logged the validator swap, hundreds of times per second.
+            if (pendingFabric.isEmpty()) {
+                mixinPrepared = true;
+                if (pendingOther > 0) {
+                    LOGGER.info("[NeoFobric] Made Mixin prepare the Fabric mixin configs before the game started"
+                            + " ({} config(s) of other owners stay in their own environment)", pendingOther);
+                } else {
+                    LOGGER.info("[NeoFobric] Made Mixin prepare the Fabric mixin configs before the game started");
+                }
+            } else {
+                var signature = String.join(",", pendingFabric);
+                if (!signature.equals(lastPendingFabricSignature)) {
+                    lastPendingFabricSignature = signature;
+                    LOGGER.info("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending after select: {}",
+                            pendingFabric.size(), signature);
+                }
+                LOGGER.debug("[NeoFobric] Mixin kept {} Fabric mixin config(s) pending, will retry", pendingFabric.size());
             }
         } catch (Throwable t) {
             // Expected on the very first attempts, before the platform's mixin facade has run. A run of
@@ -881,6 +958,8 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 }
                 LOGGER.debug("[NeoFobric] Mixin is not ready to prepare the Fabric configs yet, will retry", t);
             }
+        } finally {
+            forcingPreparation = false;
         }
     }
 

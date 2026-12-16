@@ -101,7 +101,16 @@ public class AddServerReloadListenersEvent extends SortedReloadListenerEvent {
     @ApiStatus.Internal
     public static @Nullable Identifier bridgedListenerKey(Class<?> listenerClass) {
         if (!BRIDGED_FABRIC_MODULE.equals(listenerClass.getModule().getName())) {
-            return null;
+            // A Fabric mod can add its listener from a mixin merged into a vanilla class (MoreCulling
+            // injects into Minecraft.<init> and registers a lambda). The lambda's hidden class is owned
+            // by the vanilla class's module, so it does not carry the Fabric module name; without this
+            // the load aborted with "A key for the reload listener
+            // net.minecraft.client.Minecraft$$Lambda/0x... was not provided in VanillaClientListeners".
+            // Hidden lambda classes have no module to inspect; the synthetic key keeps the listener in
+            // the ordering graph the same way as a non-lambda bridged listener.
+            if (!listenerClass.isHidden() || !listenerClass.getName().contains("$$Lambda")) {
+                return null;
+            }
         }
         var path = listenerClass.getName().toLowerCase(java.util.Locale.ROOT)
                 .replace('$', '.');

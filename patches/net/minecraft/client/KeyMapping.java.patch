@@ -1,18 +1,21 @@
 --- a/net/minecraft/client/KeyMapping.java
 +++ b/net/minecraft/client/KeyMapping.java
-@@ -22,8 +_,10 @@
+@@ -22,7 +_,14 @@
  
  @OnlyIn(Dist.CLIENT)
  public class KeyMapping implements Comparable<KeyMapping>, IKeyMappingExtension {
 -    private static final Map<String, KeyMapping> ALL = new HashMap<>();
--    private static final Map<InputConstants.Key, List<KeyMapping>> MAP = new HashMap<>();
 +    // Neo: make key mapping instantiation thread-safe
 +    private static final Map<String, KeyMapping> ALL = new java.util.concurrent.ConcurrentHashMap<>();
 +    // Neo: replace key mapping storage for key modifier support
-+    private static final net.neoforged.neoforge.client.settings.KeyMappingLookup MAP = new net.neoforged.neoforge.client.settings.KeyMappingLookup();
++    private static final net.neoforged.neoforge.client.settings.KeyMappingLookup KEY_LOOKUP = new net.neoforged.neoforge.client.settings.KeyMappingLookup();
++    // NeoFobric: keep the vanilla-shaped map alongside the platform's lookup. Fabric mods (OneConfig,
++    // amecs) access `MAP` with an accessor typed Map<InputConstants.Key, List<KeyMapping>>; with the
++    // field renamed to a KeyMappingLookup type Mixin cannot locate it ("No candidates were found
++    // matching MAP:Ljava/util/Map;") and the whole accessor mixin is skipped.
+     private static final Map<InputConstants.Key, List<KeyMapping>> MAP = new HashMap<>();
      private final String name;
      private final InputConstants.Key defaultKey;
-     private final KeyMapping.Category category;
 @@ -31,18 +_,31 @@
      boolean isDown;
      private int clickCount;
@@ -43,11 +46,19 @@
          if (!key.equals(InputConstants.UNKNOWN)) {
 -            List<KeyMapping> keyMappings = MAP.get(key);
 +            // Neo: use custom key mapping storage
-+            List<KeyMapping> keyMappings = MAP.getAll(key, releasing);
++            List<KeyMapping> keyMappings = KEY_LOOKUP.getAll(key, releasing);
              if (keyMappings != null && !keyMappings.isEmpty()) {
                  for (KeyMapping keyMapping : keyMappings) {
                      operation.accept(keyMapping);
-@@ -109,8 +_,83 @@
+@@ -84,6 +_,7 @@
+     }
+ 
+     public static void resetMapping() {
++        KEY_LOOKUP.clear();
+         MAP.clear();
+ 
+         for (KeyMapping keyMapping : ALL.values()) {
+@@ -109,8 +_,92 @@
          this.registerMapping(this.key);
      }
  
@@ -80,7 +91,8 @@
 +            this.keyModifier = net.neoforged.neoforge.client.settings.KeyModifier.NONE;
 +        }
 +        ALL.put(name, this);
-+        MAP.put(keyCode, this);
++        KEY_LOOKUP.put(keyCode, this);
++        MAP.computeIfAbsent(keyCode, k -> new ArrayList<>()).add(this);
 +    }
 +
 +    /// Neo: {@return the bound key}
@@ -116,13 +128,21 @@
 +    /// Neo: set the key and modifier
 +    @Override
 +    public void setKeyModifierAndCode(net.neoforged.neoforge.client.settings.KeyModifier keyModifier, InputConstants.Key keyCode) {
++        InputConstants.Key oldKey = this.key;
 +        this.key = keyCode;
 +        if (keyModifier.matches(keyCode)) {
 +            keyModifier = net.neoforged.neoforge.client.settings.KeyModifier.NONE;
 +        }
-+        MAP.remove(this);
++        KEY_LOOKUP.remove(this);
 +        this.keyModifier = keyModifier;
-+        MAP.put(keyCode, this);
++        KEY_LOOKUP.put(keyCode, this);
++        if (oldKey != null) {
++            List<KeyMapping> oldMappings = MAP.get(oldKey);
++            if (oldMappings != null) {
++                oldMappings.remove(this);
++            }
++        }
++        MAP.computeIfAbsent(keyCode, k -> new ArrayList<>()).add(this);
 +    }
 +
      public boolean isDown() {
@@ -180,16 +200,15 @@
      }
  
      public void setDown(boolean down) {
-@@ -197,7 +_,8 @@
+@@ -197,6 +_,8 @@
      }
  
      private void registerMapping(InputConstants.Key key) {
--        MAP.computeIfAbsent(key, k -> new ArrayList<>()).add(this);
 +        // Neo: use custom key mapping storage
-+        MAP.put(key, this);
++        KEY_LOOKUP.put(key, this);
+         MAP.computeIfAbsent(key, k -> new ArrayList<>()).add(this);
      }
  
-     public static @Nullable KeyMapping get(String name) {
 @@ -219,6 +_,8 @@
              return register(Identifier.withDefaultNamespace(name));
          }

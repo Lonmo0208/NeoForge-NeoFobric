@@ -104,6 +104,31 @@ public final class FabricModJsonParser {
     }
 
     /**
+     * Parses just the top-level {@code provides} list of a {@code fabric.mod.json}: the mod ids the jar
+     * answers for besides its own (Cloth Config's Fabric build declares {@code cloth-config2} there).
+     * The bridge needs it when it re-exposes a skipped Fabric jar's id under the loaded FML build, so
+     * Fabric mods depending on an alias keep resolving.
+     */
+    public static List<String> parseProvides(byte[] content) {
+        try (var reader = new JsonReader(new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8))) {
+            reader.setLenient(true);
+            var provides = new ArrayList<String>();
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if ("provides".equals(reader.nextName())) {
+                    provides.addAll(readStringArray(reader));
+                } else {
+                    reader.skipValue();
+                }
+            }
+            reader.endObject();
+            return List.copyOf(provides);
+        } catch (IOException | RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /**
      * The {@code depends} object: its member names are the mod ids, its values are version predicates
      * the bridge does not need here - fabric-loader enforces them itself.
      */
