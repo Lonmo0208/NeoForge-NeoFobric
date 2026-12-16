@@ -13,7 +13,7 @@
      private final String name;
      private final InputConstants.Key defaultKey;
      private final KeyMapping.Category category;
-@@ -31,17 +_,30 @@
+@@ -31,17 +_,38 @@
      boolean isDown;
      private int clickCount;
      private final int order;
@@ -31,7 +31,15 @@
      public static void set(InputConstants.Key key, boolean state) {
 -        forAllKeyMappings(key, keyMapping -> keyMapping.setDown(state));
 +        // Neo: forward whether the key is being released
-+        forAllKeyMappings(key, keyMapping -> keyMapping.setDown(state), !state);
++        // NeoFobric: keep the vanilla two-argument call on press. Fabric's key mapping API wraps
++        // forAllKeyMappings(Key, Consumer) in set to skip mappings whose Fabric context is inactive,
++        // and its own handler already lets releases reach every mapping - so the release state goes
++        // through Neo's release-aware overload instead.
++        if (state) {
++            forAllKeyMappings(key, keyMapping -> keyMapping.setDown(true));
++        } else {
++            forAllKeyMappings(key, keyMapping -> keyMapping.setDown(false), true);
++        }
      }
  
      private static void forAllKeyMappings(InputConstants.Key key, Consumer<KeyMapping> operation) {
