@@ -62,7 +62,7 @@
              if (this.bufferBuilder != null) {
                  this.recordMesh(this.bufferBuilder, this.previousPipeline, this.previousTextureSetup, this.previousScissorArea);
              }
-@@ -368,14 +_,39 @@
+@@ -368,14 +_,41 @@
  
      private void preparePictureInPicture() {
          int guiScale = Minecraft.getInstance().gameRenderer.getGameRenderState().windowRenderState.guiScale;
@@ -88,17 +88,21 @@
 +        if (pool == null) {
 +            // NeoFobric: a state class no pool knows may still have a renderer from the vanilla-shaped
 +            // map - Fabric mods register theirs by wrapping the ImmutableMap.builder() call in the
-+            // constructor (see the field's comment). Prepare it exactly like vanilla did.
-+            PictureInPictureRenderer<T> legacy = (PictureInPictureRenderer<T>)this.pictureInPictureRenderers.get(picturesInPictureState.getClass());
-+            if (legacy != null) {
-+                legacy.prepare(picturesInPictureState, this.renderState, guiScale);
++            // constructor (see the field's comment). Prepare it exactly like vanilla did. Keep the local
++            // variable named `renderer` like vanilla: Fabric's GuiRendererMixin modifies the @ModifyVariable
++            // store by that name to hand out one renderer per equal state class per frame.
++            PictureInPictureRenderer<T> renderer = (PictureInPictureRenderer<T>)this.pictureInPictureRenderers.get(picturesInPictureState.getClass());
++            if (renderer != null) {
++                renderer.prepare(picturesInPictureState, this.renderState, guiScale);
 +                return true;
 +            }
 +            return false;
 +        }
-+        PictureInPictureRenderer<T> renderer = pool.get(picturesInPictureState, guiScale, firstPass);
-         if (renderer != null) {
-             renderer.prepare(picturesInPictureState, this.renderState, guiScale);
++        PictureInPictureRenderer<T> pooledRenderer = pool.get(picturesInPictureState, guiScale, firstPass);
+-        if (renderer != null) {
+-            renderer.prepare(picturesInPictureState, this.renderState, guiScale);
++        if (pooledRenderer != null) {
++            pooledRenderer.prepare(picturesInPictureState, this.renderState, guiScale);
 +            return true;
          }
 +        return false;
