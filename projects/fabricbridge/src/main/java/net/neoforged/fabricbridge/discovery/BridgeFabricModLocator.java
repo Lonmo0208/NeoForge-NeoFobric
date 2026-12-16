@@ -3498,21 +3498,39 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // hands a 26.3 run the 26.2 game's shapes. The realigner resolved fabric-entity-events'
                 // nearby-monsters redirect against the 26.2 lambda signature (one BlockPos parameter) while the
                 // running game's lambda takes four, and the half-rewritten handler died in verification. Serve
-                // only the running Minecraft's line; serving none makes the realigner skip instead of guessing.
-                var mcVersion = currentMcVersion();
-                if (mcVersion != null) {
-                    var lineDirs = byNewest.stream()
-                            .filter(dir -> dir.getFileName().toString().startsWith(mcVersion + "."))
-                            .toList();
-                    if (!lineDirs.isEmpty()) {
-                        byNewest = new ArrayList<>(lineDirs);
-                    } else {
-                        // A broken install (the running line's game is absent). Serving another line's jar
-                        // realigned handlers against the wrong Minecraft once already - serve none instead,
-                        // which makes the realigner skip rather than guess.
-                        LOGGER.warn("[NeoFobric] No patched game for Minecraft {} under {} - none of the other"
-                                + " lines' installs can describe the running game", mcVersion, versions);
-                        byNewest.clear();
+                // only the running game's jar; serving none makes the realigner skip instead of guessing.
+                // The directory is named after the platform version (for example
+                // 26.4.1.36-beta-26.4.1-NeoFobric), which need not share a prefix with the Minecraft version
+                // at all when that is a release candidate (26.4.1-rc-4). Matching the platform version first
+                // is what actually picks the running game there; the numeric line prefix is only a fallback
+                // for installs whose exact directory FML has not described yet.
+                var neoForgeVersion = currentNeoForgeVersion();
+                var exactDirs = neoForgeVersion == null ? java.util.List.<Path>of() : byNewest.stream()
+                        .filter(dir -> {
+                            var dirName = dir.getFileName().toString();
+                            return dirName.equals(neoForgeVersion) || dirName.startsWith(neoForgeVersion + "-");
+                        })
+                        .toList();
+                if (!exactDirs.isEmpty()) {
+                    byNewest = new ArrayList<>(exactDirs);
+                } else {
+                    var mcVersion = currentMcVersion();
+                    var mcLine = mcVersion == null ? null : mcVersion.replaceFirst("-.*$", "") + ".";
+                    if (mcLine != null) {
+                        var lineDirs = byNewest.stream()
+                                .filter(dir -> dir.getFileName().toString().startsWith(mcLine))
+                                .toList();
+                        if (!lineDirs.isEmpty()) {
+                            byNewest = new ArrayList<>(lineDirs);
+                        } else {
+                            // A broken install (the running line's game is absent). Serving another line's jar
+                            // realigned handlers against the wrong Minecraft once already - serve none instead,
+                            // which makes the realigner skip rather than guess.
+                            LOGGER.warn("[NeoFobric] No patched game for Minecraft {} (NeoForge {}) under {} - none"
+                                    + " of the other lines' installs can describe the running game",
+                                    mcVersion, neoForgeVersion, versions);
+                            byNewest.clear();
+                        }
                     }
                 }
                 for (var versionDir : byNewest) {
@@ -3544,6 +3562,22 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         } catch (IOException e) {
             return 0L;
         }
+    }
+
+    /**
+     * {@return the platform version the game is running as, or {@code null} when FML has not told yet} The
+     * installed patched game directory is named after it.
+     */
+    private static String currentNeoForgeVersion() {
+        try {
+            var loader = net.neoforged.fml.loading.FMLLoader.getCurrentOrNull();
+            if (loader != null) {
+                return loader.getVersionInfo().neoForgeVersion();
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("[NeoFobric] FML has not published the running NeoForge version yet", t);
+        }
+        return null;
     }
 
     /**
