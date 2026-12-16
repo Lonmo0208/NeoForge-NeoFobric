@@ -56,7 +56,7 @@
              || this.scissorChanged(scissorArea, this.previousScissorArea)
              || !textureSetup.equals(this.previousTextureSetup)) {
              this.previousPipeline = pipeline;
-@@ -287,14 +_,42 @@
+@@ -287,14 +_,44 @@
  
      private void preparePictureInPicture() {
          int guiScale = Minecraft.getInstance().gameRenderer.gameRenderState().windowRenderState.guiScale;
@@ -83,21 +83,23 @@
 +    private <T extends PictureInPictureRenderState> boolean preparePictureInPictureState(T picturesInPictureState, int guiScale, boolean firstPass) {
 +        var pool = (net.neoforged.neoforge.client.gui.PictureInPictureRendererPool<T>)this.pictureInPictureRendererPools.get(picturesInPictureState.getClass());
 +        if (pool != null) {
-+            PictureInPictureRenderer<T> renderer = pool.get(picturesInPictureState, guiScale, firstPass);
-+            if (renderer != null) {
-+                renderer.prepare(picturesInPictureState, this.renderState, this.featureRenderDispatcher, guiScale);
++            PictureInPictureRenderer<T> pooledRenderer = pool.get(picturesInPictureState, guiScale, firstPass);
++            if (pooledRenderer != null) {
++                pooledRenderer.prepare(picturesInPictureState, this.renderState, this.featureRenderDispatcher, guiScale);
 +                return true;
 +            }
 +            return false;
 +        }
 +        // NeoFobric: a state class no pool knows may still have a renderer from the vanilla-shaped
 +        // map - Fabric mods register theirs by wrapping the ImmutableMap.builder() call in the
-+        // constructor (see the field's comment). Prepare it exactly like vanilla did.
-+        PictureInPictureRenderer<T> legacy = (PictureInPictureRenderer<T>)this.pictureInPictureRenderers.get(picturesInPictureState.getClass());
-+        if (legacy != null) {
-+            legacy.prepare(picturesInPictureState, this.renderState, this.featureRenderDispatcher, guiScale);
++        // constructor (see the field's comment). Prepare it exactly like vanilla did. Keep the local
++        // variable named `renderer` like vanilla: Fabric's GuiRendererMixin modifies the @ModifyVariable
++        // store by that name to hand out one renderer per equal state class per frame.
++        PictureInPictureRenderer<T> renderer = (PictureInPictureRenderer<T>)this.pictureInPictureRenderers.get(picturesInPictureState.getClass());
++        if (renderer != null) {
++            renderer.prepare(picturesInPictureState, this.renderState, this.featureRenderDispatcher, guiScale);
 +            if (LOGGER.isDebugEnabled()) {
-+                LOGGER.debug("Prepared picture-in-picture renderer {} registered through the vanilla-shaped map", legacy.getClass().getName());
++                LOGGER.debug("Prepared picture-in-picture renderer {} registered through the vanilla-shaped map", renderer.getClass().getName());
 +            }
 +            return true;
 +        }
