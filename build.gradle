@@ -107,6 +107,14 @@ if (ext.fabricLoaderLocalMode) {
                 try {
                     zip.entries().each { java.util.zip.ZipEntry entry ->
                         byte[] data = entry.isDirectory() ? new byte[0] : zip.getInputStream(entry).withCloseable { it.bytes }
+                        if (!entry.isDirectory() && !entry.name.endsWith('.class') && !entry.name.endsWith('.jar')
+                                && !entry.name.endsWith('.png')) {
+                            // Checkout line endings depend on the platform (CRLF on Windows, LF on CI);
+                            // normalise text resources so both produce the same bytes.
+                            data = new String(data, java.nio.charset.StandardCharsets.ISO_8859_1)
+                                    .replace('\r\n', '\n')
+                                    .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)
+                        }
                         java.util.zip.ZipEntry copy = new java.util.zip.ZipEntry(entry.name)
                         copy.setTimeLocal(java.time.LocalDateTime.of(1980, 1, 1, 0, 0))
                         copy.setMethod(java.util.zip.ZipEntry.STORED)
