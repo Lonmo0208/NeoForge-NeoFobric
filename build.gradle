@@ -101,8 +101,12 @@ if (ext.fabricLoaderLocalMode) {
             // version.json records the SHA-1, and our Pages Maven serves those exact bytes.
             File jar = fabricLoaderJarFile
             File normalized = new File(jar.parentFile, jar.name + '.normalized')
+            java.util.TimeZone previousTimeZone = java.util.TimeZone.getDefault()
             java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar)
             try {
+                // ZipEntry's extended-timestamp extra field encodes the timezone-dependent epoch;
+                // pin UTC so CI (UTC) and Windows (UTC+8) write identical bytes.
+                java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone('UTC'))
                 java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(new FileOutputStream(normalized))
                 try {
                     zip.entries().each { java.util.zip.ZipEntry entry ->
@@ -132,6 +136,7 @@ if (ext.fabricLoaderLocalMode) {
                     out.close()
                 }
             } finally {
+                java.util.TimeZone.setDefault(previousTimeZone)
                 zip.close()
             }
             java.nio.file.Files.move(normalized.toPath(), jar.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
