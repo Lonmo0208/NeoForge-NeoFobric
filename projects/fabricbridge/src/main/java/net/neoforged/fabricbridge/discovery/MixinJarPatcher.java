@@ -5745,14 +5745,16 @@ public final class MixinJarPatcher {
      * null, throws, and aborts the handoff: the window never finishes coming up and a game test that then
      * asks for a world waits on a screen that never closes. The handler cannot be dropped (the screenshot
      * tests need it), so a null-check of { Minecraft.getInstance().gameRenderer} is prepended: without
-     * a renderer there is nothing to copy, and the call returns.
+     * a renderer there is nothing to copy, and the call returns its default value. This covers both
+     * the OpenGL (void) and Vulkan (VkImageBlit.Buffer) wrappers.
      */
     private static byte[] guardGametestBlitHandler(byte[] classBytes, String entryName) {
         if (!entryName.endsWith(".class")) {
             return null;
         }
         var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        if (!"net/fabricmc/fabric/mixin/client/gametest/input/GlCommandEncoderMixin".equals(internalName)) {
+        if (!"net/fabricmc/fabric/mixin/client/gametest/input/GlCommandEncoderMixin".equals(internalName)
+                && !"net/fabricmc/fabric/mixin/client/gametest/input/VulkanGpuSurfaceMixin".equals(internalName)) {
             return null;
         }
         ClassNode node;
@@ -5778,7 +5780,30 @@ public final class MixinJarPatcher {
             guard.add(new org.objectweb.asm.tree.FieldInsnNode(Opcodes.GETFIELD, "net/minecraft/client/Minecraft",
                     "gameRenderer", "Lnet/minecraft/client/renderer/GameRenderer;"));
             guard.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFNONNULL, start));
-            guard.add(new InsnNode(Opcodes.RETURN));
+            var returnType = Type.getReturnType(method.desc);
+            switch (returnType.getSort()) {
+                case Type.VOID -> guard.add(new InsnNode(Opcodes.RETURN));
+                case Type.BOOLEAN, Type.BYTE, Type.CHAR, Type.SHORT, Type.INT -> {
+                    guard.add(new InsnNode(Opcodes.ICONST_0));
+                    guard.add(new InsnNode(Opcodes.IRETURN));
+                }
+                case Type.LONG -> {
+                    guard.add(new InsnNode(Opcodes.LCONST_0));
+                    guard.add(new InsnNode(Opcodes.LRETURN));
+                }
+                case Type.FLOAT -> {
+                    guard.add(new InsnNode(Opcodes.FCONST_0));
+                    guard.add(new InsnNode(Opcodes.FRETURN));
+                }
+                case Type.DOUBLE -> {
+                    guard.add(new InsnNode(Opcodes.DCONST_0));
+                    guard.add(new InsnNode(Opcodes.DRETURN));
+                }
+                default -> {
+                    guard.add(new InsnNode(Opcodes.ACONST_NULL));
+                    guard.add(new InsnNode(Opcodes.ARETURN));
+                }
+            }
             guard.add(start);
             // The IFNONNULL target is inside the method, not at offset 0: class file version >= 50
             // requires a stack map frame at every branch target. The guard changes no locals.
