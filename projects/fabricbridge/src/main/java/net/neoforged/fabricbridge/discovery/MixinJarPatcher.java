@@ -242,276 +242,12 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    /**
-     * Adds every class name this class's stack map frames mention to {@code out}.
-     *
-     * <p>Frames are where the platform's frame computation resolves a merged type's hierarchy, so a name
-     * that only appears there stays invisible until the class is transformed - which is exactly how an
-     * optional integration becomes an accidental hard dependency (voxy-extra's replay hook).
-     */
-    private static void collectFrameTypes(byte[] classBytes, java.util.Set<String> out) {
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            for (var method : node.methods) {
-                for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                    if (insn instanceof org.objectweb.asm.tree.FrameNode frame) {
-                        collectFrameEntries(frame.local, out);
-                        collectFrameEntries(frame.stack, out);
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            // A class this pass cannot read contributes no candidates.
-        }
-    }
 
-    private static void collectFrameEntries(java.util.List<Object> frameEntries, java.util.Set<String> out) {
-        if (frameEntries == null) {
-            return;
-        }
-        for (var entry : frameEntries) {
-            if (entry instanceof String name && !name.startsWith("[") && name.indexOf('/') > 0) {
-                out.add(name);
-            }
-        }
-    }
 
-    /**
-     * Collects every frame type that exists nowhere the loader can reach, so
-     * {@link net.neoforged.fabricbridge.transform.FrameTypeStubProcessor} can synthesize it on demand.
-     *
-     * <p>Fabric's mixin class writer falls back to {@code Object} when it cannot find a type while
-     * computing a merged frame; the platform's writer looks the class file up instead and fails the whole
-     * class load with {@code Cannot find class com/replaymod/...} when there is none. The referenced class
-     * belongs to an optional integration whose every use sits behind a guard, so the program never needs
-     * it - only the frame computation wants to know its shape. A synthesized stub whose sole parent is
-     * {@code Object} gives that shape back: the merge resolves, the class loads, and the guard keeps the
-     * integration inert exactly like it is on Fabric.
-     *
-     * <p>Only names absent from the resolver's content and from every mod jar on disk are recorded, so a
-     * real class can never be shadowed - including the NeoForge mods, which the resolver cannot see
-     * because FML loads them. No class entry is written into the jar: a fake resource would be visible to
-     * mods that probe the classpath with {@code getResource}.
-     */
-    private static void writeFrameTypeStubs(Path jarPath, TargetResolver resolver,
-            java.util.Set<String> candidates, java.util.List<String> entries, java.util.Map<String, byte[]> patched) {
-        if (candidates.isEmpty()) {
-            return;
-        }
-        for (var name : candidates) {
-            if (name.startsWith("java/") || name.startsWith("javax/") || name.startsWith("jdk/")
-                    || name.startsWith("sun/") || name.startsWith("com/sun/")
-                    || resolver.apply(name) != null || allModJarClassNames(resolver).contains(name)
-                    || fmlLayerClassNames(resolver).contains(name)) {
-                continue;
-            }
-            // NeoFobric: a type the platform always provides (MixinExtras, the NeoForge/FML namespaces)
-            // must not be stubbed into this jar even when the probes above miss it - the stub would carry
-            // its package into the composite module, which then exports it alongside the platform's own
-            // module and the whole layer is refused ("Modules mixinextras.neoforge and neofobric.fabric.mods
-            // export package com.llamalad7.mixinextras.injector.wrapoperation"). At runtime the frame type
-            // resolves from the platform's module instead, which is the copy every other consumer sees.
-            var dottedPackage = name.contains("/")
-                    ? name.substring(0, name.lastIndexOf('/')).replace('/', '.')
-                    : name;
-            if (BridgeFabricModLocator.isPlatformNamespace(dottedPackage)
-                    || BridgeFabricModLocator.isAlwaysPlatformLibrary(dottedPackage)) {
-                LOGGER.info("[NeoFobric] Not stubbing the absent frame type {} - the platform's own module"
-                        + " provides it, and a stub here would make this jar's module export the package"
-                        + " alongside it", name);
-                continue;
-            }
-            try {
-                // Anything the running JVM already answers for (the JDK and the loader's own classes)
-                // needs no stub either.
-                Reflect.load(name.replace('/', '.'), Thread.currentThread().getContextClassLoader());
-                continue;
-            } catch (Throwable absent) {
-                // Falls through: nothing provides this name.
-            }
-            if (entries.contains(name + ".class") || patched.containsKey(name + ".class")) {
-                continue;
-            }
-            // Not written into the jar: a stub class entry would show up in classpath resource
-            // lookups (PolyCompose rejects the set when it sees an org/jetbrains/skia/Canvas.class
-            // resource). FrameTypeStubProcessor synthesizes the class when frame computation asks
-            // for it instead.
-            if (net.neoforged.fabricbridge.transform.FrameTypeStubs.register(name)) {
-                LOGGER.info("[NeoFobric] Will synthesize the absent frame type {} on demand (first seen in {}) so the platform's frame computation can resolve it",
-                        name, jarPath.getFileName());
-            }
-        }
-    }
 
-    private static java.util.Set<String> allModJarClassNames(TargetResolver resolver) {
-        var cached = resolver.modJarClassNames.get();
-        if (cached != null) {
-            return cached;
-        }
-        var names = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
-        try (var jars = Files.list(net.neoforged.fml.loading.FMLPaths.MODSDIR.get())) {
-            for (var jar : (Iterable<Path>) jars
-                    .filter(p -> p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar"))::iterator) {
-                collectJarClassNames(jar, names, 1);
-            }
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not scan the mod jars for the frame type check", t);
-        }
-        resolver.modJarClassNames.compareAndSet(null, names);
-        return resolver.modJarClassNames.get();
-    }
 
-    private static void collectJarClassNames(Path jarPath, java.util.Set<String> names, int nestedDepth) {
-        try (var zip = new ZipFile(jarPath.toFile())) {
-            var nested = new ArrayList<Path>();
-            var zipEntries = zip.entries();
-            while (zipEntries.hasMoreElements()) {
-                var entry = zipEntries.nextElement();
-                var name = entry.getName();
-                if (name.endsWith(".class")) {
-                    names.add(name.substring(0, name.length() - ".class".length()));
-                } else if (nestedDepth > 0 && (name.startsWith("META-INF/jarjar/") || name.startsWith("META-INF/jars/"))
-                        && name.endsWith(".jar")) {
-                    // Nested jars carry their classes too; copied out just far enough to read names.
-                    // Both folders occur in the wild: JarJar's metadata lives under META-INF/jarjar/,
-                    // while a mod may store the jars it declares there under META-INF/jars/ (LibJF keeps
-                    // its libjf-base module there). Scanning only jarjar/ counted those classes as absent
-                    // and stubbed them into the composite module, which then exported the same package as
-                    // the FML module: "Modules neofobric.fabric.mods and libjf_base export package
-                    // dev.jfronny.commons.throwable".
-                    var temp = Files.createTempFile("neofobric-jij-", ".jar");
-                    try (var stream = zip.getInputStream(entry)) {
-                        Files.copy(stream, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    }
-                    nested.add(temp);
-                }
-            }
-            for (var temp : nested) {
-                try {
-                    collectJarClassNames(temp, names, nestedDepth - 1);
-                } finally {
-                    deleteQuietly(temp);
-                }
-            }
-        } catch (Throwable t) {
-            // A jar that cannot be read contributes nothing to the name set.
-        }
-    }
 
-    /**
-     * {@return the class names FML's own layer provides, so a frame type they define is never stubbed}
-     *
-     * <p>NeoForge embeds libraries through jar-in-jar - {@code com.llamalad7.mixinextras} is the one that
-     * matters here - and FML puts them on the game layer as their own modules. At realigning time that
-     * layer does not exist yet, and neither {@code TargetResolver} (game content only) nor
-     * {@code allModJarClassNames} (the mods folder only) can see them, so a class such as
-     * {@code mixinextras.injector.wrapoperation.Operation} looked like it existed nowhere. Stubbing it
-     * then wrote that package into the Fabric composite module, and the JDK refused the layer:
-     *   Modules mixinextras.neoforge and neofobric.fabric.mods export package
-     *   com.llamalad7.mixinextras.injector.wrapoperation to module minecraft
-     * Reading the NeoForge jars here closes that gap: whatever the FML layer ships is off limits for stubs.
-     *
-     * <p>Scanned from {@code libraries/net/neoforged}, the same root {@code installedGameContent} uses, and
-     * only the jars whose name starts with {@code neoforge-} or {@code fml-} are read - the patched
-     * Minecraft jars next to them are already covered by the resolver. Nested {@code META-INF/jarjar}
-     * jars are followed one level, which is where mixinextras lives. The development launch has no
-     * libraries directory; the jars on the JVM class/module path are read as a fallback there.
-     */
-    private static java.util.Set<String> fmlLayerClassNames(TargetResolver resolver) {
-        var cached = resolver.fmlLayerClassNames.get();
-        if (cached != null) {
-            return cached;
-        }
-        var names = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
-        try {
-            // NeoFobric: the libraries root moves with the install layout. A standard install puts it
-            // under the game directory, while an isolated per-version install (game directory =
-            // .minecraft/versions/<version>) keeps it two levels above - scanning only the first shape
-            // missed the whole FML layer there, and the frame-type stubs then carried platform classes
-            // (MixinExtras) into the composite module, which the layer refuses to resolve.
-            var gameDir = FMLPaths.GAMEDIR.get();
-            var roots = new java.util.ArrayList<Path>();
-            roots.add(gameDir.resolve("libraries").resolve("net").resolve("neoforged"));
-            var parent = gameDir.getParent();
-            if (parent != null) {
-                roots.add(parent.resolve("libraries").resolve("net").resolve("neoforged"));
-                var grandParent = parent.getParent();
-                if (grandParent != null) {
-                    roots.add(grandParent.resolve("libraries").resolve("net").resolve("neoforged"));
-                }
-            }
-            for (var root : roots) {
-                if (!Files.isDirectory(root)) {
-                    continue;
-                }
-                try (var libs = Files.list(root)) {
-                    for (var lib : (Iterable<Path>) libs::iterator) {
-                        if (!Files.isDirectory(lib)) {
-                            continue;
-                        }
-                        try (var versions = Files.list(lib)) {
-                            for (var versionDir : (Iterable<Path>) versions::iterator) {
-                                if (!Files.isDirectory(versionDir)) {
-                                    continue;
-                                }
-                                try (var jars = Files.list(versionDir)) {
-                                    for (var jar : (Iterable<Path>) jars::iterator) {
-                                        var fileName = jar.getFileName().toString();
-                                        if (Files.isRegularFile(jar) && fileName.endsWith(".jar")
-                                                && isFmlLayerJar(fileName)) {
-                                            collectJarClassNames(jar, names, 1);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // A launcher layout that keeps the platform jars next to the game directory instead of a
-            // libraries tree: the name filter keeps everything that is not an FML-layer jar out.
-            try (var jars = Files.list(gameDir)) {
-                for (var jar : (Iterable<Path>) jars::iterator) {
-                    var fileName = jar.getFileName().toString();
-                    if (Files.isRegularFile(jar) && fileName.endsWith(".jar") && isFmlLayerJar(fileName)) {
-                        collectJarClassNames(jar, names, 1);
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not scan the FML layer jars for the frame type check", t);
-        }
-        try {
-            for (var property : List.of("java.class.path", "jdk.module.path")) {
-                var value = System.getProperty(property, "");
-                for (var entry : value.split(java.io.File.pathSeparator)) {
-                    if (entry.isEmpty()) {
-                        continue;
-                    }
-                    var path = Path.of(entry);
-                    var fileName = path.getFileName() == null ? "" : path.getFileName().toString();
-                    if (Files.isRegularFile(path) && fileName.endsWith(".jar") && isFmlLayerJar(fileName)) {
-                        collectJarClassNames(path, names, 1);
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not scan the class/module path for the FML layer check", t);
-        }
-        resolver.fmlLayerClassNames.compareAndSet(null, names);
-        return resolver.fmlLayerClassNames.get();
-    }
 
-    /** {@return whether {@code fileName} names a jar the FML/NeoForge layer contributes} */
-    private static boolean isFmlLayerJar(String fileName) {
-        return fileName.startsWith("neoforge-") || fileName.startsWith("fml-")
-                || fileName.startsWith("loader-") || fileName.startsWith("core-")
-                // The jarjar modules ship under their own names (mixinextras-neoforge-0.5.5.jar and
-                // friends); they are the whole reason this scan exists, so they are matched by content
-                // rather than by a prefix list that would go stale.
-                || fileName.contains("mixinextras");
-    }
 
 
 
@@ -919,10 +655,7 @@ public final class MixinJarPatcher {
             var value = java.util.Objects.requireNonNull(loader.get());
             var raced = sessionMemo.putIfAbsent(key, value);
             return (T) (raced != null ? raced : value);
-        }        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> modJarClassNames =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> fmlLayerClassNames =
-                new java.util.concurrent.atomic.AtomicReference<>();
+        }
         /** Target class to overwritten method names, read from the FML side's jars once per pass. */
         private volatile java.util.Map<String, java.util.Set<String>> platformOverwrites;
         private volatile String modSetStampCache;
@@ -1657,7 +1390,7 @@ public final class MixinJarPatcher {
                     patched.put(entry.getName(), modConfigTypesRenamed);
                 }
                 allClasses.add(versionMoved);
-                collectFrameTypes(versionMoved, frameStubCandidates);
+                net.neoforged.fabricbridge.patch.FrameTypeStubPlanner.collectFrameTypes(versionMoved, frameStubCandidates);
                 var blitGuarded = net.neoforged.fabricbridge.patch.GuardGametestBlitPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (blitGuarded != null) {
                     versionMoved = blitGuarded;
@@ -1851,7 +1584,7 @@ public final class MixinJarPatcher {
         // Stubs are a patch too: a jar whose frames mention a type that exists nowhere needs them even
         // when nothing else changed. Generating them after the empty check returned the original jar,
         // and Mixin still failed with "Cannot find class" at frame computation.
-        writeFrameTypeStubs(jarPath, resolver, frameStubCandidates, entries, patched);
+        net.neoforged.fabricbridge.patch.FrameTypeStubPlanner.writeFrameTypeStubs(jarPath, resolver, frameStubCandidates, entries, patched);
         if (patched.isEmpty()) {
             // Nothing to realign: drop a stale copy from an earlier run so the game layer goes back
             // to the untouched jar.
