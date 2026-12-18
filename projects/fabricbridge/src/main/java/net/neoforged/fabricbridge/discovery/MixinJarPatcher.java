@@ -244,11 +244,6 @@ public final class MixinJarPatcher {
      * protocols disjoint. Both endpoints here are bridged, so the new ids stay consistent with each
      * other.
      */
-    private static final Map<String, Map<String, String>> FABRIC_CHANNEL_RENAMES = Map.of(
-            "net/fabricmc/fabric/impl/networking/CommonVersionPayload.class",
-            Map.of("c:version", "neofobric:version"),
-            "net/fabricmc/fabric/impl/networking/CommonRegisterPayload.class",
-            Map.of("c:register", "neofobric:register"));
 
     /** Where a shaded platform-namespace class of a Fabric jar is moved to. */
     private static final String SHADED_PREFIX = "neofobric/shaded/";
@@ -382,38 +377,6 @@ public final class MixinJarPatcher {
      * @return the class bytes with the channel literal replaced, or the original when it is not one of
      *         the affected classes
      */
-    private static byte[] renameFabricVersionChannel(byte[] bytes, String entryName) {
-        var renames = FABRIC_CHANNEL_RENAMES.get(entryName);
-        if (renames == null) {
-            return bytes;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(bytes).accept(node, 0);
-            var changed = false;
-            for (var method : node.methods) {
-                for (var insn : method.instructions) {
-                    if (insn instanceof org.objectweb.asm.tree.LdcInsnNode ldc
-                            && ldc.cst instanceof String text
-                            && renames.containsKey(text)) {
-                        ldc.cst = renames.get(text);
-                        changed = true;
-                    }
-                }
-            }
-            if (!changed) {
-                return bytes;
-            }
-            var writer = new ClassWriter(0);
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Moved Fabric channels {} in {}", renames.keySet(), entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not move Fabric channels in {}", entryName, t);
-            return bytes;
-        }
-    }
-
     /**
      * Points Fabric API's overlay-condition handler at {@link net.neoforged.fabricbridge.PackOverlayGuard}.
      *
@@ -2622,7 +2585,6 @@ public final class MixinJarPatcher {
     }
 
     /** Fabric API's tooltip-order scraper: it reads {@code ItemStack} bytecode to learn the vanilla order. */
-    private static final String FABRIC_TOOLTIP_ORDER_SCANNER = "net/fabricmc/fabric/impl/item/VanillaTooltipProviderOrder";
 
     /** Fabric API's client-side tag loader: it reads tag files straight out of the mods' jars. */
     private static final String FABRIC_CLIENT_TAG_LOADER = "net/fabricmc/fabric/impl/tag/client/ClientTagsLoader";
@@ -4347,39 +4309,6 @@ public final class MixinJarPatcher {
      * "Found no component types in appendTooltip method". The component method still carries the exact
      * vanilla order - its list is the same one the registry appends - so the scan is pointed at it.
      */
-    private static byte[] retargetVanillaTooltipOrderScan(byte[] classBytes, String entryName) {
-        if (!FABRIC_TOOLTIP_ORDER_SCANNER.equals(entryName.replace(".class", ""))) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (insn instanceof org.objectweb.asm.tree.LdcInsnNode ldc && "addDetailsToTooltip".equals(ldc.cst)) {
-                    ldc.cst = "addDetailsToTooltipComponents";
-                    changed = true;
-                }
-            }
-        }
-
-        if (!changed) {
-            LOGGER.info("[NeoFobric] {} no longer names addDetailsToTooltip; the vanilla tooltip order scan"
-                    + " needs checking against NeoForge's ItemStack", FABRIC_TOOLTIP_ORDER_SCANNER.replace('/', '.'));
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed Fabric API's vanilla tooltip order scan at ItemStack#addDetailsToTooltipComponents");
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
-
     /** MixinExtras' wrapper handed to a {@code @WrapOperation} handler. */
     private static final String WRAP_OPERATION_DESC = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
     /** Dotted, for comparing against {@code Type#getClassName()}. */
@@ -4966,157 +4895,12 @@ public final class MixinJarPatcher {
      * {@code BlockState#getBedDirection} instead of {@code BedBlock#getBedOrientation}:
      * {@link FabricBridgeHooks#fireFabricModifySleepingDirection(Object, Object, Object)}.
      */
-    private static final java.util.Map<String, java.util.Set<String>> STRIP_HANDLER_METHODS = java.util.Map.ofEntries(
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/model/loading/ModelManagerMixin",
-                    java.util.Set.of("cancelVanillaDeserialize", "actuallyDeserializeModel", "resolveExtraModels")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/event/interaction/ItemStackMixin",
-                    java.util.Set.of("handleUseOnEvent")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/content/registry/fluid/EntityMixin",
-                    java.util.Set.of("checkIfInSwimmableFluid", "checkIfUnderSwimmableFluid", "checkIfStandingInSwimmableFluid",
-                            "checkCustomFluids", "preventParticlesInFluids")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/content/registry/fluid/LivingEntityMixin",
-                    java.util.Set.of("isInCustomFluid", "travelInCustomFluid", "tryOtherFluidsForFluidJumping",
-                            "customFluidDrowning", "fixDoubleUpdateForCustomFluids", "jumpInCustomFluid",
-                            "swapFluidForShallowCheck", "swapFluidTag")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/item/AbstractFurnaceBlockEntityMixin",
-                    java.util.Set.of("getCraftingRemainder")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/transfer/HopperBlockEntityMixin",
-                    java.util.Set.of("hookInsert", "hookExtract")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/particle/EntityMixin",
-                    java.util.Set.of("modifyBlockStateParticleOption")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/particle/LivingEntityMixin",
-                    java.util.Set.of("modifyBlockStateParticleOption")),
-            // Both bed hooks go: NeoForge's bed support runs through BlockState#setBedOccupied and
-            // BlockState#getBedDirection instead of the BedBlock/LivingEntity calls they anchor on, and the
-            // platform fires both events from its own bed code (see FabricBridgeHooks). The rest of the class -
-            // the damage and sleep events - applies, and is what Fabric mods actually use.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/entity/event/LivingEntityMixin",
-                    java.util.Set.of("onGetSleepingDirection", "setOccupiedState")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/entity/event/elytra/LivingEntityMixin",
-                    java.util.Set.of("injectElytraCheck")),
-            // Both handlers go, and neither is a loss: NeoForge's defaultCraftingReminder already asks the
-            // stack-aware ItemStack#getCraftingRemainder, which is the whole point of Fabric's pair. Keeping
-            // half of it would be worse than keeping none - the remainder handler reads the stack the capture
-            // handler shares with it.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/item/CraftingRecipeMixin",
-                    java.util.Set.of("captureStack", "getStackRemainder")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/content/registry/FuelValuesMixin",
-                    java.util.Set.of("build")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/content/registry/fluid/AbstractBoatMixin",
-                    java.util.Set.of("customFluidSupport")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/event/interaction/ServerGamePacketListenerImplMixin",
-                    java.util.Set.of("onPickItemFromBlock")),
-            // NeoForge fixes MC-232360 itself - it asks BlockState#isEmpty instead of isAir, in both the section
-            // and its block counter - so Fabric's redirect has nothing left to correct. ForgifiedFabricAPI has no
-            // counterpart for either file.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/block/LevelChunkSectionMixin",
-                    java.util.Set.of("modifyAirCheck")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/block/ChunkSectionBlockStateCounterMixin",
-                    java.util.Set.of("modifyAirCheck")),
-            // Same shape: NeoForge's watchdog report prints entire stacks through its own ThreadInfoUtil, which
-            // is what Fabric's modifier substituted.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/crash/report/info/ServerWatchdogMixin",
-                    java.util.Set.of("printEntireThreadDump")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/renderer/block/particle/ScreenEffectRendererMixin",
-                    java.util.Set.of("onReturnGetInWallBlockState")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/renderer/block/render/LevelRendererMixin",
-                    java.util.Set.of("cancelCollectParts")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/sound/SoundEngineMixin",
-                    java.util.Set.of("getStream")),
-            // The custom-fluid HUD bubbles, the renderer API's material flag proxy on the extractor path, and the
-            // screen API's render hook: each fails on a NeoForge-rewritten body while its own class carries the
-            // hooks Fabric mods actually use - ScreenEvents.remove/beforeTick/afterTick and the renderer API's
-            // siblings - so dropping the one that cannot bind brings the rest back. What is lost is the fluid
-            // bubble overlay, the material flags on that one path, and ScreenEvents' before/after render pair.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/content/registry/client/fluid/HudMixin",
-                    java.util.Set.of("popTheBubbleForCustomFluids")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/renderer/block/render/LevelExtractorMixin",
-                    java.util.Set.of("hasMaterialFlagProxy")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/screen/GuiMixin",
-                    java.util.Set.of("onExtractGui")),
-            // The HUD layer API's wraps of the direct overlay calls: NeoForge's Hud no longer makes them, it
-            // registers the same overlays with its GuiLayerManager instead - which is the machinery the bridge's
-            // FabricHudLayers already hooks - so Fabric's layer API keeps working and these wraps are obsolete.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/rendering/HudMixin",
-                    java.util.Set.of("wrapAirBar", "wrapArmorBar", "wrapBossHealthOverlay", "wrapChat", "wrapCrosshair",
-                            "wrapDemoTimer", "wrapExperienceLevel", "wrapExtractInfoBar", "wrapExtractSpectatorGui",
-                            "wrapFoodBar", "wrapHealthBar", "wrapHeldItemTooltip", "wrapHotbar", "wrapMiscOverlays",
-                            "wrapMobEffectOverlay", "wrapMountHealth", "wrapOverlayMessage", "wrapPlayerList",
-                            "wrapScoreboardSidebar", "wrapSleepOverlay", "wrapSpectatorMenu", "wrapTitleAndSubtitle")),
-            // Datagen's tag provider: the argument modifier watches a body NeoForge rewrote. Datagen only.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/datagen/TagsProviderMixin",
-                    java.util.Set.of("addReplaced")),
-            // The menu hooks NeoForge's wider openMenu overload displaced. ForgifiedFabricAPI solves this
-            // shape differently - and much better than parameter realignment ever did: it makes Fabric's
-            // ExtendedMenuType speak NeoForge's own menu-extension interface (IContainerFactory), so the
-            // opening data rides NeoForge's extraDataWriter - the server-side hook writes it, and NeoForge's
-            // own client path reads it and calls the three-argument create. None of the three injections this
-            // class carries is needed on that route. The bridge half of it is a platform-side hook that fills
-            // extraDataWriter for a Fabric ExtendedMenuProvider, plus making the loaded ExtendedMenuType
-            // implement IContainerFactory; until that is written the handlers stay dropped, and an extended
-            // menu - Fabric API's name for a menu that carries opening data, which TechReborn, Create and
-            // bclib all use for their block screens - reaches the client as a vanilla open-screen packet,
-            // which disconnects it.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/menu/ServerPlayerMixin",
-                    java.util.Set.of("fabric_storeOpenedMenu", "fabric_closeContainerScreenIfAllowed", "fabric_replaceVanillaScreenPacket")),
-            // The next round of the same: the item API's client-side block breaking hook and the renderer API's
-            // model wrapper remembering the bakery.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/item/client/MultiPlayerGameModeMixin",
-                    java.util.Set.of("fabricItemContinueBlockBreakingInject")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/renderer/block/model/SimpleModelWrapperMixin",
-                    java.util.Set.of("storeModelBakery")),
-            // The fluid renderer kept FA's head hook (custom fluid *appearance* still gets its chance) but this
-            // expression modifier watches a vanilla check NeoForge's rewritten tesselate no longer performs.
-            // What is lost is FA's say in the "is this face an overlay" decision, not the fluid API itself.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/rendering/fluid/FluidRendererMixin",
-                    java.util.Set.of("modifyNonOverlayCheck")),
-            // Both sign screens build their texture with Identifier.parse(...).withPrefix(...) now, so the
-            // withDefaultNamespace call these wrap is gone. Known difference: a custom SignType registered through
-            // Fabric's API falls back to the minecraft: namespace for the GUI texture instead of its own.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/object/builder/client/SignEditScreenMixin",
-                    java.util.Set.of("init")),
-            java.util.Map.entry("net/fabricmc/fabric/mixin/object/builder/client/HangingSignEditScreenMixin",
-                    java.util.Set.of("init")),
-            // The moving-block submission of FA's material flags (the same wrap LevelExtractorMixin carried, at
-            // the other end of the pipeline). Everything else in this class - the Mesh-taking submit methods that
-            // make FRAPI work at all - stays.
-            java.util.Map.entry("net/fabricmc/fabric/mixin/client/renderer/submit/SubmitNodeCollectionMixin",
-                    java.util.Set.of("hasMaterialFlagProxy")));
 
     /**
      * Removes the injector handlers named by {@link #STRIP_HANDLER_METHODS} from an allowlisted mixin
      * class. Handlers are registrations Mixin scans for, never code the target calls, so removing one
      * only means that injection does not happen.
      */
-    private static byte[] stripListedInjectorHandlers(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        var handlerNames = STRIP_HANDLER_METHODS.get(internalName);
-        if (handlerNames == null) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var removed = node.methods.stream()
-                .filter(m -> handlerNames.contains(m.name))
-                .map(m -> m.name + m.desc)
-                .toList();
-        if (removed.isEmpty()) {
-            return null;
-        }
-        node.methods.removeIf(m -> handlerNames.contains(m.name));
-        LOGGER.info("[NeoFobric] Removed {} injector handler(s) from {}: {}",
-                removed.size(), internalName, removed);
-        return writeClass(node);
-    }
-
     public static byte[] stripCollidingDuckMembers(byte[] classBytes, String entryName,
             java.util.function.Function<String, byte[]> targetBytecode) {
         if (!entryName.endsWith(".class")) {
@@ -6210,7 +5994,7 @@ public final class MixinJarPatcher {
                         bytes = shadedBytes;
                     }
                 }
-                var versionMoved = renameFabricVersionChannel(bytes, entry.getName());
+                var versionMoved = net.neoforged.fabricbridge.patch.FabricChannelRenamePass.INSTANCE.apply(bytes, entry.getName());
                 if (versionMoved != bytes) {
                     patched.put(entry.getName(), versionMoved);
                 }
@@ -6293,7 +6077,7 @@ public final class MixinJarPatcher {
                 }
                 // Runs for plain classes too: the tooltip-order scanner is an ordinary implementation class,
                 // not a mixin.
-                var orderScanRetargeted = retargetVanillaTooltipOrderScan(versionMoved, entry.getName());
+                var orderScanRetargeted = net.neoforged.fabricbridge.patch.TooltipOrderScanPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (orderScanRetargeted != null) {
                     versionMoved = orderScanRetargeted;
                     patched.put(entry.getName(), versionMoved);
@@ -6467,7 +6251,7 @@ public final class MixinJarPatcher {
                 if (stripped != null) {
                     source = stripped;
                 }
-                var handlerStripped = stripListedInjectorHandlers(source, entry.getName());
+                var handlerStripped = net.neoforged.fabricbridge.patch.StripListedInjectorHandlersPass.INSTANCE.apply(source, entry.getName());
                 if (handlerStripped != null) {
                     source = handlerStripped;
                 }
