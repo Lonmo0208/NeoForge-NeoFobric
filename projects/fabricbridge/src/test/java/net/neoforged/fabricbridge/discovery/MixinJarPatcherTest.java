@@ -110,6 +110,6 @@ class MixinJarPatcherTest {
         assertEquals(List.of("I", "D", "Ljava/lang/String;"), MixinJarPatcher.parametersFor(handler));
         // A handler with no parameter annotations carries no sugar, so no index is skipped.
         assertFalse(net.neoforged.fabricbridge.patch.MixinAsmSupport.hasSugar(handler, 0));
-        assertFalse(MixinJarPatcher.declaresSugar(null));
+        assertFalse(net.neoforged.fabricbridge.patch.MixinAsmSupport.declaresSugar(null));
     }
 }
