@@ -953,12 +953,23 @@ public final class MixinJarPatcher {
      * the stale file is replaced by a later launch that starts without it open.
      */
     static Path moveAside(Path temporary, Path target) throws IOException {
+        return moveAside(temporary, target, (source, destination) ->
+                Files.move(source, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING));
+    }
+
+    /** Supplies the move for {@link #moveAside(Path, Path)}; tests use it to simulate a locked sibling. */
+    @FunctionalInterface
+    interface MoveOperation {
+        void move(Path source, Path destination) throws IOException;
+    }
+
+    static Path moveAside(Path temporary, Path target, MoveOperation move) throws IOException {
         var alternative = target.resolveSibling(target.getFileName() + ".next");
         try {
-            Files.move(temporary, alternative, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            move.move(temporary, alternative);
         } catch (java.nio.file.AccessDeniedException e) {
             alternative = target.resolveSibling(target.getFileName() + "." + System.nanoTime() + ".jar");
-            Files.move(temporary, alternative, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            move.move(temporary, alternative);
         }
         LOGGER.info("[NeoFobric] {} is open in this process; the patched copy landed as {}",
                 target.getFileName(), alternative.getFileName());
