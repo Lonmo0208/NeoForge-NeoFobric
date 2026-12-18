@@ -50,19 +50,21 @@ import net.neoforged.fabricbridge.transform.MixinHandlerDescriptorFixer;
 import net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor;
 
 /**
- * Applies {@link MixinHandlerDescriptorFixer} to the Mixin classes of a Fabric mod jar.
+ * Rewrites the class entries of a Fabric mod jar through an ordered pipeline of compatibility passes.
  *
- * <p>The rewrite has to reach the bytes sponge-mixin reads. FML's mixin service resolves those
+ * <p>The rewrites have to reach the bytes sponge-mixin reads. FML's mixin service resolves those
  * through {@code ClassLoader.getResourceAsStream}, i.e. straight from the jar entry, and FML's
  * {@code FMLLoader#getBasePaths} only understands its own {@code JarContents} implementations - a
  * custom overlay makes FML abort at startup with "Don't know how to handle ...". Patching the jar
  * entry is therefore the layer that actually works, and it is also what nested jars already get:
  * the locator extracts them into {@code .neofobric/processedMods} before the game layer is built.
  *
- * <p>The rewrite needs no marker to stay idempotent: once a handler's parameters match its
- * target's order, the fixer finds no permutation and reports no change, so re-running the bridge on
- * an already patched jar costs one read pass and rewrites nothing. If the target class cannot be
- * resolved the jar is left untouched, letting FML's own diagnostics report the mixin.
+ * <p>The ordered pass chains live in {@link MixinPassPlan}: every class runs through the common
+ * chain, then either the plain-class chain or the mixin chain. The passes feed one another in that
+ * order (annotation realignment before the descriptor fixer, the fixer before the handler wideners,
+ * the duck-interface guard last), so the chain is kept declarative and covered by an ordering test.
+ * Patching is idempotent: once every handler matches its target the chain reports no change and the
+ * jar is left untouched, letting FML's own diagnostics report anything that still cannot resolve.
  */
 public final class MixinJarPatcher {
     private static final Logger LOGGER = LoggerFactory.getLogger(MixinJarPatcher.class);
@@ -171,7 +173,7 @@ public final class MixinJarPatcher {
      * what ForgeConfigAPIPort does, and those copies have to keep being shadowed by the platform (with the
      * bridge redirecting the call sites it needs) or the two forks end up half-used and neither works.
      */
-    private static java.util.Map<String, String> platformNamespaceShadingPlan(java.util.zip.ZipFile zip,
+    private static Map<String, String> platformNamespaceShadingPlan(ZipFile zip,
             TargetResolver resolver) {
         var plan = new java.util.LinkedHashMap<String, String>();
         var it = zip.entries();
@@ -234,7 +236,7 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    private static boolean declaresMethod(java.util.List<MethodNode> methods, String name, String desc) {
+    private static boolean declaresMethod(List<MethodNode> methods, String name, String desc) {
         for (var method : methods) {
             if (method.name.equals(name) && method.desc.equals(desc)) {
                 return true;
@@ -243,7 +245,7 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    private static boolean declaresField(java.util.List<org.objectweb.asm.tree.FieldNode> fields, String name, String desc) {
+    private static boolean declaresField(List<org.objectweb.asm.tree.FieldNode> fields, String name, String desc) {
         for (var field : fields) {
             if (field.name.equals(name) && field.desc.equals(desc)) {
                 return true;
@@ -269,26 +271,12 @@ public final class MixinJarPatcher {
     /**
      * {@return whether the constructor-selector repair runs on this class}
      *
-     * <p>Fabric's model loading mixin is always in; {@code -Dneofobric.ctorRetarget} adds comma-separated
-     * class name fragments for the one-by-one verification of the other selectors (see the pass below and
-     * the dormant-injection notes in the handoff document). Handlers whose arguments pin their constructor
-     * are skipped by the pass itself, so enabling a class here cannot orphan a live injection.
+     * <p>Fabric's model loading mixin is the only class whose constructor selector the bridge repairs.
+     * Handlers whose arguments pin their constructor are skipped by the pass itself, so the repair cannot
+     * orphan a live injection.
      */
-    private static boolean retargetCtorSelectorEnabled(String entryName) {
-        if (entryName.contains("client/model/loading")) {
-            return true;
-        }
-        var extra = BridgeOptions.system().string(BridgeOptions.Option.CTOR_RETARGET);
-        if (extra == null || extra.isEmpty()) {
-            return false;
-        }
-        for (var fragment : extra.split(",")) {
-            var trimmed = fragment.strip();
-            if (!trimmed.isEmpty() && entryName.contains(trimmed)) {
-                return true;
-            }
-        }
-        return false;
+    static boolean retargetCtorSelectorEnabled(String entryName) {
+        return entryName.contains("client/model/loading");
     }
 
 
@@ -329,7 +317,8 @@ public final class MixinJarPatcher {
      * <p>Nothing is rewritten here. A mixin that is itself an enum is the feature's shape, and the target has to be
      * part of the game for the platform marker to be there in the first place.
      */
-    private static void noteFabricEnumExtensions(byte[] classBytes, String entryName, TargetResolver resolver) {
+    static void noteFabricEnumExtensions(byte[] classBytes, String entryName,
+            net.neoforged.fabricbridge.patch.TargetSession resolver) {
         if (!entryName.endsWith(".class")) {
             return;
         }
@@ -346,7 +335,7 @@ public final class MixinJarPatcher {
         for (var target : mixinTargets(node)) {
             var targetClass = resolver.apply(target);
             if (targetClass != null && targetClass.length > 0) {
-                net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor.registerEnumExtensionTarget(target);
+                NeoFobricClassTweakerProcessor.registerEnumExtensionTarget(target);
             }
         }
     }
@@ -581,17 +570,6 @@ public final class MixinJarPatcher {
 
 
 
-    private static String annotationString(AnnotationNode annotation, String key) {
-        if (annotation.values == null) {
-            return null;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (key.equals(annotation.values.get(i)) && annotation.values.get(i + 1) instanceof String text) {
-                return text;
-            }
-        }
-        return null;
-    }
 
 
 
@@ -663,7 +641,13 @@ public final class MixinJarPatcher {
     static Path realignedPath(Path jarPath) {
         var fileName = jarPath.getFileName().toString();
         var parent = jarPath.toAbsolutePath().normalize().getParent();
-        var modsDir = FMLPaths.MODSDIR.get().toAbsolutePath().normalize();
+        Path modsDir;
+        try {
+            modsDir = FMLPaths.MODSDIR.get().toAbsolutePath().normalize();
+        } catch (Throwable t) {
+            // Unit tests and tooling can invoke the patcher without an initialized FML environment.
+            modsDir = parent;
+        }
         if (modsDir.equals(parent)) {
             return modsDir.resolve(CACHE_DIR_NAME).resolve(fileName + PATCHED_SUFFIX);
         }
@@ -705,8 +689,6 @@ public final class MixinJarPatcher {
         // (and the reverse: a normal cache hid the switch's effect).
         var stamp = new StringBuilder();
         for (var name : new String[] {
-                "neofobric.debugContinuity",
-                "neofobric.ctorRetarget",
                 "neofobric.noTransferBridge",
                 "neofobric.noHandlerFix",
                 "neofobric.noHandlerExtension",
@@ -719,8 +701,7 @@ public final class MixinJarPatcher {
                 "neofobric.keepOwoFreezeHooks",
                 "neofobric.keepRegistrySyncBlocksMixin",
                 "neofobric.keepReglassCreativeMixin",
-                "neofobric.noIrisModPipelineFallback",
-                "neofobric.debugDropNoxesiumMixins"}) {
+                "neofobric.noIrisModPipelineFallback"}) {
             stamp.append(name).append('=').append(System.getProperty(name, "")).append(';');
         }
         return stamp.toString();
@@ -823,13 +804,13 @@ public final class MixinJarPatcher {
         private static final int MEMO_ENTRY_LIMIT = 512 * 1024;
         private static final long MEMO_BYTE_BUDGET = 64L * 1024 * 1024;
 
-        private final java.util.List<Path> gameContent;
-        private final java.util.List<Path> extraJars;
-        private final java.util.Map<Path, JarContents> openJars = new java.util.concurrent.ConcurrentHashMap<>();
-        private final java.util.Map<String, byte[]> memo = new java.util.concurrent.ConcurrentHashMap<>();
+        private final List<Path> gameContent;
+        private final List<Path> extraJars;
+        private final Map<Path, JarContents> openJars = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<String, byte[]> memo = new java.util.concurrent.ConcurrentHashMap<>();
         private final java.util.concurrent.atomic.AtomicLong memoBytes = new java.util.concurrent.atomic.AtomicLong();
-        private volatile java.util.Map<String, Path> extraIndex;
-        private final java.util.Map<String, Object> sessionMemo = new java.util.concurrent.ConcurrentHashMap<>();
+        private volatile Map<String, Path> extraIndex;
+        private final Map<String, Object> sessionMemo = new java.util.concurrent.ConcurrentHashMap<>();
 
         @Override
         @SuppressWarnings("unchecked")
@@ -843,7 +824,7 @@ public final class MixinJarPatcher {
             return (T) (raced != null ? raced : value);
         }
         /** Target class to overwritten method names, read from the FML side's jars once per pass. */
-        private volatile java.util.Map<String, java.util.Set<String>> platformOverwrites;
+        private volatile Map<String, java.util.Set<String>> platformOverwrites;
         private volatile String modSetStampCache;
 
         /**
@@ -851,9 +832,9 @@ public final class MixinJarPatcher {
          * @param extraJars the Fabric jars of this pass, searched as a fallback for targets that live in
          *            another Fabric mod
          */
-        public TargetResolver(java.util.List<Path> gameContent, java.util.Collection<Path> extraJars) {
-            this.gameContent = java.util.List.copyOf(gameContent);
-            this.extraJars = java.util.List.copyOf(extraJars);
+        public TargetResolver(List<Path> gameContent, java.util.Collection<Path> extraJars) {
+            this.gameContent = List.copyOf(gameContent);
+            this.extraJars = List.copyOf(extraJars);
         }
 
         @Override
@@ -879,7 +860,7 @@ public final class MixinJarPatcher {
                 return cached;
             }
             var builder = new StringBuilder();
-            var names = new java.util.ArrayList<>(extraJars);
+            var names = new ArrayList<>(extraJars);
             names.sort(java.util.Comparator.comparing(Path::toString));
             for (var jar : names) {
                 try {
@@ -907,13 +888,28 @@ public final class MixinJarPatcher {
             var builder = new StringBuilder();
             for (var root : gameContent) {
                 try {
-                    builder.append(Files.size(root)).append(':').append(Files.getLastModifiedTime(root).toMillis()).append(',');
+                    builder.append(contentEntryStamp(root)).append(',');
                 } catch (Throwable t) {
                     builder.append("?,");
                 }
             }
             contentStamp = builder.toString();
             return contentStamp;
+        }
+
+        private static String contentEntryStamp(Path root) throws IOException {
+            if (!Files.isDirectory(root)) {
+                return Files.size(root) + ":" + Files.getLastModifiedTime(root).toMillis();
+            }
+            long total = 0;
+            long latest = 0;
+            try (var files = Files.walk(root)) {
+                for (var file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
+                    total += Files.size(file);
+                    latest = Math.max(latest, Files.getLastModifiedTime(file).toMillis());
+                }
+            }
+            return "exploded:" + total + ":" + latest;
         }
 
         private volatile String contentStamp;
@@ -1030,7 +1026,7 @@ public final class MixinJarPatcher {
          * <p>This replaces the previous per-lookup walk of the mods folder, which opened and probed
          * every jar in it (nested jars included) for each class the game content did not have.
          */
-        private java.util.Map<String, Path> extraIndex() {
+        private Map<String, Path> extraIndex() {
             var index = extraIndex;
             if (index != null) {
                 return index;
@@ -1079,9 +1075,9 @@ public final class MixinJarPatcher {
      * @return the jar the game layer should load: the original when nothing changed, otherwise a
      *         realigned copy next to it
      */
-    public static Path patchJar(Path jarPath, java.util.List<Path> gameContent) {
-        try (var resolver = new TargetResolver(gameContent, java.util.List.of())) {
-            return patchJar(jarPath, resolver, java.util.Map.of());
+    public static Path patchJar(Path jarPath, List<Path> gameContent) {
+        try (var resolver = new TargetResolver(gameContent, List.of())) {
+            return patchJar(jarPath, resolver, Map.of());
         }
     }
 
@@ -1092,7 +1088,7 @@ public final class MixinJarPatcher {
      *         realigned copy next to it
      */
     public static Path patchJar(Path jarPath, TargetResolver resolver) {
-        return patchJar(jarPath, resolver, java.util.Map.of());
+        return patchJar(jarPath, resolver, Map.of());
     }
 
     /** Prefix of the names colliding accessor members are moved to. */
@@ -1120,27 +1116,27 @@ public final class MixinJarPatcher {
      * refused ("cannot reduce visibility"). The bridge never reads those jars for anything else, so their mixin
      * classes are collected here, once, from the mods folder next to the Fabric jars.
      */
-    private static java.util.Map<String, java.util.Set<String>> platformOverwrites(java.nio.file.Path jarPath, TargetResolver resolver) {
+    private static Map<String, java.util.Set<String>> platformOverwrites(Path jarPath, TargetResolver resolver) {
         var cached = resolver.platformOverwrites;
         if (cached != null) {
             return cached;
         }
         // The mods folder itself, not the jar's parent: a nested jar sits under .neofobric/processedMods.
-        java.nio.file.Path modsDir;
+        Path modsDir;
         try {
-            modsDir = net.neoforged.fml.loading.FMLPaths.MODSDIR.get();
+            modsDir = FMLPaths.MODSDIR.get();
         } catch (Throwable t) {
             modsDir = jarPath.getParent();
         }
-        var collected = new java.util.ArrayList<byte[]>();
+        var collected = new ArrayList<byte[]>();
         var jars = 0;
-        try (var listing = java.nio.file.Files.list(modsDir)) {
-            for (var path : (Iterable<java.nio.file.Path>) listing::iterator) {
-                if (!java.nio.file.Files.isRegularFile(path)
+        try (var listing = Files.list(modsDir)) {
+            for (var path : (Iterable<Path>) listing::iterator) {
+                if (!Files.isRegularFile(path)
                         || !path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
                     continue;
                 }
-                try (var zip = new java.util.zip.ZipFile(path.toFile())) {
+                try (var zip = new ZipFile(path.toFile())) {
                     if (zip.getEntry("META-INF/neoforge.mods.toml") == null) {
                         // A Fabric jar: the scan below already sees those, through the locator.
                         continue;
@@ -1164,13 +1160,13 @@ public final class MixinJarPatcher {
             LOGGER.debug("[NeoFobric] Could not list {} for the platform overwrite check", modsDir, e);
         }
         var overwrites = 0;
-        java.util.Map<String, java.util.Set<String>> result;
+        Map<String, java.util.Set<String>> result;
         try {
             result = net.neoforged.fabricbridge.transform.MixinAccessScanner.overwritesOf(collected);
             overwrites = result.values().stream().mapToInt(java.util.Set::size).sum();
         } catch (Throwable t) {
             LOGGER.warn("[NeoFobric] Could not read the FML side's overwrites", t);
-            result = java.util.Map.of();
+            result = Map.of();
         }
         LOGGER.info("[NeoFobric] Read {} mixin class(es) from {} NeoForge jar(s): {} class(es)/{} member(s) are overwritten and stay private",
                 collected.size(), jars, result.size(), overwrites);
@@ -1200,7 +1196,7 @@ public final class MixinJarPatcher {
     }
 
     public static Path patchJar(Path jarPath, TargetResolver resolver,
-            java.util.Map<String, java.util.Map<String, String>> accessorRenames) {
+            Map<String, Map<String, String>> accessorRenames) {
         if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_JAR_PATCHER)) {
             return jarPath;
         }
@@ -1271,6 +1267,16 @@ public final class MixinJarPatcher {
                     }
                 }
             }
+            var jarContext = new net.neoforged.fabricbridge.patch.PassContext(
+                    jarPath, resolver, jarInterfaces, accessorRenames, platformShading, currentEnvironmentName(),
+                    allClasses::add,
+                    classBytes -> net.neoforged.fabricbridge.patch.FrameTypeStubPlanner.collectFrameTypes(classBytes, frameStubCandidates),
+                    (path, content) -> {
+                        if (!patched.containsKey(path)) {
+                            entries.add(path);
+                            patched.put(path, content);
+                        }
+                    });
             var it = zip.entries();
             while (it.hasMoreElements()) {
                 var entry = it.nextElement();
@@ -1321,366 +1327,27 @@ public final class MixinJarPatcher {
                     continue;
                 }
                 var bytes = readEntry(zip, entry);
-                if (!platformShading.isEmpty()) {
-                    var shadedBytes = net.neoforged.fabricbridge.patch.PlatformNamespaceRemapPass.apply(bytes, platformShading);
-                    if (shadedBytes != null) {
-                        var entryInternalName = entry.getName().substring(0, entry.getName().length() - ".class".length());
-                        var shadedName = platformShading.get(entryInternalName);
-                        if (shadedName != null) {
-                            // This class moves: it is a plain implementation class, so no later pass needs to
-                            // see it. The writer walks `entries`, so the new name has to be registered and the
-                            // old one dropped, or the shaded class never reaches the jar.
-                            patched.put(shadedName + ".class", shadedBytes);
-                            entries.add(shadedName + ".class");
-                            entries.remove(entry.getName());
-                            continue;
-                        }
-                        patched.put(entry.getName(), shadedBytes);
-                        bytes = shadedBytes;
-                    }
+                var context = jarContext.forEntry(entry.getName());
+                var common = MixinPassPlan.COMMON.apply(bytes, context);
+                if (context.entryMoved()) {
+                    var movedName = context.entryName();
+                    patched.put(movedName, common.bytes());
+                    entries.add(movedName);
+                    entries.remove(entry.getName());
+                    continue;
                 }
-                var versionMoved = net.neoforged.fabricbridge.patch.FabricChannelRenamePass.INSTANCE.apply(bytes, entry.getName());
-                if (versionMoved != bytes) {
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var c2mePrologue = net.neoforged.fabricbridge.compbridlnk.C2meCompat
-                        .neutraliseWorkerPrologue(versionMoved, entry.getName());
-                if (c2mePrologue != null) {
-                    versionMoved = c2mePrologue;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var c2meShutdownWait = net.neoforged.fabricbridge.compbridlnk.C2meCompat
-                        .boundShutdownWait(versionMoved, entry.getName());
-                if (c2meShutdownWait != null) {
-                    versionMoved = c2meShutdownWait;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // The Sift's chunk serializer cancels its own RETURN injection point even when it did
-                // not replace the chunk, which skips the RETURN handler ScalableLux uses to restore
-                // saved light. Pointed compatibility, so it lives in compbridlnk.
-                var siftSerializer = net.neoforged.fabricbridge.compbridlnk.TheSiftCompat
-                        .keepLightRestoreHook(versionMoved, entry.getName());
-                if (siftSerializer != null) {
-                    versionMoved = siftSerializer;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // Voxy's renderer constructor calls System.gc() unconditionally. On a large instance
-                // that full collection parks the render thread for tens of seconds every time the
-                // level extractor refreshes. Only collect when the heap is actually under pressure.
-                var voxyForcedGc = net.neoforged.fabricbridge.compbridlnk.VoxyGcCompat
-                        .replaceForcedGc(versionMoved, entry.getName());
-                if (voxyForcedGc != null) {
-                    versionMoved = voxyForcedGc;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // Temporary diagnostic for the connected-textures pipeline, off unless asked for with
-                // -Dneofobric.debugContinuity=true: it logs whether the CTM scan runs, how many definitions
-                // it finds, and whether any block model gets wrapped. Counters do not tell apart a listener
-                // that never runs from one that finds nothing, and the mod itself is silent either way.
-                var ctmProbed = net.neoforged.fabricbridge.patch.InjectContinuityProbePass.INSTANCE.apply(versionMoved, entry.getName());
-                if (ctmProbed != null) {
-                    versionMoved = ctmProbed;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // The five-argument model path is answered inside Continuity's own jar: a Fabric mod's
-                // class loader cannot see the bridge's module, so the helper class is written into that
-                // jar rather than linked from here. Sodium's NeoForge build collects models through this
-                // path when its FRAPI emitter is unavailable.
-                var ctmParts = net.neoforged.fabricbridge.compbridlnk.ContinuityCompat
-                        .addContextAwareCollectParts(versionMoved, entry.getName());
-                if (ctmParts != null) {
-                    versionMoved = ctmParts;
-                    patched.put(entry.getName(), versionMoved);
-                    var ctmHelper = net.neoforged.fabricbridge.compbridlnk.ContinuityCompat.helperClass();
-                    if (ctmHelper != null && !patched.containsKey(
-                            net.neoforged.fabricbridge.compbridlnk.ContinuityCompat.HELPER_ENTRY)) {
-                        entries.add(net.neoforged.fabricbridge.compbridlnk.ContinuityCompat.HELPER_ENTRY);
-                        patched.put(net.neoforged.fabricbridge.compbridlnk.ContinuityCompat.HELPER_ENTRY,
-                                ctmHelper);
-                    }
-                }
-                var wrapperParts = net.neoforged.fabricbridge.patch.AddContextAwareWrapperCollectPartsPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (wrapperParts != null) {
-                    versionMoved = wrapperParts;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // First of the retargets: everything below reads targets and anchors, so a reference to a
-                // sibling build's loader package has to be on the build that loads before they look.
-                var loaderLayoutRetargeted = net.neoforged.fabricbridge.patch.RetargetLoaderSpecificLayoutPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
-                if (loaderLayoutRetargeted != null) {
-                    versionMoved = loaderLayoutRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // The platform split some constructors in two, so a name-only <init> selector lands on the
-                // delegating half that nothing calls; point those selectors at the half with the body. Kept
-                // to the model loading mixin of Fabric API: that pipeline was dead and reviving it is the fix
-                // for model plugins (Continuity's connected textures among them), while the other same-shape
-                // selectors in the current mod set wake up machinery that has never run under this bridge -
-                // each has to be verified on its own before it may join by default. -Dneofobric.ctorRetarget
-                // takes comma-separated class name fragments for that verification run (never commit a value
-                // into the default set without a run that shows the world still loading).
-                var ctorSelectorRetargeted = retargetCtorSelectorEnabled(entry.getName())
-                        ? net.neoforged.fabricbridge.patch.RetargetAmbiguousConstructorSelectorsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver)
-                        : null;
-                if (ctorSelectorRetargeted != null) {
-                    versionMoved = ctorSelectorRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // Runs for plain classes too: the tooltip-order scanner is an ordinary implementation class,
-                // not a mixin.
-                var orderScanRetargeted = "net/fabricmc/fabric/impl/item/VanillaTooltipProviderOrder".equals(entry.getName().replace(".class", ""))
-                        && hasSplitItemStackTooltip(resolver)
-                        ? net.neoforged.fabricbridge.patch.TooltipOrderScanPass.INSTANCE.apply(versionMoved, entry.getName())
-                        : null;
-                if (orderScanRetargeted != null) {
-                    versionMoved = orderScanRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var tagParseRedirected = net.neoforged.fabricbridge.patch.RedirectFabricTagFileParsePass.INSTANCE.apply(versionMoved, entry.getName());
-                if (tagParseRedirected != null) {
-                    versionMoved = tagParseRedirected;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var configRegistrationRedirected = net.neoforged.fabricbridge.compbridlnk.ForgeConfigAPIPortCompat.redirectConfigRegistration(versionMoved, entry.getName());
-                if (configRegistrationRedirected != null) {
-                    versionMoved = configRegistrationRedirected;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var resourceLookupRedirected = net.neoforged.fabricbridge.patch.RedirectFabricModResourceLookupPass.apply(versionMoved, jarPath);
-                if (resourceLookupRedirected != null) {
-                    versionMoved = resourceLookupRedirected;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var overlayConditionsGuarded = net.neoforged.fabricbridge.patch.GuardForeignPackOverlayConditionsPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (overlayConditionsGuarded != null) {
-                    versionMoved = overlayConditionsGuarded;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var registryParseAnchorRetargeted = net.neoforged.fabricbridge.patch.RetargetRegistryParseReceiverPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (registryParseAnchorRetargeted != null) {
-                    versionMoved = registryParseAnchorRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var registrySyncKept = net.neoforged.fabricbridge.patch.KeepClientsRejectedByRegistrySyncPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (registrySyncKept != null) {
-                    versionMoved = registrySyncKept;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var blockStateModelTypesRedirected = net.neoforged.fabricbridge.patch.RedirectFabricBlockStateModelTypesPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (blockStateModelTypesRedirected != null) {
-                    versionMoved = blockStateModelTypesRedirected;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var tooltipInjectionsRetargeted = net.neoforged.fabricbridge.patch.RetargetItemStackTooltipInjectionsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
-                if (tooltipInjectionsRetargeted != null) {
-                    versionMoved = tooltipInjectionsRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var anvilInjectionsRetargeted = net.neoforged.fabricbridge.patch.RetargetInjectionMethodsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
-                if (anvilInjectionsRetargeted != null) {
-                    versionMoved = anvilInjectionsRetargeted;
-                    patched.put(entry.getName(), versionMoved);                }
-                var damageHookRetargeted = net.neoforged.fabricbridge.patch.RetargetItemStackDamageHookPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (damageHookRetargeted != null) {
-                    versionMoved = damageHookRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var chunkRemovalRetargeted = net.neoforged.fabricbridge.patch.RetargetLevelChunkBlockEntityRemovalPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (chunkRemovalRetargeted != null) {
-                    versionMoved = chunkRemovalRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // Last of the retargets: it reads the anchors the passes above may have rewritten, and it works
-                // out where an anchor went from the two classes rather than from a list.
-                var movedAnchorsRetargeted = net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
-                if (movedAnchorsRetargeted != null) {
-                    versionMoved = movedAnchorsRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var wrapConditionOverloadRealigned = net.neoforged.fabricbridge.compbridlnk.ViaFabricPlusCompat.realignWrapConditionOverload(versionMoved, entry.getName());
-                if (wrapConditionOverloadRealigned != null) {
-                    versionMoved = wrapConditionOverloadRealigned;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var flowerPotAnchorRetargeted = net.neoforged.fabricbridge.compbridlnk.ViaFabricPlusCompat.retargetFlowerPotUseAnchor(versionMoved, entry.getName());
-                if (flowerPotAnchorRetargeted != null) {
-                    versionMoved = flowerPotAnchorRetargeted;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var lambdaOverwritesPublicised = net.neoforged.fabricbridge.patch.PubliciseLambdaOverwritesPass.INSTANCE.apply(versionMoved, entry.getName());
-                if (lambdaOverwritesPublicised != null) {
-                    versionMoved = lambdaOverwritesPublicised;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var protocolVersionArgsStringified = net.neoforged.fabricbridge.compbridlnk.ViaFabricPlusCompat.stringifyVersionArgs(versionMoved, entry.getName());
-                if (protocolVersionArgsStringified != null) {
-                    versionMoved = protocolVersionArgsStringified;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var behaviourLookupGuarded = net.neoforged.fabricbridge.compbridlnk.CreateCompat.initialiseBehavioursOnLookup(versionMoved, entry.getName());
-                if (behaviourLookupGuarded != null) {
-                    versionMoved = behaviourLookupGuarded;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // The loader strips members a mod declared for the other environment before the class is
-                // ever loaded (EnvironmentStrippingData/ClassStripper); this runs for every class, mixin
-                // or not, because the reference that breaks a dedicated server usually sits in an ordinary
-                // class (see stripForeignEnvironmentMembers).
-                var environmentStripped = net.neoforged.fabricbridge.patch.StripForeignEnvironmentMembersPass.apply(versionMoved, entry.getName(), currentEnvironmentName());
-                if (environmentStripped != null) {
-                    versionMoved = environmentStripped;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                // 26.2 moved the entity type constants out of EntityType into EntityTypes, and a Fabric mod
-                // built against the older layout keeps referencing the old owner (see the method). Runs for
-                // every class: an ordinary class breaks the same way the polymer mixin here does.
-                var entityTypeConstantsMoved = net.neoforged.fabricbridge.patch.RetargetMovedEntityTypeConstantsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
-                if (entityTypeConstantsMoved != null) {
-                    versionMoved = entityTypeConstantsMoved;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                allClasses.add(versionMoved);
-                net.neoforged.fabricbridge.patch.FrameTypeStubPlanner.collectFrameTypes(versionMoved, frameStubCandidates);
+                var commonBytes = common.bytes();
                 if (!looksLikeMixinClass(entry.getName())) {
-                    // Not a mixin: the only rewrite it may need is a call site of a renamed accessor
-                    // member (Fabric's own implementation classes do the casting), or Fabric's creative-tab
-                    // page API, whose client mixin is not registered here.
-                    var plain = versionMoved;
-                    var bridgedPages = net.neoforged.fabricbridge.compbridlnk.CreativeTabCompat.bridgeApi(plain, entry.getName());
-                    if (bridgedPages != null) {
-                        plain = bridgedPages;
-                        patched.put(entry.getName(), plain);
-                    }
-                    // A/B diagnostic: -Dneofobric.noTransferBridge=true leaves Fabric's transfer transactions
-                    // on Fabric's own stack, so a failure can be attributed to this step or ruled out.
-                    if (!BridgeOptions.system().enabled(BridgeOptions.Option.NO_TRANSFER_BRIDGE)) {
-                        var bridgedTransactions = net.neoforged.fabricbridge.compbridlnk.TransferTransactionCompat.bridgeTransactions(plain, entry.getName());
-                        if (bridgedTransactions != null) {
-                            plain = bridgedTransactions;
-                            patched.put(entry.getName(), plain);
-                        }
-                    }
-                    if (!accessorRenames.isEmpty()) {
-                        var withCalls = net.neoforged.fabricbridge.patch.RewriteAccessorCallSitesPass.apply(plain, accessorRenames, entry.getName());
-                        if (withCalls != null) {
-                            patched.put(entry.getName(), withCalls);
-                        }
-                    }
-                    // Mods that keep their mixins outside a "mixin/" package still declare injectors here.
-                    var latePrioritized = net.neoforged.fabricbridge.patch.LowerOptionalInjectorPrioritiesPass.INSTANCE.apply(plain, entry.getName());
-                    if (latePrioritized != null) {
-                        patched.put(entry.getName(), latePrioritized);
+                    var plain = MixinPassPlan.PLAIN.apply(commonBytes, context);
+                    if (common.changed() || plain.changed()) {
+                        patched.put(entry.getName(), plain.bytes());
                     }
                     continue;
                 }
-                // Feed the access scan every class, not just the mixins: Fabric also reaches private
-                // Minecraft members from ordinary implementation classes (ModPackResourcesUtil calls
-                // PackMetadataSection.codecForPackType), and those produced IllegalAccessError while a
-                // save was being opened. Non-mixin classes are only inspected, never rewritten.
-                mixinClasses.add(bytes);
-                // Annotation targets first: MixinHandlerDescriptorFixer reads the target signature to
-                // decide the parameter order, so the target has to be correct before it runs.
-                // The chain starts from what the passes above already produced, not from the raw jar bytes:
-                // their annotation rewrites belong to the class too, and restarting from the original threw
-                // them away whenever a later pass also happened to fire on the same class.
-                var pipelineBuilderPatched = net.neoforged.fabricbridge.compbridlnk.RenderingV1Compat
-                        .patchRenderPipelineBuilderMixin(versionMoved, entry.getName());
-                if (pipelineBuilderPatched != null) {
-                    versionMoved = pipelineBuilderPatched;
-                    patched.put(entry.getName(), versionMoved);
-                }
-                var realigned = net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.INSTANCE.apply(versionMoved, entry.getName());
-                var source = realigned != null ? realigned : versionMoved;
-                // A redirect this mod declares optional must not take an injection point away from a
-                // required redirect another mod declares at the same call: Mixin skips the lower-priority
-                // one, and a skipped required injector aborts the launch.
-                var prioritized = net.neoforged.fabricbridge.patch.LowerOptionalInjectorPrioritiesPass.INSTANCE.apply(source, entry.getName());
-                if (prioritized != null) {
-                    source = prioritized;
-                }
-                var leadingFixed = alignGametestBeforeFreezeHandler(source, entry.getName());
-                if (leadingFixed != null) {
-                    source = leadingFixed;
-                }
-                var fluidSelectorFixed = alignFluidTravelSelector(source, entry.getName());
-                if (fluidSelectorFixed != null) {
-                    source = fluidSelectorFixed;
-                }
-                var retargeted = net.neoforged.fabricbridge.patch.RetargetStaleReturnOrdinalsPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (retargeted != null) {
-                    source = retargeted;
-                }
-                noteFabricEnumExtensions(source, entry.getName(), resolver);
-                var mergedList = net.neoforged.fabricbridge.patch.MergeRegistryListSwapPass.INSTANCE.apply(source, entry.getName());
-                if (mergedList != null) {
-                    source = mergedList;
-                }
-                var stripped = net.neoforged.fabricbridge.patch.StripCollidingDuckMembersPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (stripped != null) {
-                    source = stripped;
-                }
-                var handlerStripped = net.neoforged.fabricbridge.patch.StripListedInjectorHandlersPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (handlerStripped != null) {
-                    source = handlerStripped;
-                }
-                var callSitesMoved = accessorRenames.isEmpty() ? null : net.neoforged.fabricbridge.patch.RewriteAccessorCallSitesPass.apply(source, accessorRenames, entry.getName());
-                if (callSitesMoved != null) {
-                    source = callSitesMoved;
-                }
-                var renamed = net.neoforged.fabricbridge.patch.AccessorCollisionRenamePass.apply(source, entry.getName(), accessorRenames);
-                if (renamed != null) {
-                    source = renamed;
-                }
-                // The descriptor fixer aligns each handler's leading parameters with the target method its
-                // injector annotation names; the widening passes below then append whatever else a (possibly
-                // wider) target declares. That order matters: run after the widening, the fixer re-derives the
-                // handler from the annotation and can hand back a body shifted for the wider layout under a
-                // narrower descriptor, which the JVM rejects with "VerifyError: Bad local variable type" - and
-                // which shape the target has depends on the game content the resolver is pointed at, so the
-                // very same change can pass in dev and fail in a production install.
-                var fixed = BridgeOptions.system().enabled(BridgeOptions.Option.NO_HANDLER_FIX)
-                        ? null
-                        : MixinHandlerDescriptorFixer.fix(source, resolver);
-                if (fixed != null) {
-                    source = fixed;
-                }
-                var returnableWidened = net.neoforged.fabricbridge.patch.WidenCallbackInfoPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (returnableWidened != null) {
-                    source = returnableWidened;
-                }
-                var extended = net.neoforged.fabricbridge.patch.ConstructorInjectorHandlerPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (extended != null) {
-                    source = extended;
-                }
-                var appended = net.neoforged.fabricbridge.patch.ExtendInjectorHandlerParamsPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (appended != null) {
-                    source = appended;
-                }
-                var wrapsWidened = net.neoforged.fabricbridge.patch.WidenWrapOperationPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (wrapsWidened != null) {
-                    source = wrapsWidened;
-                }
-                // Off by default; the method itself carries the reasoning.
-                var trimmed = net.neoforged.fabricbridge.patch.NeutralizeProvidedAccessorsPass.INSTANCE.apply(source, entry.getName(), resolver);
-                if (trimmed != null) {
-                    source = trimmed;
-                }
-                // Last, so the guards wrap the final handler bodies the widening passes produced.
-                var duckGuarded = net.neoforged.fabricbridge.patch.GuardDuckInterfaceCastsPass.apply(source, entry.getName(), jarInterfaces);
-                if (duckGuarded != null) {
-                    source = duckGuarded;
-                }
-
-                // One result, one write: every pass above feeds the next, so what they produced together is
-                // what goes into the jar. The precedence list this replaces could write an intermediate
-                // variant - the fixer's output, or any pass before the last one that fired - and silently
-                // drop the rest, which is how a class came out with a widened handler body under a narrow
-                // descriptor (and, in production, a method descriptor past the end of its constant pool).
-                if (realigned != null || prioritized != null || retargeted != null || mergedList != null || stripped != null
-                        || handlerStripped != null || callSitesMoved != null || renamed != null || fixed != null
-                        || returnableWidened != null || extended != null || appended != null || wrapsWidened != null
-                        || trimmed != null || duckGuarded != null) {
-                    patched.put(entry.getName(), source);
+                mixinClasses.add(commonBytes);
+                var mixin = MixinPassPlan.MIXIN.apply(commonBytes, context);
+                if (common.changed() || mixin.changed()) {
+                    patched.put(entry.getName(), mixin.bytes());
                 }
             }
         } catch (IOException e) {
@@ -1703,7 +1370,7 @@ public final class MixinJarPatcher {
             LOGGER.info("[NeoFobric] Access scan of {}: {} classes ({}, mixins), {} class(es)/{} member(s) to widen",
                     jarPath.getFileName(), allClasses.size(), mixinClasses.size(), found.size(), members);
             if (!found.isEmpty()) {
-                net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor.registerWidenedMembers(found);
+                NeoFobricClassTweakerProcessor.registerWidenedMembers(found);
             }
         } catch (Throwable t) {
             // A registration that fails halfway silently loses every owner the scan found after the
@@ -1867,36 +1534,6 @@ public final class MixinJarPatcher {
 
 
 
-    /**
-     * {@return the field an accessor exposes}
-     *
-     * <p>An explicit {@code @Accessor("name")} wins; otherwise Mixin derives the name from the method
-     * ({@code getFoo} to {@code foo}), stripping a {@code set} argument list as Mixin does.
-     */
-    private static String accessorFieldName(MethodNode accessor) {
-        for (var list : java.util.Arrays.asList(accessor.visibleAnnotations, accessor.invisibleAnnotations)) {
-            if (list == null) {
-                continue;
-            }
-            for (var annotation : list) {
-                if (!"Lorg/spongepowered/asm/mixin/gen/Accessor;".equals(annotation.desc) || annotation.values == null) {
-                    continue;
-                }
-                for (var i = 1; i < annotation.values.size(); i += 2) {
-                    if (annotation.values.get(i) instanceof String explicit && !explicit.isEmpty()) {
-                        return explicit;
-                    }
-                }
-            }
-        }
-        var name = accessor.name;
-        for (var prefix : new String[] { "get", "set", "is" }) {
-            if (name.length() > prefix.length() && name.startsWith(prefix)) {
-                return Character.toLowerCase(name.charAt(prefix.length())) + name.substring(prefix.length() + 1);
-            }
-        }
-        return null;
-    }
 
 
 

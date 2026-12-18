@@ -37,18 +37,14 @@ import net.neoforged.neoforgespi.transformation.ProcessorName;
 public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
     private static final Logger LOGGER = LoggerFactory.getLogger(NeoFobricClassTweakerProcessor.class);
 
-    private static final Map<String, List<String>> DUCK_FALLBACKS = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final Map<String, Map<String, String[]>> ACCESSOR_FIELDS = new java.util.concurrent.ConcurrentHashMap<>();
-
-
     public static void registerAccessorField(String targetInternalName, String methodName,
             String ownerInternalName, String fieldName, String fieldDesc) {
-        ACCESSOR_FIELDS.computeIfAbsent(targetInternalName, key -> new java.util.concurrent.ConcurrentHashMap<>())
+        FabricDuckInterfaceSupport.ACCESSOR_FIELDS.computeIfAbsent(targetInternalName, key -> new java.util.concurrent.ConcurrentHashMap<>())
                 .put(methodName, new String[] { fieldName, fieldDesc, ownerInternalName });
     }
 
     public static void registerDuckFallback(String targetInternalName, List<String> interfaces) {
-        DUCK_FALLBACKS.computeIfAbsent(targetInternalName, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
+        FabricDuckInterfaceSupport.DUCK_FALLBACKS.computeIfAbsent(targetInternalName, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
                 .addAll(interfaces);
     }
 
@@ -62,7 +58,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * therefore drops the marker from exactly the classes a Fabric enum extension targets, detected from the
      * mixin itself rather than from a list of mods, and Mixin's own extension then applies as it does on Fabric.
      */
-    private static final java.util.Set<String> ENUM_EXTENSION_TARGETS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<String> ENUM_EXTENSION_TARGETS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static final String I_EXTENSIBLE_ENUM = "net/neoforged/fml/common/asm/enumextension/IExtensibleEnum";
 
@@ -73,8 +69,6 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                     targetInternalName.replace('/', '.'));
         }
     }
-
-    private static final String FABRIC_RESOURCE_INTERFACE = "net/fabricmc/fabric/api/resource/v1/FabricResource";
 
     private static final String FABRIC_CHANNELED_ADDON =
             "net/fabricmc/fabric/impl/networking/AbstractChanneledNetworkAddon";
@@ -186,358 +180,9 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
     private static final String IBLOCK_EXTENSION =
             "net/neoforged/neoforge/common/extensions/IBlockExtension";
 
-    /**
-     * Fabric's own access-widener/class-tweaker rules, read out of every mod's {@code accessWidener}
-     * file by Fabric's {@code loadClassTweakers()} (called from {@code FabricBridge.bootIfNeeded}).
-     *
-     * <p>In Fabric these rules are applied by {@code FabricTransformer} while Knot loads a class. The
-     * bridge does not use Knot, so nothing applied them here and every mod that widens or un-finals a
-     * game class broke: iris declares {@code extendable class net/minecraft/client/OptionInstance}
-     * and its {@code ShadowDistanceOption} then died with "cannot inherit from final class", which
-     * happens the moment {@code Minecraft} starts.
-     *
-     * <p>The rules are applied by handing the class to Fabric's own
-     * {@link ClassTweaker#createClassVisitor}, so the whole rule language (v1/v2 headers, transitive
-     * forms, member access, class access, un-final, injected interfaces, enum extensions) behaves
-     * exactly as it does on a Fabric install instead of being re-implemented here.
-     */
-    private static volatile ClassTweaker fabricClassTweaker;
-
-    /**
-     * {@return Fabric's class tweaker, or {@code null} when the loader is not reachable} The very same
-     * instance is populated by {@code loadClassTweakers()}, so caching it before the rules are read is
-     * safe.
-     */
-    private static ClassTweaker fabricClassTweaker() {
-        var tweaker = fabricClassTweaker;
-        if (tweaker != null) {
-            return tweaker;
-        }
-        try {
-            tweaker = FabricLoaderImpl.INSTANCE.getClassTweaker();
-            fabricClassTweaker = tweaker;
-            return tweaker;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static boolean isFabricClassTweakerTarget(String internalName) {
-        var tweaker = fabricClassTweaker();
-        if (tweaker == null) {
-            return false;
-        }
-        try {
-            return tweaker.getTargets().contains(internalName);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /**
-     * Hand the class to Fabric's class tweaker and adopt the result.
-     *
-     * <p>Only access flags, interfaces and (for enum extensions) members are ever changed, so the
-     * transformed class is copied back onto the node the pipeline owns; the method bodies and their
-     * stack map frames travel through unchanged.
-     */
-    private static boolean applyFabricClassTweaker(ClassNode node) {
-        var tweaker = fabricClassTweaker();
-        if (tweaker == null) {
-            return false;
-        }
-        try {
-            var output = new ClassNode();
-            node.accept(tweaker.createClassVisitor(FabricLoaderImpl.ASM_VERSION, output, null));
-
-            node.version = output.version;
-            node.access = output.access;
-            node.name = output.name;
-            node.signature = output.signature;
-            node.superName = output.superName;
-            node.interfaces = output.interfaces;
-            node.sourceFile = output.sourceFile;
-            node.sourceDebug = output.sourceDebug;
-            node.module = output.module;
-            node.outerClass = output.outerClass;
-            node.outerMethod = output.outerMethod;
-            node.outerMethodDesc = output.outerMethodDesc;
-            node.visibleAnnotations = output.visibleAnnotations;
-            node.invisibleAnnotations = output.invisibleAnnotations;
-            node.visibleTypeAnnotations = output.visibleTypeAnnotations;
-            node.invisibleTypeAnnotations = output.invisibleTypeAnnotations;
-            node.attrs = output.attrs;
-            node.innerClasses = output.innerClasses;
-            node.nestHostClass = output.nestHostClass;
-            node.nestMembers = output.nestMembers;
-            node.permittedSubclasses = output.permittedSubclasses;
-            node.recordComponents = output.recordComponents;
-            node.fields = output.fields;
-            node.methods = output.methods;
-
-            LOGGER.debug("[NeoFobric] Applied the Fabric class tweaker (access widener rules) to {}",
-                    node.name.replace('/', '.'));
-            return true;
-        } catch (Throwable t) {
-            LOGGER.error("[NeoFobric] Failed to apply the Fabric class tweaker to {}", node.name, t);
-            return false;
-        }
-    }
-
-    /** Provider for other classes' bytecode, handed in by FML when the processors are linked. */
-    private static volatile net.neoforged.neoforgespi.transformation.BytecodeProvider bytecodeProvider;
-
     @Override
-    public void link(net.neoforged.neoforgespi.transformation.ClassProcessor.LinkContext context) {
-        bytecodeProvider = context.bytecodeProvider();
-    }
-
-    /**
-     * The {@code transitive-inject-interface} pairs of every Fabric jar: target class to the interfaces
-     * that must also reach its subclasses.
-     *
-     * <p>Fabric's class-tweaker library applies an injected interface to the class named in the rule and to
-     * nothing else - the propagation down the hierarchy is done by Knot while it loads classes. The bridge
-     * hands each class to the same library on its own, so without this pass Create's
-     * {@code transitive-inject-interface Container ContainerExtension} left every container that is not
-     * {@code Container} itself without the interface, and the mod's casts and {@code instanceof} checks
-     * silently degraded. The rules are read straight from the jars because the class-tweaker reader keeps
-     * the transitive flag while {@code ClassTweaker#getAllInjectedInterfaces} drops it.
-     */
-    private static volatile Map<String, List<String>> transitiveInterfaces;
-
-    /** Guards against re-entering the scan from a class load triggered while reading the jars. */
-    private static boolean scanningTransitiveInterfaces;
-
-    /**
-     * The access half of the same rule files: which classes a mod widener makes extendable, and which
-     * members it makes mutable or extendable.
-     *
-     * <p>Fabric's own tweaker applies these too, but only once fabric-loader has read the mods. The
-     * game loads some classes before that point - {@code RegistryDataLoader}, whose
-     * {@code SYNCHRONIZED_REGISTRIES} fabric-api's registry sync assigns to from its own class, is
-     * loaded during the bootstrap - and a rule that arrives after the class was transformed never
-     * applies: the field stayed {@code static final} and the assignment died with
-     * {@code IllegalAccessError: Update to static final field ... attempted from a different class},
-     * which skipped the entrypoints of every mod that registers a synced dynamic registry (frozenlib,
-     * spell_engine, Twilight Forest). Reading the rules out of the jars here makes them independent of
-     * that ordering.
-     */
-    private record FabricAccessRules(Set<String> extendableClasses,
-            Map<String, Set<String>> mutableFields,
-            Map<String, Set<String>> extendableMethods) {
-        static final FabricAccessRules EMPTY = new FabricAccessRules(Set.of(), Map.of(), Map.of());
-
-        boolean touches(String internalName) {
-            return extendableClasses.contains(internalName) || mutableFields.containsKey(internalName)
-                    || extendableMethods.containsKey(internalName);
-        }
-    }
-
-    private static volatile FabricAccessRules fabricAccessRules;
-
-    private static FabricAccessRules fabricAccessRules() {
-        // The scan below fills both caches; run it once.
-        transitiveInterfaces();
-        var rules = fabricAccessRules;
-        return rules == null ? FabricAccessRules.EMPTY : rules;
-    }
-
-    /**
-     * Applies the rules read out of the mods' rule files to one class.
-     *
-     * @return whether the class changed
-     */
-    private static boolean applyFabricAccessRules(ClassNode node) {
-        var rules = fabricAccessRules;
-        if (rules == null || !rules.touches(node.name)) {
-            return false;
-        }
-        var changed = false;
-        if (rules.extendableClasses().contains(node.name) && (node.access & Opcodes.ACC_FINAL) != 0) {
-            node.access &= ~Opcodes.ACC_FINAL;
-            changed = true;
-        }
-        var mutableFields = rules.mutableFields().get(node.name);
-        if (mutableFields != null) {
-            for (var field : node.fields) {
-                if ((field.access & Opcodes.ACC_FINAL) != 0 && mutableFields.contains(field.name + field.desc)) {
-                    field.access &= ~Opcodes.ACC_FINAL;
-                    changed = true;
-                }
-            }
-        }
-        var extendableMethods = rules.extendableMethods().get(node.name);
-        if (extendableMethods != null) {
-            for (var method : node.methods) {
-                if ((method.access & Opcodes.ACC_FINAL) != 0 && extendableMethods.contains(method.name + method.desc)) {
-                    method.access &= ~Opcodes.ACC_FINAL;
-                    changed = true;
-                }
-            }
-        }
-        if (changed) {
-            LOGGER.debug("[NeoFobric] Applied the Fabric access rules to {}", node.name.replace('/', '.'));
-        }
-        return changed;
-    }
-
-    private static Map<String, List<String>> transitiveInterfaces() {
-        var pairs = transitiveInterfaces;
-        if (pairs != null) {
-            return pairs;
-        }
-        synchronized (NeoFobricClassTweakerProcessor.class) {
-            if (transitiveInterfaces != null) {
-                return transitiveInterfaces;
-            }
-            if (scanningTransitiveInterfaces) {
-                // A jar read loaded a class through this processor; answer with the safe default and
-                // let the outer scan finish.
-                return Map.of();
-            }
-            scanningTransitiveInterfaces = true;
-            try {
-                var collected = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                // The access half of the same files, flattened into the shapes the transform pass looks up.
-                var extendableClasses = new java.util.LinkedHashSet<String>();
-                var mutableFields = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                var extendableMethods = new java.util.HashMap<String, java.util.LinkedHashSet<String>>();
-                for (var path : FabricJarRegistry.getPaths()) {
-                    try (var jar = JarContents.ofPath(path)) {
-                        jar.visitContent((name, resource) -> {
-                            if (!name.endsWith(".classtweaker") && !name.endsWith(".accesswidener")) {
-                                return;
-                            }
-                            try (var in = resource.open()) {
-                                var bytes = in.readAllBytes();
-                                // One tweaker per rule file. The reader binds the namespace its header
-                                // declares, and a shared instance rejects every later file that declares a
-                                // different one - its rules were dropped at debug level, so a mod set
-                                // mixing "named" and "intermediary" files lost whole mods' widenings.
-                                var fileTweaker = net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker.newInstance();
-                                net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweakerReader.create(
-                                        net.fabricmc.loader.impl.lib.classtweaker.api.visitor.ClassTweakerVisitor.forward(
-                                                fileTweaker,
-                                                new net.fabricmc.loader.impl.lib.classtweaker.api.visitor.ClassTweakerVisitor() {
-                                                    @Override
-                                                    public void visitInjectedInterface(String target, String iface, boolean transitive) {
-                                                        if (transitive) {
-                                                            collected.computeIfAbsent(target, key -> new java.util.LinkedHashSet<>())
-                                                                    .add(ClassTweakerHierarchy.rawInterfaceName(iface));
-                                                        }
-                                                    }
-                                                })).read(bytes);
-                                fileTweaker.getAllAccessWideners().forEach((owner, widener) -> {
-                                    var classAccess = widener.getClassAccess();
-                                    if (classAccess != null && classAccess.isExtendable()) {
-                                        extendableClasses.add(owner);
-                                    }
-                                    widener.getAllFieldAccesses().forEach((triple, access) -> {
-                                        if (access.isMutable()) {
-                                            mutableFields
-                                                    .computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
-                                                    .add(triple.getName() + triple.getDesc());
-                                        }
-                                    });
-                                    widener.getAllMethodAccesses().forEach((triple, access) -> {
-                                        if (access.isExtendable()) {
-                                            extendableMethods
-                                                    .computeIfAbsent(triple.getOwner(), key -> new java.util.LinkedHashSet<>())
-                                                    .add(triple.getName() + triple.getDesc());
-                                        }
-                                    });
-                                });
-                            } catch (Throwable t) {
-                                // A dropped rule file is a real risk (its mod's widenings never apply), so
-                                // this is not debug noise any more.
-                                LOGGER.warn("[NeoFobric] Dropped the class tweaker {} of {}",
-                                        name, path.getFileName(), t);
-                            }
-                        });
-                    } catch (Throwable t) {
-                        LOGGER.debug("[NeoFobric] Could not scan {} for transitive interfaces", path, t);
-                    }
-                }
-                var frozen = new java.util.HashMap<String, List<String>>(collected.size());
-                collected.forEach((target, ifaces) -> frozen.put(target, List.copyOf(ifaces)));
-                transitiveInterfaces = Map.copyOf(frozen);
-                if (!frozen.isEmpty()) {
-                    LOGGER.info("[NeoFobric] Transitive interface injections declared by the Fabric jars: {}", frozen);
-                }
-                var frozenFields = new java.util.HashMap<String, Set<String>>(mutableFields.size());
-                mutableFields.forEach((owner, members) -> frozenFields.put(owner, Set.copyOf(members)));
-                var frozenMethods = new java.util.HashMap<String, Set<String>>(extendableMethods.size());
-                extendableMethods.forEach((owner, members) -> frozenMethods.put(owner, Set.copyOf(members)));
-                fabricAccessRules = new FabricAccessRules(Set.copyOf(extendableClasses),
-                        Map.copyOf(frozenFields), Map.copyOf(frozenMethods));
-                if (!extendableClasses.isEmpty() || !frozenFields.isEmpty() || !frozenMethods.isEmpty()) {
-                    LOGGER.info("[NeoFobric] Access rules read from the Fabric jars: {} extendable class(es), "
-                            + "{} class(es) with mutable fields, {} class(es) with extendable methods",
-                            extendableClasses.size(), frozenFields.size(), frozenMethods.size());
-                }
-                return transitiveInterfaces;
-            } finally {
-                scanningTransitiveInterfaces = false;
-            }
-        }
-    }
-
-    /** Every supertype of a class, itself included; empty when the class cannot be read. */
-    private static final Map<String, Set<String>> SUPERTYPES = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /**
-     * The supertypes of the class being transformed, itself included.
-     *
-     * <p>The class's own parents come from the node; asking the bytecode provider for the class that is
-     * being defined right now would re-enter its transformation, and that is exactly how a data-generation
-     * bootstrap turned into "Could not load super class TagAppender" the first time this pass ran.
-     */
-    private static Set<String> supertypes(ClassNode node) {
-        var cached = SUPERTYPES.get(node.name);
-        if (cached != null) {
-            return cached;
-        }
-        var provider = bytecodeProvider;
-        var frozen = ClassTweakerHierarchy.supertypes(node, provider == null ? null : provider::getByteCode);
-        SUPERTYPES.put(node.name, frozen);
-        return frozen;
-    }
-
-    /** Interfaces already reported, so each transitive rule names one example instead of thousands. */
-    private static final Set<String> REPORTED_TRANSITIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * Adds each transitive interface to every class that extends or implements its target.
-     *
-     * <p>Runs for every class once any jar declares a transitive rule; the hierarchy walk is cached per
-     * class name, so this is a set lookup for the vast majority of classes.
-     */
-    private static boolean applyTransitiveInjectedInterfaces(ClassNode node) {
-        var pairs = transitiveInterfaces();
-        if (pairs.isEmpty()) {
-            return false;
-        }
-        var hierarchy = supertypes(node);
-        var changed = false;
-        for (var entry : pairs.entrySet()) {
-            if (!hierarchy.contains(entry.getKey())) {
-                continue;
-            }
-            for (var iface : entry.getValue()) {
-                if (node.name.equals(iface) || node.interfaces.contains(iface)) {
-                    continue;
-                }
-                node.interfaces.add(iface);
-                changed = true;
-                if (REPORTED_TRANSITIVE.add(entry.getKey() + "->" + iface)) {
-                    LOGGER.info("[NeoFobric] Transitive interface {} (from {}) reaches {} - injected",
-                            iface.replace('/', '.'), entry.getKey().replace('/', '.'),
-                            node.name.replace('/', '.'));
-                }
-            }
-        }
-        return changed;
+    public void link(ClassProcessor.LinkContext context) {
+        FabricClassTweakerRules.bytecodeProvider = context.bytecodeProvider();
     }
 
     /**
@@ -707,7 +352,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         return selectsForWidening(name)
                 // Any class may be a descendant of a transitive-inject-interface target; the hierarchy
                 // check in processClass is what decides, and it is cached per class name.
-                || !transitiveInterfaces().isEmpty();
+                || !FabricClassTweakerRules.transitiveInterfaces().isEmpty();
     }
 
     /**
@@ -721,7 +366,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * descendant check of {@link #selects} brings in.
      */
     static boolean selectsForWidening(String name) {
-        if (DUCK_FALLBACKS.containsKey(name) || ACCESSOR_FIELDS.containsKey(name)) {
+        if (FabricDuckInterfaceSupport.DUCK_FALLBACKS.containsKey(name) || FabricDuckInterfaceSupport.ACCESSOR_FIELDS.containsKey(name)) {
             return true;
         }
         return RESOURCE_IMPL_CANDIDATES.contains(name) || FABRIC_CHANNEL_CLASSES.contains(name)
@@ -735,8 +380,8 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 || InjectedInterfaceSource.get().containsKey(name)
                 || ENUM_EXTENSION_TARGETS.contains(name)
                 || net.neoforged.fabricbridge.compbridlnk.OwoCompat.handlesClass(name)
-                || VANILLA_SHAPE_SHIMS.containsKey(name)
-                || isFabricClassTweakerTarget(name)
+                || VanillaShapeShims.VANILLA_SHAPE_SHIMS.containsKey(name)
+                || FabricClassTweakerRules.isFabricClassTweakerTarget(name)
                 || isGameClass(name);
     }
 
@@ -758,21 +403,21 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // "handlesClass said yes but nothing happened".
         boolean isResourceImpl;
         try {
-            isResourceImpl = FABRIC_RESOURCE_INTERFACE.equals(pendingResourceInterface(context.node()));
+            isResourceImpl = FabricDuckInterfaceSupport.FABRIC_RESOURCE_INTERFACE.equals(FabricDuckInterfaceSupport.pendingResourceInterface(context.node()));
         } catch (Throwable t) {
             LOGGER.warn("[NeoFobric] pendingResourceInterface failed for {}", context.node().name, t);
             isResourceImpl = false;
         }
         // One more decision before the early out: a class that inherits from a transitive
         // inject-interface target gets the interface here even though none of the other checks match.
-        boolean transitiveChanged = applyTransitiveInjectedInterfaces(context.node());
+        boolean transitiveChanged = FabricClassTweakerRules.applyTransitiveInjectedInterfaces(context.node());
         // NeoForge re-shaped some vanilla static helpers (CropBlock#getGrowthSpeed now takes the crop's
         // BlockState instead of its Block). A Fabric mod compiled against the vanilla shape calls the old
         // descriptor and dies with NoSuchMethodError on the first tick that reaches it; the old shape is
-        // restored as an overload that adapts to the new one - see VANILLA_SHAPE_SHIMS.
-        boolean shimmedVanillaShapes = addVanillaShapeShims(context.node());
-        if (!transitiveChanged && !shimmedVanillaShapes && !DUCK_FALLBACKS.containsKey(context.node().name) && !isResourceImpl
-                && !ACCESSOR_FIELDS.containsKey(context.node().name)
+        // restored as an overload that adapts to the new one - see VanillaShapeShims.VANILLA_SHAPE_SHIMS.
+        boolean shimmedVanillaShapes = VanillaShapeShims.addVanillaShapeShims(context.node());
+        if (!transitiveChanged && !shimmedVanillaShapes && !FabricDuckInterfaceSupport.DUCK_FALLBACKS.containsKey(context.node().name) && !isResourceImpl
+                && !FabricDuckInterfaceSupport.ACCESSOR_FIELDS.containsKey(context.node().name)
                 && !FABRIC_CHANNEL_CLASSES.contains(context.node().name)
                 && !FABRIC_NETWORKING_IMPL.equals(context.node().name)
                 && !BUILT_IN_REGISTRIES.equals(context.node().name)
@@ -786,8 +431,8 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 && !InjectedInterfaceSource.get().containsKey(context.node().name)
                 && !ENUM_EXTENSION_TARGETS.contains(context.node().name)
                 && !net.neoforged.fabricbridge.compbridlnk.OwoCompat.handlesClass(context.node().name)
-                && !isFabricClassTweakerTarget(context.node().name)
-                && !fabricAccessRules().touches(context.node().name)) {
+                && !FabricClassTweakerRules.isFabricClassTweakerTarget(context.node().name)
+                && !FabricClassTweakerRules.fabricAccessRules().touches(context.node().name)) {
             return ComputeFlags.NO_REWRITE;
         }
 
@@ -811,12 +456,12 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         }
         // First: a mod's access widener can widen or un-final anything, and the rest of this method
         // (and Mixin, which runs later) should see the tweaked class.
-        if (isFabricClassTweakerTarget(node.name) || fabricAccessRules().touches(node.name)) {
+        if (FabricClassTweakerRules.isFabricClassTweakerTarget(node.name) || FabricClassTweakerRules.fabricAccessRules().touches(node.name)) {
             // Our own reading of the rules first: Fabric's tweaker only knows them once fabric-loader
             // has read the mods, and a class the game loads before that point (RegistryDataLoader is
             // one) would keep its `final` and reject the write Fabric's registry sync makes into it.
-            changed |= applyFabricAccessRules(node);
-            changed |= applyFabricClassTweaker(node);
+            changed |= FabricClassTweakerRules.applyFabricAccessRules(node);
+            changed |= FabricClassTweakerRules.applyFabricClassTweaker(node);
             // A widener that makes a private method accessible leaves it un-overridable - that is the
             // point for a private method, nobody was allowed to override it - and the visitor spells that out
             // by marking the now public method final. Every other mod then reads "cannot override" for a
@@ -841,14 +486,14 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // file's original flags. This call is a no-op when nothing was widened.
         changed |= deferMethodVisibility(node);
         var addedMethods = false;
-        var duckFallback = DUCK_FALLBACKS.get(context.node().name);
-        if (duckFallback != null || ACCESSOR_FIELDS.containsKey(context.node().name)) {
-            changed |= applyDuckFallback(node, duckFallback != null ? duckFallback : List.of());
+        var duckFallback = FabricDuckInterfaceSupport.DUCK_FALLBACKS.get(context.node().name);
+        if (duckFallback != null || FabricDuckInterfaceSupport.ACCESSOR_FIELDS.containsKey(context.node().name)) {
+            changed |= FabricDuckInterfaceSupport.applyDuckFallback(node, duckFallback != null ? duckFallback : List.of());
             addedMethods = true;
         }
-        if (isResourceImpl && findMethod(node, "getFabricPackSource",
+        if (isResourceImpl && FabricDuckInterfaceSupport.findMethod(node, "getFabricPackSource",
                 "()Lnet/minecraft/server/packs/repository/PackSource;") == null) {
-            changed |= applyDuckFallback(node, List.of(FABRIC_RESOURCE_INTERFACE));
+            changed |= FabricDuckInterfaceSupport.applyDuckFallback(node, List.of(FabricDuckInterfaceSupport.FABRIC_RESOURCE_INTERFACE));
             addedMethods = true;
         }
         if (FABRIC_CHANNEL_CLASSES.contains(node.name)) {
@@ -861,7 +506,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
             changed |= widenCreateContents(node);
         }
         if (INGREDIENT.equals(node.name)) {
-            changed |= dropFinal(node);
+            changed |= FabricDuckInterfaceSupport.dropFinal(node);
         }
         if (FABRIC_BLOCK_STATE_MODEL.equals(node.name)) {
             changed |= hangFabricBlockStateModelUnderExtension(node);
@@ -896,7 +541,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // class unloadable with "Conflicting default methods". Kept behind a flag for a jar that really
         // is missing them.
         if (missing != null && BridgeOptions.system().enabled(BridgeOptions.Option.INJECT_INTERFACES)) {
-            changed |= injectMissingInterfaces(node, missing);
+            changed |= FabricDuckInterfaceSupport.injectMissingInterfaces(node, missing);
         }
         // Whatever the class already declares for those interfaces has to be public, or the JVM will
         // not use it and will not fall back to the interface's default either: a class's own method of
@@ -905,10 +550,10 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // lambdas (lambda$lookupOrThrow$0) as well as the intended methods; ensurePublicSelf below
         // handles the case that actually matters, precisely.
         if (missing != null && BridgeOptions.system().enabled(BridgeOptions.Option.UNSHADOW_INTERFACES)) {
-            changed |= unshadowInterfaceMethods(node, node.interfaces);
+            changed |= FabricDuckInterfaceSupport.unshadowInterfaceMethods(node, node.interfaces);
         }
-        if (SELF_IMPLEMENTATIONS.containsKey(node.name)) {
-            changed |= ensurePublicSelf(node, SELF_IMPLEMENTATIONS.get(node.name));
+        if (FabricDuckInterfaceSupport.SELF_IMPLEMENTATIONS.containsKey(node.name)) {
+            changed |= FabricDuckInterfaceSupport.ensurePublicSelf(node, FabricDuckInterfaceSupport.SELF_IMPLEMENTATIONS.get(node.name));
         }
 
         if (changed) {
@@ -986,7 +631,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
             var isIncremental = FABRIC_CHANNEL_PACKET_SENDERS.contains(method.name)
                     && CHANNEL_NAME_DESC.equals(method.desc);
             if (isInitialRegistration || isIncremental) {
-                changed |= stubOut(method, node);
+                changed |= FabricDuckInterfaceSupport.stubOut(method, node);
             }
         }
         return changed;
@@ -1193,38 +838,6 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         return 1;
     }
 
-    /** {@return the class file as it was before access transformers, or {@code null} when unreadable} */
-    /**
-     * Adds the interfaces NeoForge declares for this class but that its runtime tree is missing.
-     *
-     * <p>In a development run the Minecraft classes come from the access-transformed vanilla jar, which
-     * never went through NeoForge's interface-injection build step. The result is an
-     * {@code AbstractMethodError} the first time a default method is used - for example ticking a glow
-     * squid, which reaches {@code ILivingEntityExtension#canDrownInFluidType} and then the missing
-     * {@code self()}. Adding the interface is what the build step would have done; because the interfaces
-     * carry default implementations, no method has to be generated.
-     *
-     * <p>Idempotent: an interface the class already declares is skipped, so a jar that has the injection
-     * is unaffected.
-     */
-    private static boolean injectMissingInterfaces(ClassNode node, List<String> interfaces) {
-        var changed = false;
-        for (var declared : interfaces) {
-            // The declaration carries generics (IRegistryExtension<T>, Comparable<ResourceKey<?>>); the
-            // class file needs the raw name. Injecting the parameterised form makes Mixin's ClassInfo
-            // lookup miss, and its failure surfaces far away - as a NullPointerException while analysing
-            // an unrelated @ModifyExpressionValue.
-            var iface = stripGenerics(declared);
-            if (!iface.isEmpty() && !node.interfaces.contains(iface)) {
-                node.interfaces.add(iface);
-                changed = true;
-                LOGGER.info("[NeoFobric] Added missing interface {} to {}",
-                        iface.replace('/', '.'), node.name.replace('/', '.'));
-            }
-        }
-        return changed;
-    }
-
     /**
      * Makes methods that implement an injected interface public.
      *
@@ -1237,426 +850,5 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * <p>Only methods whose name and parameter types match a method the interface declares are touched,
      * and only to raise their visibility.
      */
-    /**
-     * Classes that must expose a public {@code self()}.
-     *
-     * <p>{@code IEntityExtension} declares {@code self()} as private, and {@code ILivingEntityExtension}
-     * overrides it with a default returning the narrowed type. A Fabric mixin on the class calls
-     * {@code this.self()}, which Mixin satisfies by materialising the method on the target - privately,
-     * because that is how the declaring interface has it. A class-level private method hides the
-     * interface default even from the JVM, and is not accessible to the interface's own default methods
-     * either, so {@code ILivingEntityExtension.canDrownInFluidType} blew up with
-     * {@code AbstractMethodError: GlowSquid does not define or inherit ... self()} the moment a glow
-     * squid ticked.
-     *
-     * <p>Declaring the method public up front leaves the mixin nothing to add and gives the default
-     * methods something to reach.
-     */
-    private static final Map<String, String> SELF_IMPLEMENTATIONS = Map.of(
-            "net/minecraft/world/entity/LivingEntity", "net/minecraft/world/entity/LivingEntity");
 
-    /**
-     * Ensures the class declares a public {@code self()} returning its own type, either by widening an
-     * existing one or by adding the trivial {@code return (Type) this;}.
-     */
-    private static boolean ensurePublicSelf(ClassNode node, String returnType) {
-        var desc = "()L" + returnType + ";";
-        for (var method : node.methods) {
-            if ("self".equals(method.name) && desc.equals(method.desc)) {
-                if ((method.access & Opcodes.ACC_PUBLIC) != 0) {
-                    return false;
-                }
-                method.access = (method.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED))
-                        | Opcodes.ACC_PUBLIC;
-                LOGGER.info("[NeoFobric] Widened existing {}.self(){} to public", node.name.replace('/', '.'), desc);
-                return true;
-            }
-        }
-        // No method yet: add the trivial implementation. Branch-free, so no stack map frame is needed -
-        // FML does not recompute frames for what a class processor adds.
-        var method = new MethodNode(Opcodes.ACC_PUBLIC, "self", desc, null, null);
-        method.instructions.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
-        method.instructions.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.CHECKCAST, returnType));
-        method.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
-        method.maxStack = 1;
-        method.maxLocals = 1;
-        node.methods.add(method);
-        LOGGER.info("[NeoFobric] Added public {}.self(){} so its interface default is reachable",
-                node.name.replace('/', '.'), desc);
-        return true;
-    }
-
-    private static boolean unshadowInterfaceMethods(ClassNode node, List<String> interfaces) {
-        var changed = false;
-        for (var iface : interfaces) {
-            var interfaceMethods = interfaceMethodsOf(iface);
-            if (interfaceMethods.isEmpty()) {
-                continue;
-            }
-            for (var method : node.methods) {
-                if ((method.access & Opcodes.ACC_PUBLIC) != 0 || (method.access & Opcodes.ACC_PRIVATE) == 0) {
-                    continue;
-                }
-                if (interfaceMethods.contains(method.name + method.desc)) {
-                    method.access = (method.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED))
-                            | Opcodes.ACC_PUBLIC;
-                    changed = true;
-                    LOGGER.info("[NeoFobric] Made shadowing {}.{}{} public so its interface default is reachable",
-                            node.name.replace('/', '.'), method.name, method.desc);
-                }
-            }
-        }
-        return changed;
-    }
-
-    /** Cache of interface name to its "name + descriptor" method keys. */
-    private static final Map<String, Set<String>> INTERFACE_METHODS =
-            new java.util.concurrent.ConcurrentHashMap<>();
-
-    /**
-     * {@return the {@code name + descriptor} of every method the interface declares, or an empty set
-     * when its class file cannot be read}
-     *
-     * <p>Read from the class file rather than reflection: this runs while classes are being transformed,
-     * and loading an interface then can pull in classes that are still being defined.
-     */
-    private static Set<String> interfaceMethodsOf(String iface) {
-        return INTERFACE_METHODS.computeIfAbsent(iface, key -> {
-            try (var in = NeoFobricClassTweakerProcessor.class.getClassLoader()
-                    .getResourceAsStream(key + ".class")) {
-                if (in == null) {
-                    return Set.of();
-                }
-                var probe = new ClassNode();
-                new org.objectweb.asm.ClassReader(in.readAllBytes())
-                        .accept(probe, org.objectweb.asm.ClassReader.SKIP_CODE
-                                | org.objectweb.asm.ClassReader.SKIP_FRAMES);
-                var methods = new java.util.HashSet<String>();
-                for (var method : probe.methods) {
-                    // "<init>" never comes from an interface, and a static initialiser, a static interface
-                    // method or a private interface method is not a method an implementor provides. The
-                    // previous check only dropped <init>/<clinit>, so a static interface method could be
-                    // synthesised as an instance method on every implementor.
-                    if ("<init>".equals(method.name) || "<clinit>".equals(method.name)
-                            || (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0) {
-                        continue;
-                    }
-                    methods.add(method.name + method.desc);
-                }
-                return Set.copyOf(methods);
-            } catch (Throwable t) {
-                return Set.of();
-            }
-        });
-    }
-
-    private static boolean dropFinal(ClassNode node) {
-        if ((node.access & Opcodes.ACC_FINAL) == 0) {
-            return false;
-        }
-        node.access &= ~Opcodes.ACC_FINAL;
-        LOGGER.info("[NeoFobric] Dropped ACC_FINAL from {} so Fabric can extend it",
-                node.name.replace('/', '.'));
-        return true;
-    }
-
-    private static boolean stubOut(MethodNode method, ClassNode node) {
-        var body = new InsnList();
-        body.add(new InsnNode(Opcodes.RETURN));
-        method.instructions.clear();
-        method.tryCatchBlocks = new java.util.ArrayList<>();
-        method.localVariables = null;
-        method.instructions.add(body);
-        method.maxStack = 0;
-        method.maxLocals = parameterSlotCount(method.access, method.desc);
-        LOGGER.info("[NeoFobric] Suppressed {}{} so Fabric stops sending its own channel packet",
-                node.name.replace('/', '.'), method.desc);
-        return true;
-    }
-
-    private static boolean applyDuckFallback(ClassNode node, List<String> interfaces) {
-        var changed = false;
-
-        var recorded = ACCESSOR_FIELDS.get(node.name);
-        if (recorded != null) {
-            for (var entry : recorded.entrySet()) {
-                var methodName = entry.getKey();
-                var methodDesc = inferGetterDesc(methodName, entry.getValue()[1]);
-                if (methodDesc == null || findMethod(node, methodName, methodDesc) != null) {
-                    continue;
-                }
-                node.methods.add(accessorGetter(entry.getValue()[2], methodName, methodDesc,
-                        entry.getValue()[0], entry.getValue()[1]));
-                changed = true;
-                LOGGER.info("[NeoFobric] Synthesised accessor {}#{} reading field {} of {}",
-                        node.name.replace('/', '.'), methodName, entry.getValue()[0], entry.getValue()[2]);
-            }
-        }
-
-        for (var iface : interfaces) {
-            if (!node.interfaces.contains(iface)) {
-                node.interfaces.add(iface);
-                changed = true;
-            }
-
-            var ifaceBytes = readFromFabricJars(iface);
-            if (ifaceBytes == null) {
-                continue;
-            }
-            var ifaceNode = readClassNode(ifaceBytes);
-            if (ifaceNode == null) {
-                continue;
-            }
-            for (var method : ifaceNode.methods) {
-                if ((method.access & Opcodes.ACC_ABSTRACT) == 0 || method.name.equals("<init>")) {
-                    continue;
-                }
-                if (findMethod(node, method.name, method.desc) != null) {
-                    continue;
-                }
-                var real = specialImplementation(iface, node, method);
-                node.methods.add(real != null ? real : syntheticImplementation(method));
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
-    private static MethodNode specialImplementation(String iface, ClassNode node, MethodNode method) {
-        if (!FABRIC_RESOURCE_INTERFACE.equals(iface) || !"getFabricPackSource".equals(method.name)) {
-            return null;
-        }
-        if (findMethod(node, "source", "()Lnet/minecraft/server/packs/PackResources;") == null) {
-            return null;
-        }
-
-        var synthetic = new MethodNode(
-                Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
-                "getFabricPackSource",
-                "()Lnet/minecraft/server/packs/repository/PackSource;",
-                null, null);
-        var body = new InsnList();
-        body.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        body.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE,
-                "net/minecraft/server/packs/resources/Resource",
-                "source", "()Lnet/minecraft/server/packs/PackResources;", true));
-        body.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                "net/fabricmc/fabric/impl/resource/PackSourceTracker",
-                "getSource", "(Lnet/minecraft/server/packs/PackResources;)Lnet/minecraft/server/packs/repository/PackSource;",
-                false));
-        body.add(new InsnNode(Opcodes.ARETURN));
-        synthetic.instructions = body;
-        synthetic.maxStack = 1;
-        synthetic.maxLocals = 1;
-        LOGGER.info("[NeoFobric] Synthesised FabricResource#getFabricPackSource for {}", node.name.replace('/', '.'));
-        return synthetic;
-    }
-
-    private static MethodNode syntheticImplementation(MethodNode method) {
-        var synthetic = new MethodNode(
-                Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
-                method.name, method.desc, null, null);
-        var body = new InsnList();
-        var returnType = org.objectweb.asm.Type.getReturnType(method.desc);
-        switch (returnType.getSort()) {
-            case org.objectweb.asm.Type.VOID -> body.add(new InsnNode(Opcodes.RETURN));
-            case org.objectweb.asm.Type.BOOLEAN, org.objectweb.asm.Type.BYTE,
-                    org.objectweb.asm.Type.CHAR, org.objectweb.asm.Type.SHORT,
-                    org.objectweb.asm.Type.INT -> {
-                body.add(new InsnNode(Opcodes.ICONST_0));
-                body.add(new InsnNode(Opcodes.IRETURN));
-            }
-            case org.objectweb.asm.Type.LONG -> {
-                body.add(new InsnNode(Opcodes.LCONST_0));
-                body.add(new InsnNode(Opcodes.LRETURN));
-            }
-            case org.objectweb.asm.Type.FLOAT -> {
-                body.add(new InsnNode(Opcodes.FCONST_0));
-                body.add(new InsnNode(Opcodes.FRETURN));
-            }
-            case org.objectweb.asm.Type.DOUBLE -> {
-                body.add(new InsnNode(Opcodes.DCONST_0));
-                body.add(new InsnNode(Opcodes.DRETURN));
-            }
-            default -> {
-                body.add(new InsnNode(Opcodes.ACONST_NULL));
-                body.add(new InsnNode(Opcodes.ARETURN));
-            }
-        }
-        synthetic.instructions = body;
-        synthetic.maxStack = 2;
-        synthetic.maxLocals = parameterSlotCount(Opcodes.ACC_PUBLIC, method.desc);
-        return synthetic;
-    }
-
-    /** {@return the JVM slot count the parameters occupy, including the receiver for instance methods} */
-    private static int parameterSlotCount(int access, String desc) {
-        var slots = (access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
-        for (var arg : org.objectweb.asm.Type.getArgumentTypes(desc)) {
-            slots += arg.getSize();
-        }
-        return slots;
-    }
-
-    private static MethodNode accessorGetter(String owner, String methodName, String methodDesc,
-            String fieldName, String fieldDesc) {
-        var node = new MethodNode(
-                Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
-                methodName, methodDesc, null, null);
-        var body = new InsnList();
-        body.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        body.add(new FieldInsnNode(Opcodes.GETFIELD, owner, fieldName, fieldDesc));
-        body.add(new InsnNode(returnOpcode(fieldDesc)));
-        node.instructions = body;
-        // A long/double getter pushes two stack slots; a fixed maxStack of 1 fails verification for it.
-        node.maxStack = Math.max(1, org.objectweb.asm.Type.getType(fieldDesc).getSize());
-        node.maxLocals = 1;
-        return node;
-    }
-
-    private static String inferGetterDesc(String methodName, String fieldDesc) {
-        for (var prefix : new String[] { "get", "is" }) {
-            if (methodName.length() > prefix.length() && methodName.startsWith(prefix)) {
-                return "()" + fieldDesc;
-            }
-        }
-        return null;
-    }
-
-    /** A vanilla static helper NeoForge re-shaped, as the descriptor a Fabric build still calls. */
-    private record VanillaShapeShim(String name, String oldDesc, String newFirstArg, String blockStateGetter) {}
-
-    /**
-     * Vanilla static helpers whose first parameter NeoForge changed to the block state.
-     *
-     * <p>A Fabric mod compiled against the vanilla shape emits {@code invokestatic <subclass>.<helper>} with
-     * the old descriptor; the JVM resolves it up the superclass chain and finds nothing, so the first tick
-     * that reaches the call dies with {@code NoSuchMethodError} - FarmersDelight's Fabric build crashed the
-     * integrated server the moment a tomato ticked. Restoring the old shape as an overload that adapts to
-     * the new one keeps the mod working without knowing which mod it is.
-     */
-    private static final Map<String, List<VanillaShapeShim>> VANILLA_SHAPE_SHIMS = Map.of(
-            "net/minecraft/world/level/block/CropBlock", List.of(
-                    // 26w14a: getGrowthSpeed(Block, BlockGetter, BlockPos) -> (BlockState, ...).
-                    new VanillaShapeShim("getGrowthSpeed",
-                            "(Lnet/minecraft/world/level/block/Block;Lnet/minecraft/world/level/block/BlockGetter;"
-                                    + "Lnet/minecraft/core/BlockPos;)F",
-                            "Lnet/minecraft/world/level/block/state/BlockState;", "defaultBlockState")));
-
-    /**
-     * Adds the vanilla-shaped overloads of {@link #VANILLA_SHAPE_SHIMS} to the class that lost them.
-     *
-     * @return whether a method was added
-     */
-    private static boolean addVanillaShapeShims(ClassNode node) {
-        var shims = VANILLA_SHAPE_SHIMS.get(node.name);
-        if (shims == null) {
-            return false;
-        }
-        var added = false;
-        for (var shim : shims) {
-            if (findMethod(node, shim.name, shim.oldDesc) != null) {
-                continue;
-            }
-            MethodNode reshaped = null;
-            for (var candidate : node.methods) {
-                if (!candidate.name.equals(shim.name) || (candidate.access & Opcodes.ACC_STATIC) == 0) {
-                    continue;
-                }
-                var arguments = org.objectweb.asm.Type.getArgumentTypes(candidate.desc);
-                if (arguments.length != 3 || !arguments[0].getDescriptor().equals(shim.newFirstArg)) {
-                    continue;
-                }
-                reshaped = candidate;
-                break;
-            }
-            if (reshaped == null) {
-                continue;
-            }
-            var shimMethod = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, shim.name, shim.oldDesc, null, null);
-            shimMethod.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
-            shimMethod.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL,
-                    "net/minecraft/world/level/block/Block", shim.blockStateGetter,
-                    "()" + shim.newFirstArg, false));
-            shimMethod.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
-            shimMethod.instructions.add(new VarInsnNode(Opcodes.ALOAD, 2));
-            shimMethod.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                    node.name, reshaped.name, reshaped.desc, false));
-            shimMethod.instructions.add(new InsnNode(
-                    returnOpcode(org.objectweb.asm.Type.getReturnType(shim.oldDesc).getDescriptor())));
-            shimMethod.maxStack = 3;
-            shimMethod.maxLocals = 3;
-            node.methods.add(shimMethod);
-            LOGGER.info("[NeoFobric] Restored {}.{}{} (delegates to the re-shaped {}) for Fabric callers",
-                    node.name.replace('/', '.'), shim.name, shim.oldDesc, reshaped.desc);
-            added = true;
-        }
-        return added;
-    }
-
-    private static int returnOpcode(String fieldDesc) {
-        return switch (fieldDesc) {
-            case "J" -> Opcodes.LRETURN;
-            case "D" -> Opcodes.DRETURN;
-            case "F" -> Opcodes.FRETURN;
-            case "I", "S", "B", "C", "Z" -> Opcodes.IRETURN;
-            default -> Opcodes.ARETURN;
-        };
-    }
-
-    private static String pendingResourceInterface(ClassNode node) {
-        if (node.interfaces == null) {
-            return null;
-        }
-        if (findMethod(node, "source", "()Lnet/minecraft/server/packs/PackResources;") == null) {
-            return null;
-        }
-        for (var iface : node.interfaces) {
-            if ("net/minecraft/server/packs/resources/Resource".equals(iface)
-                    && !node.interfaces.contains(FABRIC_RESOURCE_INTERFACE)) {
-                return FABRIC_RESOURCE_INTERFACE;
-            }
-        }
-        return null;
-    }
-
-    private static String stripGenerics(String name) {
-        int bracket = name.indexOf('<');
-        return bracket >= 0 ? name.substring(0, bracket) : name;
-    }
-
-    private static MethodNode findMethod(ClassNode node, String name, String desc) {
-        for (var method : node.methods) {
-            if (method.name.equals(name) && method.desc.equals(desc)) {
-                return method;
-            }
-        }
-        return null;
-    }
-
-    private static byte[] readFromFabricJars(String internalName) {
-        var path = internalName + ".class";
-        for (var entry : FabricJarRegistry.getEntries().entrySet()) {
-            try (var jar = JarContents.ofPath(entry.getKey())) {
-                var bytes = jar.readFile(path);
-                if (bytes != null) {
-                    return bytes;
-                }
-            } catch (IOException e) {
-                // try the next jar
-            }
-        }
-        return null;
-    }
-
-    private static ClassNode readClassNode(byte[] bytes) {
-        try {
-            var node = new ClassNode();
-            new org.objectweb.asm.ClassReader(bytes).accept(node,
-                    org.objectweb.asm.ClassReader.SKIP_CODE | org.objectweb.asm.ClassReader.SKIP_FRAMES);
-            return node;
-        } catch (Exception e) {
-            return null;
-        }
-    }
 }

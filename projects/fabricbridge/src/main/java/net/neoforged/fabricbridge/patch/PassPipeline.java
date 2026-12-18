@@ -4,33 +4,55 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Runs an ordered list of {@link BytecodePass} instances over one class entry. */
+/**
+ * Runs an ordered list of {@link ClassPass} instances over one class entry.
+ *
+ * <p>Every pass sees the same {@link PassContext}. Passing {@link BytecodePass} or
+ * {@link TargetAwarePass} to {@link #with(BytecodePass)} / {@link #with(TargetAwarePass)} adapts
+ * the older interfaces into the context-aware chain.
+ */
 public final class PassPipeline {
-    private final List<BytecodePass> passes;
+    private final List<ClassPass> passes;
 
-    private PassPipeline(List<BytecodePass> passes) {
+    private PassPipeline(List<ClassPass> passes) {
         this.passes = List.copyOf(passes);
     }
 
-    public static PassPipeline of(BytecodePass... passes) {
+    public static PassPipeline of(ClassPass... passes) {
         return new PassPipeline(List.of(passes));
     }
 
-    public PassPipeline with(BytecodePass pass) {
+    public PassPipeline with(ClassPass pass) {
         var all = new ArrayList<>(passes);
         all.add(Objects.requireNonNull(pass, "pass"));
         return new PassPipeline(all);
     }
 
-    public List<BytecodePass> passes() {
+    public PassPipeline with(BytecodePass pass) {
+        return with(ClassPass.bytecode(pass));
+    }
+
+    public PassPipeline with(TargetAwarePass pass) {
+        return with(ClassPass.targetAware(pass));
+    }
+
+    public List<ClassPass> passes() {
         return passes;
     }
 
-    public Result apply(byte[] classBytes, String entryName) {
+    public List<String> ids() {
+        return passes.stream().map(ClassPass::id).toList();
+    }
+
+    public Result apply(byte[] classBytes, PassContext context) {
+        Objects.requireNonNull(context, "context");
         var current = classBytes;
         var applied = new ArrayList<String>();
         for (var pass : passes) {
-            var next = pass.apply(current, entryName);
+            if (context.entryAborted()) {
+                break;
+            }
+            var next = pass.apply(current, context);
             if (next == null || next == current) {
                 continue;
             }
