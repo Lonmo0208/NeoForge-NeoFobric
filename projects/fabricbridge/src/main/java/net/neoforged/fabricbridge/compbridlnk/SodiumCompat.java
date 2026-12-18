@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge.compbridlnk;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -80,7 +82,7 @@ public final class SodiumCompat {
      * loading is routed through NeoForge's.
      */
     public static boolean yieldsRendererToSodium(String key, String modId) {
-        if (!Boolean.getBoolean("neofobric.indigoYieldsToSodium")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.INDIGO_YIELDS_TO_SODIUM)) {
             return false;
         }
         if (!"client".equals(key) || !"fabric-renderer-indigo".equals(modId)) {

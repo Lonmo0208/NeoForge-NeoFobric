@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
@@ -276,7 +278,7 @@ public final class BridgeSelfCheck {
     }
 
     private static boolean enabled() {
-        return !"false".equals(System.getProperty("neofobric.selfCheck"));
+        return BridgeOptions.system().enabled(BridgeOptions.Option.SELF_CHECK);
     }
 
     /**
@@ -431,7 +433,7 @@ public final class BridgeSelfCheck {
     /** {@return how long a dedicated server waits for a player before reporting anyway} */
     private static int serverGraceTicks() {
         try {
-            return Integer.getInteger("neofobric.selfCheckServerTicks", 400);
+            return BridgeOptions.system().integer(BridgeOptions.Option.SELF_CHECK_SERVER_TICKS);
         } catch (Throwable t) {
             return 400;
         }
@@ -545,7 +547,7 @@ public final class BridgeSelfCheck {
      * Enabled with {@code -Dneofobric.registryProbe=true}; silent otherwise.
      */
     static void registryProbe(String where) {
-        if (!Boolean.getBoolean("neofobric.registryProbe")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.REGISTRY_PROBE)) {
             return;
         }
         try {
@@ -593,7 +595,7 @@ public final class BridgeSelfCheck {
      * so it can run before a world exists.
      */
     static void componentProbe(String where) {
-        if (!Boolean.getBoolean("neofobric.componentProbe")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.COMPONENT_PROBE)) {
             return;
         }
         try {
@@ -648,7 +650,7 @@ public final class BridgeSelfCheck {
      * visible too. Turn it off with {@code -Dneofobric.schematicProbe=false}.
      */
     static void schematicProgressProbe(Object minecraft) {
-        if (Boolean.getBoolean("neofobric.noSchematicProbe")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_SCHEMATIC_PROBE)) {
             return;
         }
         try {
@@ -716,7 +718,7 @@ public final class BridgeSelfCheck {
      * {@code -Dneofobric.createProbe=true}; silent otherwise.
      */
     static void createFeatureProbe() {
-        if (!Boolean.getBoolean("neofobric.createProbe") || createProbeRan) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.CREATE_PROBE) || createProbeRan) {
             return;
         }
         try {
@@ -1042,7 +1044,7 @@ public final class BridgeSelfCheck {
      * chooser and the button are skipped.
      */
     static void schematicUploadDriver(Object minecraft) {
-        if (!Boolean.getBoolean("neofobric.schematicTest")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.SCHEMATIC_TEST)) {
             return;
         }
         try {

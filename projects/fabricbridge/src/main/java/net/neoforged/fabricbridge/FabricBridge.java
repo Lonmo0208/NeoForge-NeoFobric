@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
@@ -48,7 +50,7 @@ public final class FabricBridge {
      * because that also removes the Fabric mods themselves.
      */
     public static boolean isDisabled() {
-        return Boolean.getBoolean("neofobric.disabled");
+        return BridgeOptions.system().enabled(BridgeOptions.Option.DISABLED);
     }
 
     public static boolean hasFabricMods() {
@@ -499,7 +501,7 @@ public final class FabricBridge {
                 // TEMPORARY DIAGNOSTIC (not for release): -Dneofobric.debugSkipEntrypoints=<id1,id2>
                 // skips those mods' entrypoints entirely, to separate entrypoint-driven behaviour from
                 // jar-presence-driven behaviour (the noxesium chunk stall bisection).
-                var debugSkip = System.getProperty("neofobric.debugSkipEntrypoints");
+                var debugSkip = BridgeOptions.system().string(BridgeOptions.Option.DEBUG_SKIP_ENTRYPOINTS);
                 if (debugSkip != null && java.util.Arrays.asList(debugSkip.split(",")).contains(modId)) {
                     LOGGER.info("[NeoFobric][DIAG] Skipping the '{}' entrypoint of '{}' (debugSkipEntrypoints)", key, modId);
                     continue;

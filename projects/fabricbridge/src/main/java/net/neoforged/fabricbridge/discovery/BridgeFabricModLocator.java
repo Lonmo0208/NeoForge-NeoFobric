@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.discovery;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -2339,13 +2341,12 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // registration window, which NeoForge cannot serve - so that mod set is a flavour mismatch to
         // fix in the set, not something a shell should paper over. `-Dneofobric.shellAllFabricMods=true`
         // shells every bridged mod for diagnosis.
-        var allFabricMods = "true".equalsIgnoreCase(System.getProperty("neofobric.shellAllFabricMods", "false"));
+        var allFabricMods = BridgeOptions.system().enabled(BridgeOptions.Option.SHELL_ALL_FABRIC_MODS);
         // Which loader the shell jars name. The stock "javafml" gives FML's own container and a plain
         // bus; the bridge's loader hands out a bus that replays registrations arriving after the
         // platform's window closed. Kept switchable so a broken shell loader can be ruled out without
         // a rebuild.
-        var shellLoader = System.getProperty("neofobric.shellLanguageLoader",
-                net.neoforged.fabricbridge.shell.BridgeShellLanguageLoader.NAME);
+        var shellLoader = BridgeOptions.system().string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER, net.neoforged.fabricbridge.shell.BridgeShellLanguageLoader.NAME);
         for (var entry : fabricJars.entrySet()) {
             var jarPath = entry.getKey();
             var info = entry.getValue();

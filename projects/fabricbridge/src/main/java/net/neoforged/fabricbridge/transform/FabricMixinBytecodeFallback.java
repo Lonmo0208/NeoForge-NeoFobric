@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,7 +78,7 @@ public final class FabricMixinBytecodeFallback implements IClassBytecodeProvider
 
     /** Installs the fallback once, after the Fabric jars are registered and before any config is prepared. */
     public static synchronized void install() {
-        if (installed || Boolean.getBoolean("neofobric.noBytecodeFallback")) {
+        if (installed || BridgeOptions.system().enabled(BridgeOptions.Option.NO_BYTECODE_FALLBACK)) {
             return;
         }
         try {

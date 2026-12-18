@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -622,7 +624,7 @@ public final class FabricBridgeHooks {
     }
 
     private static void traceFabricPaths() {
-        if (!Boolean.getBoolean("neofobric.traceTags")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.TRACE_TAGS)) {
             return;
         }
 
@@ -699,7 +701,7 @@ public final class FabricBridgeHooks {
      *         everything as it always did
      */
     public static boolean deferFabricWindow(Runnable freezeAction, Runnable rebaseAttributesAction) {
-        if (!bridgeActive() || Boolean.getBoolean("neofobric.noClientEntrypoints")) {
+        if (!bridgeActive() || BridgeOptions.system().enabled(BridgeOptions.Option.NO_CLIENT_ENTRYPOINTS)) {
             return false;
         }
 
@@ -1285,7 +1287,7 @@ public final class FabricBridgeHooks {
             return;
         }
 
-        if (!Boolean.getBoolean("neofobric.noPrepareModInit")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.NO_PREPARE_MOD_INIT)) {
             try {
                 FabricBridge.bootIfNeeded();
                 FabricLoaderImpl.INSTANCE.prepareModInit(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get(), gameInstance);
@@ -1309,7 +1311,7 @@ public final class FabricBridgeHooks {
             }
         }
 
-        if (!Boolean.getBoolean("neofobric.noClientEntrypoints")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.NO_CLIENT_ENTRYPOINTS)) {
             // Sodium 0.9.3's config API resolves the registering mod through FML's ModList; a Fabric
             // mod (iris) registering its own options would NPE there. The lookup is wrapped before the
             // first Fabric mod can reach the builder - see SodiumConfigCompat.
@@ -1514,7 +1516,7 @@ public final class FabricBridgeHooks {
      * so the attribute states what is already true.
      */
     public static void markBuiltInRegistriesSynced() {
-        if (Boolean.getBoolean("neofobric.debugTags")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.DEBUG_TAGS)) {
             try {
                 for (var mod : net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods()) {
                     var tags = mod.findPath("data/minecraft/tags/block");
@@ -1987,7 +1989,7 @@ public final class FabricBridgeHooks {
      * running.
      */
     public static void registerFabricComponentContents(Object contentTypes) {
-        if (contentTypes == null || !bridgeActive() || Boolean.getBoolean("neofobric.noComponentReplay")) {
+        if (contentTypes == null || !bridgeActive() || BridgeOptions.system().enabled(BridgeOptions.Option.NO_COMPONENT_REPLAY)) {
             return;
         }
         try {
