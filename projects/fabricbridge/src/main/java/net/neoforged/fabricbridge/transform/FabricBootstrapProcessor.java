@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.util.List;
 
@@ -68,7 +70,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         // below is exactly right. On by default; "neofobric.initialiserInjectionSafe=false" restores
         // sponge-mixin's DEFAULT heuristic for A/B diagnosis only - it brings the Pack.parentsPredicate
         // NPE back, so never ship with it disabled.
-        if (Boolean.parseBoolean(System.getProperty("neofobric.initialiserInjectionSafe", "true"))) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.INITIALISER_INJECTION_SAFE)) {
             System.setProperty("mixin.initialiserInjectionMode", "SAFE");
         }
     }
@@ -163,7 +165,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
 
     @Override
     public ComputeFlags processClass(TransformationContext context) {
-        if (Boolean.getBoolean("neofobric.noClassPatch")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_CLASS_PATCH)) {
             return ComputeFlags.NO_REWRITE;
         }
         // The pipeline hands us game classes from here on, which is exactly when Mixin can be asked to
@@ -230,7 +232,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         // Fabric stops sending its own register/unregister packets entirely (see
         // NeoFobricClassTweakerProcessor#suppressFabricChannelPackets), so the payload-id conflict this
         // was meant to resolve cannot arise. Kept behind a flag for a Fabric mod payload that needs it.
-        if (!Boolean.getBoolean("neofobric.codecRedirect")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.CODEC_REDIRECT)) {
             return false;
         }
         for (var method : node.methods) {
@@ -365,7 +367,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
         if (!FabricBridge.hasFabricMods()) {
             return;
         }
-        if (Boolean.getBoolean("neofobric.noFabricMixins")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_FABRIC_MIXINS)) {
             LOGGER.warn("[NeoFobric] Fabric mixin registration disabled (neofobric.noFabricMixins) - diagnostic only");
             return;
         }
@@ -436,19 +438,19 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                 }
                 // A/B diagnosis: -Dneofobric.skipMixinConfigs=<substring> skips matching configs.
                 // -Dneofobric.onlyMixinConfigs=<substring> registers ONLY matching configs.
-                var skip = System.getProperty("neofobric.skipMixinConfigs");
+                var skip = BridgeOptions.system().string(BridgeOptions.Option.SKIP_MIXIN_CONFIGS);
                 if (skip != null && !skip.isBlank() && configPath.contains(skip)) {
                     LOGGER.warn("[NeoFobric] Skipping mixin config {} (diagnostic filter)", configPath);
                     continue;
                 }
-                var only = System.getProperty("neofobric.onlyMixinConfigs");
+                var only = BridgeOptions.system().string(BridgeOptions.Option.ONLY_MIXIN_CONFIGS);
                 if (only != null && !only.isBlank() && !configPath.contains(only)) {
                     continue;
                 }
-                if (!Boolean.getBoolean("neofobric.registerAllMixinConfigs")
-                        && !Boolean.getBoolean("neofobric.noDefaultMixinSkips")
+                if (!BridgeOptions.system().enabled(BridgeOptions.Option.REGISTER_ALL_MIXIN_CONFIGS)
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.NO_DEFAULT_MIXIN_SKIPS)
                         && DEFAULT_SKIPPED_MIXIN_CONFIGS.stream().anyMatch(configPath::contains)) {
-                    var forced = System.getProperty("neofobric.forcedMixinConfigs");
+                    var forced = BridgeOptions.system().string(BridgeOptions.Option.FORCED_MIXIN_CONFIGS);
                     if (forced == null || forced.isBlank() || !configPath.contains(forced)) {
                         LOGGER.warn("[NeoFobric] Skipping mixin config {} - it stops world generation from completing", configPath);
                         continue;
@@ -669,7 +671,7 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
      * the same operations the platform performs on its phase transitions, only earlier.
      */
     static void forceMixinPreparationIfPending() {
-        if (mixinPrepared || Boolean.getBoolean("neofobric.noForcedMixinPreparation")) {
+        if (mixinPrepared || BridgeOptions.system().enabled(BridgeOptions.Option.NO_FORCED_MIXIN_PREPARATION)) {
             return;
         }
         // Mixin reaches for a target class's bytecode *while it prepares a config*, and that request runs

@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
@@ -48,7 +50,7 @@ public final class FabricBridge {
      * because that also removes the Fabric mods themselves.
      */
     public static boolean isDisabled() {
-        return Boolean.getBoolean("neofobric.disabled");
+        return BridgeOptions.system().enabled(BridgeOptions.Option.DISABLED);
     }
 
     public static boolean hasFabricMods() {
