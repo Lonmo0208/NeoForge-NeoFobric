@@ -91,7 +91,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.slf4j:slf4j-api:2.0.17")
     // main sees ASM as compileOnly; the tests build their own fixtures with it.
-    for (var asmModule : ["org.ow2.asm:asm", "org.ow2.asm:asm-tree", "org.ow2.asm:asm-commons"]) {
+    for (var asmModule : ["org.ow2.asm:asm", "org.ow2.asm:asm-tree", "org.ow2.asm:asm-commons", "org.ow2.asm:asm-util", "org.ow2.asm:asm-analysis"]) {
         testImplementation(asmModule) {
             version {
                 strictly project.asm_version

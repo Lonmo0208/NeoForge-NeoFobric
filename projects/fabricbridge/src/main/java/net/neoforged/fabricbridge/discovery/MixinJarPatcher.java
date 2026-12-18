@@ -1951,7 +1951,7 @@ public final class MixinJarPatcher {
      *
      * @return the rewritten class bytes, or {@code null} when nothing matched
      */
-    private static byte[] extendConstructorInjectorHandlers(byte[] classBytes, String entryName,
+    static byte[] extendConstructorInjectorHandlers(byte[] classBytes, String entryName,
             java.util.function.Function<String, byte[]> targetBytecode) {
         ClassNode node;
         try {
