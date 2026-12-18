@@ -55,8 +55,8 @@ final class BridgeRequirementRelaxer {
                     // dead neoforge.mods.toml): FML never sees this file, so it must not get an FML copy.
                     continue;
                 }
-                if (BridgeFabricModLocator.sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
-                    var gated = BridgeFabricModLocator.writeSodiumEmitterGateCopy(modsDir, jarPath);
+                if (SodiumEmitterGate.sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
+                    var gated = SodiumEmitterGate.writeSodiumEmitterGateCopy(modsDir, jarPath);
                     if (gated != null) {
                         context.addLocated(jarPath);
                         pipeline.addPath(gated, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
