@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge.shell;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import java.lang.reflect.Method;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -57,7 +59,7 @@ final class LateRegistrationReplay {
                 continue;
             }
             try {
-                var helper = Class.forName(HELPER_CLASS, false, loader);
+                var helper = Reflect.load(HELPER_CLASS, loader);
                 replayMethod = helper.getMethod("replayTo", Consumer.class);
                 LOGGER.info("[NeoFobric] Late registration replay resolved through module {}", module.getName());
                 return replayMethod;

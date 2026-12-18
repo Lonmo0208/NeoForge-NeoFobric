@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import java.io.IOException;
@@ -683,14 +685,14 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
             return;
         }
         try {
-            var environmentClass = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment");
-            var phaseClass = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment$Phase");
+            var environmentClass = Reflect.loadInitialized("org.spongepowered.asm.mixin.MixinEnvironment");
+            var phaseClass = Reflect.loadInitialized("org.spongepowered.asm.mixin.MixinEnvironment$Phase");
             var gotoPhase = environmentClass.getDeclaredMethod("gotoPhase", phaseClass);
             gotoPhase.setAccessible(true);
             gotoPhase.invoke(null, phaseClass.getField("DEFAULT").get(null));
 
             var environment = environmentClass.getMethod("getCurrentEnvironment").invoke(null);
-            var processorClass = Class.forName("org.spongepowered.asm.mixin.transformer.MixinProcessor");
+            var processorClass = Reflect.loadInitialized("org.spongepowered.asm.mixin.transformer.MixinProcessor");
 
             var service = MixinService.getService();
             // The service exists now, and select() below is what prepares the Fabric configs. Let Fabric

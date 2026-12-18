@@ -82,18 +82,18 @@ public final class BridgePayloadProbe {
                 // Everything is looked up through the generating loader: its parent is the layer the game's
                 // payload registries live in (the diagnostic showed the bridge's own classes can come from
                 // the system loader, whose vanilla views the registry does not accept).
-                payloadClass = Class.forName(PAYLOAD_CLASS, true, generatedClassLoader);
+                payloadClass = Reflect.loadInitialized(PAYLOAD_CLASS, generatedClassLoader);
                 probeType = payloadClass.getField("PROBE_TYPE").get(null);
                 replyType = payloadClass.getField("REPLY_TYPE").get(null);
 
-                var codecClass = Class.forName(CODEC_CLASS, true, generatedClassLoader);
+                var codecClass = Reflect.loadInitialized(CODEC_CLASS, generatedClassLoader);
                 // Match by name and arity: the type class the codec was generated against and the one a
                 // lookup through the fabric loader returns need not be the same Class object.
                 var codecCtor = Reflect.findConstructorByArity(codecClass, 1);
                 var probeCodec = codecCtor.newInstance(probeType);
                 replyCodec = codecCtor.newInstance(replyType);
 
-                var payloadTypes = Class.forName("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", false, loader);
+                var payloadTypes = Reflect.load("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", loader);
                 var c2s = payloadTypes.getField("SERVERBOUND_PLAY").get(null);
                 var s2c = payloadTypes.getField("CLIENTBOUND_PLAY").get(null);
                 registerType(loader, c2s, probeType, probeCodec);
@@ -101,11 +101,11 @@ public final class BridgePayloadProbe {
 
                 // The server half's receiver answers the probe. ServerPlayNetworking's registration is
                 // accepted while the mod init window is open, which is where we are.
-                var serverPlay = Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking", false, loader);
-                var serverHandler = Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$PlayPayloadHandler", false, loader);
+                var serverPlay = Reflect.load("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking", loader);
+                var serverHandler = Reflect.load("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$PlayPayloadHandler", loader);
                 // Resolve the player through the public context interface: the implementation the context
                 // arrives as is not public, and reflecting on it fails with IllegalAccessException.
-                var serverContext = Reflect.findMethodByArity(Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$Context", false, loader), "player", 0);
+                var serverContext = Reflect.findMethodByArity(Reflect.load("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$Context", loader), "player", 0);
                 Reflect.findMethodByArity(serverPlay, "registerGlobalReceiver", 2)
                         .invoke(null, probeType, java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { serverHandler },
                                 (proxy, method, args) -> {
@@ -149,8 +149,8 @@ public final class BridgePayloadProbe {
             clientReceiverInstalled = true;
             try {
                 var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-                var clientPlay = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", false, loader);
-                var clientHandler = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking$PlayPayloadHandler", false, loader);
+                var clientPlay = Reflect.load("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", loader);
+                var clientHandler = Reflect.load("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking$PlayPayloadHandler", loader);
                 Reflect.findMethodByArity(clientPlay, "registerGlobalReceiver", 2)
                         .invoke(null, replyType, java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { clientHandler },
                                 (proxy, method, args) -> {
@@ -179,7 +179,7 @@ public final class BridgePayloadProbe {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
             var message = "probe-" + System.currentTimeMillis() % 100000;
             var payload = Reflect.findConstructorByArity(payloadClass, 2).newInstance(message, probeType);
-            var clientPlay = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", false, loader);
+            var clientPlay = Reflect.load("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", loader);
             Reflect.findMethodByArity(clientPlay, "send", 1).invoke(null, payload);
             sentMessage = message;
             LOGGER.info("[NeoFobric] Payload probe sent ({})", message);
