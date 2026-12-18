@@ -91,6 +91,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.slf4j:slf4j-api:2.0.17")
+    testImplementation("com.google.code.gson:gson:2.10.1")
     // main sees ASM as compileOnly; the tests build their own fixtures with it and verify the
     // transformed classes with ASM Analyzer/CheckClassAdapter.
     for (var asmModule : ["org.ow2.asm:asm", "org.ow2.asm:asm-tree", "org.ow2.asm:asm-commons",

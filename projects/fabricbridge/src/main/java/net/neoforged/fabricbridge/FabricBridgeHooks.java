@@ -349,7 +349,6 @@ public final class FabricBridgeHooks {
         }
     }
 
-
     public static void runFabricEntrypoints() {
         if (!bridgeActive()) {
             return;
@@ -450,7 +449,7 @@ public final class FabricBridgeHooks {
      */
     private static void ensureFabricCustomIngredientSerializersEarly() {
         try {
-            var classes = fabricIngredientClasses();
+            var classes = FabricIngredientHooks.fabricIngredientClasses();
             if (classes == null) {
                 return;
             }
@@ -465,7 +464,7 @@ public final class FabricBridgeHooks {
     }
 
     /** Runs Fabric's custom-ingredient initializer once. */
-    private static void runCustomIngredientInitializer() {
+    static void runCustomIngredientInitializer() {
         synchronized (FabricBridgeHooks.class) {
             if (fabricCustomIngredientInitRan) {
                 return;
@@ -489,7 +488,7 @@ public final class FabricBridgeHooks {
      *
      * <p>Registration throws on a duplicate, so this only runs when a known built-in id does not resolve.
      */
-    private static void ensureBuiltInResourceConditionTypes() {
+    static void ensureBuiltInResourceConditionTypes() {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                     .getTargetClassLoader();
@@ -737,7 +736,6 @@ public final class FabricBridgeHooks {
             LOGGER.debug("[NeoFobric] Could not check the intrusive holders before freezing", t);
         }
     }
-
 
     /**
      * Registers a blockstate model type with Fabric API's own registry, on behalf of the platform.
@@ -1432,7 +1430,7 @@ public final class FabricBridgeHooks {
                 }
             }
         } catch (Throwable t) {
-            org.slf4j.LoggerFactory.getLogger("NeoFobric").debug("[NeoFobric] Could not bind the bootstrapped tags before deferring the freeze", t);
+            LoggerFactory.getLogger("NeoFobric").debug("[NeoFobric] Could not bind the bootstrapped tags before deferring the freeze", t);
         }
     }
 
@@ -1479,19 +1477,7 @@ public final class FabricBridgeHooks {
      * such a registry is told it is not synced. Both loaders ship these registries to the client either way,
      * so the attribute states what is already true.
      */
-    public static void markBuiltInRegistriesSynced() {
-        if (BridgeOptions.system().enabled(BridgeOptions.Option.DEBUG_TAGS)) {
-            try {
-                for (var mod : net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods()) {
-                    var tags = mod.findPath("data/minecraft/tags/block");
-                    LOGGER.info("[NeoFobric] tag scan {} {} -> {}", mod.getMetadata().getId(),
-                            mod.getMetadata().getVersion().getFriendlyString(), tags);
-                }
-            } catch (Throwable t) {
-                LOGGER.warn("[NeoFobric] tag scan failed", t);
-            }
-        }
-        try {
+    public static void markBuiltInRegistriesSynced() {        try {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
             var registries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", loader)
                     .getField("REGISTRY")
@@ -1553,87 +1539,6 @@ public final class FabricBridgeHooks {
         }
         return Hooks.insertBranding(brand);
     }
-
-    /** Guards the fallback path so the redirect only consults Fabric once per lookup. */
-    private static final ThreadLocal<Boolean> IN_CODEC_LOOKUP = ThreadLocal.withInitial(() -> Boolean.FALSE);
-
-    /**
-     * {@return Fabric's codec for this payload id, or NeoForge's own lookup when Fabric has none}
-     *
-     * <p>Fabric and NeoForge both claim {@code minecraft:register}, but with different payload classes -
-     * Fabric's {@code RegistrationPayload} versus NeoForge's {@code MinecraftRegisterPayload}. Without
-     * this, NeoForge's encoder resolves the id to its own class and the cast fails with
-     * {@code ClassCastException}, killing the connection in the configuration phase so that no world can
-     * be entered, singleplayer included.
-     *
-     * <p>The fallback re-enters {@code NetworkRegistry#getCodec}, which has been redirected here; the
-     * flag makes that second entry run NeoForge's original logic. Both sides are reached reflectively so
-     * this class keeps no compile-time dependency on either, and any failure just falls back to NeoForge.
-     */
-    public static Object fabricPayloadCodec(Object id, Object protocol, Object flow) {
-        if (bridgeActive() && !IN_CODEC_LOOKUP.get()) {
-            IN_CODEC_LOOKUP.set(Boolean.TRUE);
-            try {
-                var fromFabric = lookupFabricCodec(id, protocol, flow);
-                if (fromFabric != null) {
-                    return fromFabric;
-                }
-            } catch (Throwable t) {
-                LOGGER.debug("[NeoFobric] Fabric payload codec lookup failed for {}", id, t);
-            } finally {
-                IN_CODEC_LOOKUP.set(Boolean.FALSE);
-            }
-            // Not a Fabric payload: hand the lookup back to NeoForge, which now runs unredirected.
-            return lookupNeoForgeCodec(id, protocol, flow);
-        }
-        if (bridgeActive() && IN_CODEC_LOOKUP.get()) {
-            return lookupNeoForgeCodec(id, protocol, flow);
-        }
-        return null;
-    }
-
-    private static Object lookupNeoForgeCodec(Object id, Object protocol, Object flow) {
-        try {
-            return Reflect.loadInitialized("net.neoforged.neoforge.network.registration.NetworkRegistry")
-                    .getMethod("getCodec",
-                            Reflect.loadInitialized("net.minecraft.resources.Identifier"),
-                            Reflect.loadInitialized("net.minecraft.network.ConnectionProtocol"),
-                            Reflect.loadInitialized("net.minecraft.network.protocol.PacketFlow"))
-                    .invoke(null, id, protocol, flow);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static Object lookupFabricCodec(Object id, Object protocol, Object flow) throws Exception {
-        var registries = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl");
-        var protocolName = String.valueOf(protocol);
-        var flowName = String.valueOf(flow);
-
-        String field;
-        if (protocolName.endsWith("CONFIGURATION")) {
-            field = flowName.endsWith("SERVERBOUND") ? "SERVERBOUND_CONFIGURATION" : "CLIENTBOUND_CONFIGURATION";
-        } else if (protocolName.endsWith("PLAY")) {
-            field = flowName.endsWith("SERVERBOUND") ? "SERVERBOUND_PLAY" : "CLIENTBOUND_PLAY";
-        } else {
-            return null;
-        }
-
-        var registry = registries.getField(field).get(null);
-        var typeAndCodec = registry.getClass()
-                .getMethod("get", Reflect.loadInitialized("net.minecraft.resources.Identifier"))
-                .invoke(registry, id);
-        if (typeAndCodec == null) {
-            return null;
-        }
-        var codec = typeAndCodec.getClass().getMethod("codec").invoke(typeAndCodec);
-        // Widen the payload type: it was registered as StreamCodec<B, T>, while NeoForge asks for
-        // StreamCodec<? super FriendlyByteBuf, ? extends CustomPacketPayload>.
-        return codec.getClass()
-                .getMethod("map", java.util.function.Function.class, java.util.function.Function.class)
-                .invoke(codec, java.util.function.Function.identity(), java.util.function.Function.identity());
-    }
-
 
     /**
      * {@return the state a Fabric mod registered as this state's stripped form, or {@code null} when the
@@ -1935,261 +1840,6 @@ public final class FabricBridgeHooks {
     private static final java.util.Set<String> REPORTED_POI_CONFLICTS =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    /**
-     * Registers the component content types Fabric mods declare by mixing into
-     * {@code ComponentSerialization#bootstrap}, which this environment can never apply.
-     *
-     * <p>Why a mixin into that class cannot work here: FML loads {@code ComponentSerialization} for its own
-     * version detection, before the platform's mixin service is ready to build a target index (measured with
-     * {@code -verbose:class}: {@code SharedConstants} at 19.051 s drags in the whole component codec chain,
-     * while the mixin service only accepts a config from about 20.5 s on). Mixin never revisits a class it
-     * has already seen, and the miss is silent in every log. The same limitation is why NeoForge declares its
-     * own component type ({@code neoforge:inserting}) through a source patch of that class instead of a
-     * mixin - and this is the Fabric side of it, reached from the same patch: the handlers a mod registers
-     * for that method are found in its jars and run against the mapper the platform just built.
-     *
-     * <p>Never throws: a mod whose handler cannot be replayed loses its component type (the mod's own
-     * decoding of it then fails, which is what Create's sequenced-assembly recipes did), but the game keeps
-     * running.
-     */
-    public static void registerFabricComponentContents(Object contentTypes) {
-        if (contentTypes == null || !bridgeActive() || BridgeOptions.system().enabled(BridgeOptions.Option.NO_COMPONENT_REPLAY)) {
-            return;
-        }
-        try {
-            var handlers = fabricComponentHandlers();
-            if (handlers.isEmpty()) {
-                return;
-            }
-            var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var callbackInfo = Reflect.load("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", loader);
-            for (var handler : handlers) {
-                try {
-                    // A fresh CallbackInfo per handler, carrying the @Inject cancellable flag: a shared
-                    // non-cancellable instance makes a handler's ci.cancel() throw CancellationException.
-                    var callback = callbackInfo.getConstructor(String.class, boolean.class)
-                            .newInstance("bootstrap", handler.cancellable());
-                    // Static method: the receiver is null, and the handler's own parameters follow it.
-                    handler.method().invoke(null, contentTypes, callback);
-                } catch (Throwable t) {
-                    LOGGER.error("[NeoFobric] Failed to replay {} for the component types", handler.method(), t);
-                }
-            }
-            if (LOGGER.isInfoEnabled()) {
-                LOGGER.info("[NeoFobric] Replayed {} Fabric component content registration(s) that Mixin cannot"
-                        + " apply to ComponentSerialization; the mapper now holds {} type(s)",
-                        handlers.size(), componentTypeIds(contentTypes).size());
-            }
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not replay the Fabric component content registrations", t);
-        }
-    }
-
-    /** The bridge's own loader for the mixin classes it defines, so its classes never go through Mixin. */
-    private static volatile ClassLoader replayLoader;
-    private static volatile java.util.List<ComponentHandler> replayedHandlers;
-    private record ComponentHandler(java.lang.reflect.Method method, boolean cancellable) {}
-
-    /** {@return the type ids the mapper currently holds, for logging} */
-    private static java.util.List<String> componentTypeIds(Object contentTypes) {
-        try {
-            var values = contentTypes.getClass().getMethod("values").invoke(contentTypes);
-            return values instanceof java.util.Collection<?> collection
-                    ? collection.stream().map(value -> String.valueOf(value).split("\\[")[0].trim()).toList()
-                    : java.util.List.of(String.valueOf(values));
-        } catch (Throwable t) {
-            return java.util.List.of("<unreadable: " + t + ">");
-        }
-    }
-
-    /**
-     * {@return the {@code @Inject} handlers Fabric mods declare for
-     * {@code ComponentSerialization#bootstrap}, ready to be invoked with that method's own arguments}
-     */
-    private static java.util.List<ComponentHandler> fabricComponentHandlers() {
-        var cached = replayedHandlers;
-        if (cached != null) {
-            return cached;
-        }
-        var found = new java.util.ArrayList<ComponentHandler>();
-        var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-        var client = net.neoforged.fml.loading.FMLEnvironment.getDist() == net.neoforged.api.distmarker.Dist.CLIENT;
-        for (var entry : net.neoforged.fabricbridge.discovery.FabricJarRegistry.getEntries().entrySet()) {
-            var info = entry.getValue();
-            var configs = new java.util.ArrayList<>(info.commonMixins());
-            configs.addAll(client ? info.clientMixins() : info.serverMixins());
-            try (var jar = net.neoforged.fml.jarcontents.JarContents.ofPath(entry.getKey())) {
-                for (var configPath : configs) {
-                    var configBytes = jar.readFile(configPath);
-                    if (configBytes == null) {
-                        continue;
-                    }
-                    var config = com.google.gson.JsonParser
-                            .parseString(new String(configBytes, java.nio.charset.StandardCharsets.UTF_8))
-                            .getAsJsonObject();
-                    var packageName = config.has("package") ? config.get("package").getAsString() : "";
-                    for (var key : new String[] { "mixins", "client", "server" }) {
-                        if (!config.has(key) || !config.get(key).isJsonArray()) {
-                            continue;
-                        }
-                        for (var element : config.getAsJsonArray(key)) {
-                            var mixinName = element.getAsString();
-                            var classPath = (mixinName.contains(".") && !packageName.isEmpty()
-                                    ? mixinName.replace('.', '/')
-                                    : packageName.replace('.', '/') + "/" + mixinName) + ".class";
-                            var bytes = jar.readFile(classPath);
-                            if (bytes != null) {
-                                collectComponentHandlers(bytes, classPath, modsLoader, found);
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable t) {
-                LOGGER.debug("[NeoFobric] Could not read the mixin configs of {}", entry.getKey(), t);
-            }
-        }
-        replayedHandlers = found;
-        return found;
-    }
-
-    /**
-     * Adds every {@code @Inject} handler of {@code mixinBytes} that targets
-     * {@code ComponentSerialization#bootstrap}, defined in the bridge's own loader.
-     */
-    private static void collectComponentHandlers(byte[] mixinBytes, String classPath, ClassLoader modsLoader,
-            java.util.List<ComponentHandler> found) {
-        var node = new org.objectweb.asm.tree.ClassNode();
-        new org.objectweb.asm.ClassReader(mixinBytes).accept(node, 0);
-        if (!targetsComponentSerialization(node)) {
-            return;
-        }
-        var handlers = new java.util.ArrayList<org.objectweb.asm.tree.MethodNode>();
-        var cancellable = new java.util.HashMap<org.objectweb.asm.tree.MethodNode, Boolean>();
-        for (var method : node.methods) {
-            var inject = annotation(method.invisibleAnnotations, "Lorg/spongepowered/asm/mixin/injection/Inject;");
-            if (inject == null && (inject = annotation(method.visibleAnnotations,
-                    "Lorg/spongepowered/asm/mixin/injection/Inject;")) == null) {
-                continue;
-            }
-            var target = annotationValue(inject, "method");
-            if (target != null && target.startsWith("bootstrap(")) {
-                handlers.add(method);
-                cancellable.put(method, annotationBoolean(inject, "cancellable"));
-            }
-        }
-        if (handlers.isEmpty()) {
-            return;
-        }
-        try {
-            var defined = defineInReplayLoader(mixinBytes, node.name, classPath, modsLoader);
-            var mapperType = Reflect.load("net.minecraft.util.ExtraCodecs$LateBoundIdMapper", modsLoader);
-            var callbackType = Reflect.load("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", modsLoader);
-            for (var method : handlers) {
-                // Create's handler is the shape Mixin requires for an injection into a static method: the
-                // target's own parameters followed by the CallbackInfo. Matched on the exact signature -
-                // a name-and-arity match also picks up unrelated helpers, and invoking one of those throws
-                // "wrong number of arguments" straight out of the platform's codec build.
-                try {
-                    var candidate = defined.getDeclaredMethod(method.name, mapperType, callbackType);
-                    candidate.setAccessible(true);
-                    found.add(new ComponentHandler(candidate, Boolean.TRUE.equals(cancellable.get(method))));
-                } catch (NoSuchMethodException e) {
-                    LOGGER.warn("[NeoFobric] {} does not carry the handler Mixin would call ({}), skipping it",
-                            classPath, method.name);
-                }
-            }
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not prepare the mixin handlers of {}", classPath, t);
-        }
-    }
-
-    /** {@return whether the mixin class's {@code @Mixin} names {@code ComponentSerialization}} */
-    private static boolean targetsComponentSerialization(org.objectweb.asm.tree.ClassNode node) {
-        var mixin = annotation(node.invisibleAnnotations, "Lorg/spongepowered/asm/mixin/Mixin;");
-        if (mixin == null && (mixin = annotation(node.visibleAnnotations, "Lorg/spongepowered/asm/mixin/Mixin;")) == null) {
-            return false;
-        }
-        for (var value : mixin.values) {
-            if (value instanceof java.util.List<?> list) {
-                for (var element : list) {
-                    if (element instanceof org.objectweb.asm.Type type
-                            && "net/minecraft/network/chat/ComponentSerialization".equals(type.getInternalName())) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static org.objectweb.asm.tree.AnnotationNode annotation(
-            java.util.List<org.objectweb.asm.tree.AnnotationNode> annotations, String descriptor) {
-        if (annotations == null) {
-            return null;
-        }
-        for (var annotation : annotations) {
-            if (descriptor.equals(annotation.desc)) {
-                return annotation;
-            }
-        }
-        return null;
-    }
-
-    private static String annotationValue(org.objectweb.asm.tree.AnnotationNode annotation, String key) {
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (key.equals(annotation.values.get(i))) {
-                var value = annotation.values.get(i + 1);
-                if (value instanceof java.util.List<?> list && list.size() == 1) {
-                    value = list.get(0);
-                }
-                return value instanceof String text ? text : null;
-            }
-        }
-        return null;
-    }
-
-    /** {@return the boolean element {@code key} of the annotation, or {@code false} when absent} */
-    private static boolean annotationBoolean(org.objectweb.asm.tree.AnnotationNode annotation, String key) {
-        if (annotation.values == null) {
-            return false;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (key.equals(annotation.values.get(i))) {
-                return Boolean.TRUE.equals(annotation.values.get(i + 1));
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Defines a mixin class in the bridge's own loader, whose parent is the mods loader - so the mixin's
-     * references resolve exactly as they would inside the game, while the class itself is never handed to
-     * Mixin (which refuses to have a mixin class loaded directly).
-     */
-    private static Class<?> defineInReplayLoader(byte[] bytes, String internalName, String classPath, ClassLoader modsLoader) {
-        var loader = replayLoader;
-        if (loader == null) {
-            synchronized (FabricBridgeHooks.class) {
-                if (replayLoader == null) {
-                    replayLoader = new ReplayLoader(modsLoader);
-                }
-                loader = replayLoader;
-            }
-        }
-        return ((ReplayLoader) loader).defineIfAbsent(internalName.replace('/', '.'), bytes);
-    }
-
-    private static final class ReplayLoader extends ClassLoader {
-        ReplayLoader(ClassLoader parent) {
-            super(parent);
-        }
-
-        synchronized Class<?> defineIfAbsent(String name, byte[] bytes) {
-            var existing = findLoadedClass(name);
-            return existing != null ? existing : defineClass(name, bytes, 0, bytes.length);
-        }
-    }
-
     // ---- Fabric's extended menus -------------------------------------------------
     //
     // Fabric's menu API opens a menu *with data*; NeoForge has the same idea - an AdvancedOpenScreenPayload
@@ -2385,391 +2035,38 @@ public final class FabricBridgeHooks {
         return index;
     }
 
-    /** 0 = not resolved yet, 1 = Fabric's condition API is available, 2 = it is not. */
-    private static volatile int fabricConditionState;
-    private static volatile Object fabricConditionCodec;
-    private static volatile java.lang.reflect.Method fabricConditionTest;
-    private static volatile Object fabricConditionJsonOps;
-    private static final java.util.Set<String> fabricConditionReported = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * Evaluates a data file's {@code fabric:load_conditions}, exactly as
-     * {@code fabric-resource-conditions-api-v1} would, for the platform's
-     * {@code FabricResourceConditions} hook.
-     *
-     * <p>The module filters files by wrapping the parse call inside
-     * {@code SimpleJsonResourceReloadListener.scanDirectory}. NeoForge's recipe loading uses
-     * {@code scanDirectoryWithModifier}, a copy of that scan the module does not wrap, so a Fabric recipe
-     * whose conditions are false was handed to the parser anyway and failed on its missing serializer.
-     *
-     * <p>Reflection because this module cannot compile against Fabric API (or the serialization library):
-     * the codec is parsed through Fabric's own {@code ResourceCondition.CONDITION_CODEC} and tested with
-     * the loader's registry lookup, which is what the module does. A file whose conditions cannot be
-     * evaluated is allowed - Fabric's own implementation keeps those too.
-     *
-     * @param file the data file's root object
-     * @param type the loader's resource type, for diagnostics
-     * @param id   the resource id, for diagnostics
-     * @param ops  the ops the loader parses with; a {@code RegistryOps} carries the registry lookup
-     */
-    /**
-     * Parses a Fabric custom ingredient ({@code {"fabric:type": "fabric:any", ...}}) for the platform's
-     * ingredient codec.
-     *
-     * <p>Fabric's recipe API swaps {@code Ingredient.CODEC} for a codec that also understands its own
-     * types, but it does that from a mixin into {@code Ingredient}'s class initialiser - and a class
-     * loaded before the Fabric mixin configs are registered never sees it. That is the usual case for
-     * {@code Ingredient}: the platform's registry bootstrap touches it. The platform's codec then only
-     * knows NeoForge's own ingredient types and vanilla shapes, so every Fabric recipe using
-     * {@code fabric:any}/{@code fabric:components}/... failed to parse ("Unknown custom ingredient
-     * serializer: fabric:any") and the recipe was dropped - Twilight Forest's traveller's gear
-     * modifiers and a pile of compat recipes among them.
-     *
-     * <p>Called from {@code IngredientCodecs}, which cannot reference Fabric classes itself.
-     *
-     * @param ops  the ops the recipe is parsed with
-     * @param json the ingredient element
-     * @return the parsed {@code Ingredient}, or null when this is not a Fabric custom ingredient
-     */
-    public static Object decodeFabricIngredient(Object ops, Object json) {
-        if (!bridgeActive() || ops == null) {
-            return null;
-        }
-        String type;
-        if (json instanceof com.google.gson.JsonObject object) {
-            var typeElement = object.get("fabric:type");
-            if (typeElement == null || !typeElement.isJsonPrimitive()) {
-                return null;
-            }
-            type = typeElement.getAsString();
-        } else {
-            return null;
-        }
-        try {
-            var classes = fabricIngredientClasses();
-            if (classes == null) {
-                return null;
-            }
-            var identifier = classes.identifierParse().invoke(null, type);
-            var serializer = classes.getSerializer().invoke(null, identifier);
-            if (serializer == null) {
-                // The built-in serializers are registered by the module's own main entrypoint. When that
-                // registration is missing (the same class of failure as the resource condition types),
-                // run the module's initializer once and ask again.
-                runCustomIngredientInitializer();
-                serializer = classes.getSerializer().invoke(null, identifier);
-            }
-            if (serializer == null) {
-                // A Fabric build of a mod that is not installed: same as an unknown NeoForge type.
-                return null;
-            }
-            var mapCodec = classes.getCodec().invoke(serializer);
-            var parsed = (Object) classes.decode().invoke(mapCodec, ops, json);
-            var result = (java.util.Optional<?>) classes.dataResultResult().invoke(parsed);
-            if (result.isEmpty()) {
-                return null;
-            }
-            return classes.customIngredientConstructor().newInstance(result.get());
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not parse the Fabric custom ingredient of type {}", type, t);
-            return null;
-        }
-    }
-
-    /**
-     * Encodes an {@code Ingredient} that came from a Fabric custom ingredient back to JSON.
-     *
-     * @return the encoded element, or null when the ingredient is not a Fabric custom one
-     */
-    public static Object encodeFabricIngredient(Object ingredient, Object ops) {
-        if (!bridgeActive() || ingredient == null || ops == null) {
-            return null;
-        }
-        try {
-            var classes = fabricIngredientClasses();
-            if (classes == null || !classes.customIngredientImpl().isInstance(ingredient)) {
-                return null;
-            }
-            var custom = classes.getCustomIngredient().invoke(ingredient);
-            var serializer = classes.customIngredientGetSerializer().invoke(custom);
-            var mapCodec = classes.getCodec().invoke(serializer);
-            var encoded = (Object) classes.encode().invoke(mapCodec, custom, ops, classes.empty().invoke(ops));
-            var result = (java.util.Optional<?>) classes.dataResultResult().invoke(encoded);
-            return result.orElse(null);
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not encode a Fabric custom ingredient", t);
-            return null;
-        }
-    }
-
-    /** The reflective handles for Fabric's custom-ingredient classes, resolved once. */
-    private record FabricIngredientClasses(Class<?> customIngredientImpl, java.lang.reflect.Constructor<?> customIngredientConstructor,
-            java.lang.reflect.Method identifierParse, java.lang.reflect.Method getSerializer, java.lang.reflect.Method getCodec,
-            java.lang.reflect.Method decode, java.lang.reflect.Method encode, java.lang.reflect.Method empty,
-            java.lang.reflect.Method dataResultResult, java.lang.reflect.Method getCustomIngredient,
-            java.lang.reflect.Method customIngredientGetSerializer) {}
-
-    private static volatile FabricIngredientClasses fabricIngredientClasses;
-    private static volatile boolean fabricIngredientClassesResolved;
-
-    private static FabricIngredientClasses fabricIngredientClasses() {
-        if (fabricIngredientClassesResolved) {
-            return fabricIngredientClasses;
-        }
-        synchronized (FabricBridgeHooks.class) {
-            if (fabricIngredientClassesResolved) {
-                return fabricIngredientClasses;
-            }
-            try {
-                var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-                var impl = Reflect.loadInitialized("net.fabricmc.fabric.impl.recipe.ingredient.CustomIngredientImpl", gameLoader);
-                var customIngredient = Reflect.loadInitialized("net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredient", gameLoader);
-                var serializer = Reflect.loadInitialized("net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredientSerializer", gameLoader);
-                var identifier = Reflect.loadInitialized("net.minecraft.resources.Identifier", gameLoader);
-                var mapCodec = Reflect.load("com.mojang.serialization.MapCodec", gameLoader);
-                var dataResult = Reflect.load("com.mojang.serialization.DataResult", gameLoader);
-                var dynamicOps = Reflect.load("com.mojang.serialization.DynamicOps", gameLoader);
-                fabricIngredientClasses = new FabricIngredientClasses(
-                        impl,
-                        impl.getConstructor(customIngredient),
-                        identifier.getMethod("parse", String.class),
-                        impl.getMethod("getSerializer", identifier),
-                        serializer.getMethod("getCodec"),
-                        mapCodec.getMethod("decode", dynamicOps, Object.class),
-                        mapCodec.getMethod("encode", Object.class, dynamicOps, Object.class),
-                        dynamicOps.getMethod("empty"),
-                        dataResult.getMethod("result"),
-                        impl.getMethod("getCustomIngredient"),
-                        customIngredient.getMethod("getSerializer"));
-            } catch (Throwable t) {
-                LOGGER.debug("[NeoFobric] Fabric's custom ingredient API is not available; ingredient parsing "
-                        + "stays on the platform codec", t);
-                fabricIngredientClasses = null;
-            }
-            fabricIngredientClassesResolved = true;
-            return fabricIngredientClasses;
-        }
-    }
-
     private static volatile boolean fabricCustomIngredientInitRan;
 
-    /**
-     * {@return whether a recipe that failed to parse may be skipped instead of failing the registry load}
-     *
-     * <p>A Fabric mod's recipe can be written in Fabric's ingredient shapes ({@code fabric:any},
-     * {@code fabric:components}, ...). The platform's ingredient codec does not understand them yet -
-     * Fabric replaces that codec from a mixin that a class loaded during the platform's bootstrap never
-     * sees - and one such recipe used to fail the whole {@code minecraft:recipe} registry load, which
-     * the game reports as "current data packs contain errors" before refusing to open the world. Fabric
-     * itself keeps loading when a mod ships a recipe it cannot parse, so the bridge does the same: the
-     * recipe is dropped with one warning and everything else loads.
-     */
-    /**
-     * Encodes a Fabric payload with the codec Fabric registered for its channel.
-     *
-     * <p>The platform's payload codec resolves a channel against its own registry and otherwise answers
-     * "unknown channel" with the discard codec. A payload Fabric's networking API sends - its own join
-     * channel registration first - then fails to encode ("RegistrationPayload cannot be cast to
-     * DiscardedPayload") and the client is kicked during the configuration phase. The bridge keeps
-     * Fabric's payload registries in reach, so it encodes those channels itself.
-     *
-     * @param output  the buffer being written
-     * @param payload the payload
-     * @return whether the payload was encoded here
-     */
-    public static boolean encodeFabricPayload(Object output, Object payload) {
-        if (payload == null || output == null || !payload.getClass().getName().startsWith("net.fabricmc.")) {
-            return false;
-        }
-        try {
-            var classes = fabricNetworkingPayloads();
-            if (classes == null) {
-                return false;
-            }
-            var type = payload.getClass().getMethod("type").invoke(payload);
-            var id = type.getClass().getMethod("id").invoke(type);
-            for (var registry : classes.registries()) {
-                var types = (java.util.Map<?, ?>) classes.packetTypes().get(registry);
-                if (types == null) {
-                    continue;
-                }
-                var typeAndCodec = types.get(id);
-                if (typeAndCodec == null) {
-                    continue;
-                }
-                var codec = typeAndCodec.getClass().getMethod("codec").invoke(typeAndCodec);
-                codec.getClass().getMethod("encode", Object.class, Object.class).invoke(codec, output, payload);
-                return true;
-            }
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not encode a Fabric payload with Fabric's own codec", t);
-        }
-        return false;
+    public static void registerFabricComponentContents(Object contentTypes) {
+        FabricComponentReplay.registerFabricComponentContents(contentTypes);
     }
-
-    private record FabricNetworkingPayloads(java.lang.reflect.Field packetTypes, java.util.List<Object> registries) {}
-
-    private static FabricNetworkingPayloads fabricNetworkingPayloads() {
-        var cached = fabricNetworkingPayloads;
-        if (cached != null) {
-            return cached;
-        }
-        synchronized (FabricBridgeHooks.class) {
-            if (fabricNetworkingPayloads != null) {
-                return fabricNetworkingPayloads;
-            }
-            try {
-                var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
-                        .getTargetClassLoader();
-                var registryClass = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", gameLoader);
-                var packetTypes = registryClass.getDeclaredField("packetTypes");
-                packetTypes.setAccessible(true);
-                var registries = new java.util.ArrayList<Object>(4);
-                for (var name : new String[] { "CLIENTBOUND_CONFIGURATION", "CLIENTBOUND_PLAY",
-                        "SERVERBOUND_CONFIGURATION", "SERVERBOUND_PLAY" }) {
-                    registries.add(registryClass.getField(name).get(null));
-                }
-                fabricNetworkingPayloads = new FabricNetworkingPayloads(packetTypes, registries);
-            } catch (Throwable t) {
-                LOGGER.debug("[NeoFobric] Fabric's networking payload registries are not reachable", t);
-                fabricNetworkingPayloads = null;
-            }
-            return fabricNetworkingPayloads;
-        }
-    }
-
-    private static volatile FabricNetworkingPayloads fabricNetworkingPayloads;
 
     public static boolean tolerateUnparseableRecipe(String id, Throwable error) {
-        if (!bridgeActive()) {
-            return false;
-        }
-        if (SKIPPED_RECIPES.add(id)) {
-            LOGGER.warn("[NeoFobric] Skipping the recipe {} - it could not be parsed here ({}); the rest of "
-                    + "the pack loads", id, error.toString());
-        }
-        return true;
+        return FabricRecipeHooks.tolerateUnparseableRecipe(id, error);
     }
-
-    private static final java.util.Set<String> SKIPPED_RECIPES =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public static boolean allowFabricResourceConditions(com.google.gson.JsonObject file, String type, String id, Object ops) {
-        if (!bridgeActive() || !resolveFabricConditions()) {
-            return true;
-        }
-        var element = file.get("fabric:load_conditions");
-        if (element == null) {
-            return true;
-        }
-        try {
-            var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var codecClass = Reflect.load("com.mojang.serialization.Codec", gameLoader);
-            var opsClass = Reflect.load("com.mojang.serialization.DynamicOps", gameLoader);
-            var parsed = codecClass.getMethod("parse", opsClass, Object.class)
-                    .invoke(fabricConditionCodec, fabricConditionJsonOps, element);
-            var result = (java.util.Optional<?>) Reflect.load("com.mojang.serialization.DataResult", gameLoader)
-                    .getMethod("result").invoke(parsed);
-            if (result.isEmpty()) {
-                // An unregistered condition type (its mod is not installed): Fabric keeps the file and
-                // logs the parse error, so the same file is kept here and reported once.
-                reportUnresolvedCondition(type, id);
-                return true;
-            }
-            var lookup = registryInfoLookup(ops, gameLoader);
-            return (Boolean) fabricConditionTest.invoke(result.get(), lookup);
-        } catch (Throwable t) {
-            reportUnresolvedCondition(type, id);
-            LOGGER.debug("[NeoFobric] Could not evaluate the fabric:load_conditions of {} ({}); loading it", id, type, t);
-            return true;
-        }
+        return FabricRecipeHooks.allowFabricResourceConditions(file, type, id, ops);
     }
 
-    /** {@return the registry lookup of {@code ops} when it is a {@code RegistryOps}, else null} */
-    private static Object registryInfoLookup(Object ops, ClassLoader gameLoader) {
-        if (ops == null) {
-            return null;
-        }
-        try {
-            var registryOps = Reflect.load("net.minecraft.resources.RegistryOps", gameLoader);
-            return registryOps.isInstance(ops) ? registryOps.getField("lookupProvider").get(ops) : null;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /** Resolves Fabric's condition codec once; {@return whether conditions can be evaluated at all} */
-    private static boolean resolveFabricConditions() {
-        var state = fabricConditionState;
-        if (state != 0) {
-            return state == 1;
-        }
-        synchronized (FabricBridgeHooks.class) {
-            if (fabricConditionState != 0) {
-                return fabricConditionState == 1;
-            }
-            try {
-                var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-                // Belt and braces: if a data file arrives before the entrypoint hand-off ran the
-                // module's initializer, register the built-in types first - the codec cannot resolve
-                // `fabric:all_mods_loaded` without them.
-                ensureBuiltInResourceConditionTypes();
-                var condition = Reflect.load("net.fabricmc.fabric.api.resource.conditions.v1.ResourceCondition", gameLoader);
-                fabricConditionCodec = condition.getField("CONDITION_CODEC").get(null);
-                fabricConditionTest = condition.getMethod("test",
-                        Reflect.load("net.minecraft.resources.RegistryOps$RegistryInfoLookup", gameLoader));
-                fabricConditionJsonOps = Reflect.load("com.mojang.serialization.JsonOps", gameLoader)
-                        .getField("INSTANCE").get(null);
-                fabricConditionState = 1;
-                LOGGER.info("[NeoFobric] fabric:load_conditions are evaluated for NeoForge's data loaders too"
-                        + " (recipes use a scan copy the module does not wrap)");
-            } catch (Throwable t) {
-                fabricConditionState = 2;
-                LOGGER.debug("[NeoFobric] fabric-resource-conditions-api-v1 is unavailable;"
-                        + " data files load unconditionally", t);
-            }
-            return fabricConditionState == 1;
-        }
-    }
-
-    /** Reports the first file of each type whose conditions could not be evaluated, without flooding. */
-    private static void reportUnresolvedCondition(String type, String id) {
-        if (fabricConditionReported.add(type + "/" + id)) {
-            LOGGER.debug("[NeoFobric] Kept {} ({}) - its fabric:load_conditions could not be evaluated", id, type);
-        }
-    }
-
-    /** The mod ids of the Fabric jars this run actually loaded, for the loader-folder rule below. */
-    private static volatile java.util.Set<String> fabricModNamespaces;
-
-    /**
-     * {@return whether a NeoForge-only loader should skip this file}
-     *
-     * <p>NeoForge's loot modifier manager reads {@code data/<namespace>/loot_modifiers/*.json} with a
-     * Forge-shaped codec. Fabric's loot API is code-based and never reads that folder, so a Fabric mod that
-     * ships such files (Alex's Mobs' Forge-compatibility leftovers) only produces parse errors here. Files
-     * from namespaces the bridge loaded as Fabric mods are left out; everything else is untouched.
-     *
-     * @param folder    the loader's resource type with a trailing slash
-     * @param namespace the data namespace of the file
-     */
     public static boolean shouldSkipFabricLoaderData(String folder, String namespace) {
-        if (!bridgeActive() || folder == null || namespace == null || !folder.startsWith("loot_modifiers")) {
-            return false;
-        }
-        var namespaces = fabricModNamespaces;
-        if (namespaces == null) {
-            synchronized (FabricBridgeHooks.class) {
-                if (fabricModNamespaces == null) {
-                    var set = new java.util.HashSet<String>();
-                    for (var info : net.neoforged.fabricbridge.discovery.FabricJarRegistry.getEntries().values()) {
-                        set.add(info.modId());
-                    }
-                    fabricModNamespaces = java.util.Set.copyOf(set);
-                }
-                namespaces = fabricModNamespaces;
-            }
-        }
-        return namespaces.contains(namespace);
+        return FabricRecipeHooks.shouldSkipFabricLoaderData(folder, namespace);
     }
+
+    public static Object fabricPayloadCodec(Object id, Object protocol, Object flow) {
+        return FabricNetworkingHooks.fabricPayloadCodec(id, protocol, flow);
+    }
+
+    public static boolean encodeFabricPayload(Object output, Object payload) {
+        return FabricNetworkingHooks.encodeFabricPayload(output, payload);
+    }
+
+    public static Object decodeFabricIngredient(Object ops, Object json) {
+        return FabricIngredientHooks.decodeFabricIngredient(ops, json);
+    }
+
+    public static Object encodeFabricIngredient(Object ingredient, Object ops) {
+        return FabricIngredientHooks.encodeFabricIngredient(ingredient, ops);
+    }
+
 }
