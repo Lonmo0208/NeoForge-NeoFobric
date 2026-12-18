@@ -238,8 +238,7 @@ public final class MixinConflictFilter {
                         // nothing collides, e.g. because the realigned jar copy is already stripped).
                         // With a collision gone the remaining methods can merge, and dropping the
                         // entry - which abandons the whole interface - is no longer necessary.
-                        var stripped = net.neoforged.fabricbridge.discovery.MixinJarPatcher
-                                .stripCollidingDuckMembers(classBytes, classPath, targetBytecode::apply);
+                        var stripped = net.neoforged.fabricbridge.patch.StripCollidingDuckMembersPass.INSTANCE.apply(classBytes, classPath, targetBytecode::apply);
                         if (stripped != null) {
                             continue;
                         }
