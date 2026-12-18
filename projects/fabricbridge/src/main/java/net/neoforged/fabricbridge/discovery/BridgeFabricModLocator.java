@@ -2688,7 +2688,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * jar that ships them must not merge them into the composite module - see
      * {@link #platformProvidedPackages}.
      */
-    static boolean isPlatformNamespace(String packageName) {
+    public static boolean isPlatformNamespace(String packageName) {
         return packageName.equals("net.neoforged") || packageName.startsWith("net.neoforged.")
                 || packageName.equals("cpw.mods") || packageName.startsWith("cpw.mods.")
                 // The game itself. NeoForge always loads net.minecraft from its own minecraft module, so a
@@ -2714,7 +2714,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * {@link #platformProvidedPackages} could see it; the platform's copy stays and the bundled one is
      * shadowed, exactly like the platform namespaces above.
      */
-    static boolean isAlwaysPlatformLibrary(String packageName) {
+    public static boolean isAlwaysPlatformLibrary(String packageName) {
         return packageName.equals("com.llamalad7.mixinextras")
                 || packageName.startsWith("com.llamalad7.mixinextras.");
     }
