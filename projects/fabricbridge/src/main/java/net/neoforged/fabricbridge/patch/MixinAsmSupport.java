@@ -387,4 +387,63 @@ public final class MixinAsmSupport {
         }
         return false;
     }
+
+    /** Parsed call target. */
+    public record CallTarget(String owner, String name, String desc) {}
+
+    public static java.util.List<AnnotationNode> atAnnotationsOf(AnnotationNode annotation) {
+        if (annotation.values == null) {
+            return java.util.List.of();
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (!"at".equals(annotation.values.get(i))) {
+                continue;
+            }
+            var value = annotation.values.get(i + 1);
+            if (value instanceof java.util.List<?> list) {
+                var nodes = new java.util.ArrayList<AnnotationNode>();
+                for (var entry : list) {
+                    if (entry instanceof AnnotationNode at) {
+                        nodes.add(at);
+                    }
+                }
+                return nodes;
+            }
+            if (value instanceof AnnotationNode single) {
+                return java.util.List.of(single);
+            }
+        }
+        return java.util.List.of();
+    }
+
+    public static AnnotationNode singleInvokeAt(AnnotationNode injector) {
+        var ats = atAnnotationsOf(injector);
+        if (ats.size() != 1) {
+            return null;
+        }
+        var at = ats.get(0);
+        var kind = readStringValue(at, "value");
+        if (!"INVOKE".equals(kind) && !"INVOKE_ASSIGN".equals(kind)) {
+            return null;
+        }
+        return at;
+    }
+
+    public static CallTarget parseCallTarget(String target) {
+        // "Lowner;name(desc)Ret" - the owner ends at the first ';' following the leading 'L'.
+        if (!target.startsWith("L") || !target.contains("(")) {
+            return null;
+        }
+        var ownerEnd = target.indexOf(';');
+        if (ownerEnd < 0) {
+            return null;
+        }
+        var owner = target.substring(1, ownerEnd);
+        var rest = target.substring(ownerEnd + 1);
+        var open = rest.indexOf('(');
+        if (open < 0) {
+            return null;
+        }
+        return new CallTarget(owner, rest.substring(0, open), rest.substring(open));
+    }
 }

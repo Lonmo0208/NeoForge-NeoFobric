@@ -1874,31 +1874,6 @@ public final class MixinJarPatcher {
     }
 
 
-    /** {@return the {@code at} entries of an injection annotation, single form or list} */
-    private static java.util.List<AnnotationNode> atAnnotationsOf(AnnotationNode annotation) {
-        if (annotation.values == null) {
-            return java.util.List.of();
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (!"at".equals(annotation.values.get(i))) {
-                continue;
-            }
-            var value = annotation.values.get(i + 1);
-            if (value instanceof java.util.List<?> list) {
-                var nodes = new java.util.ArrayList<AnnotationNode>();
-                for (var entry : list) {
-                    if (entry instanceof AnnotationNode at) {
-                        nodes.add(at);
-                    }
-                }
-                return nodes;
-            }
-            if (value instanceof AnnotationNode single) {
-                return java.util.List.of(single);
-            }
-        }
-        return java.util.List.of();
-    }
 
     /** {@return every string a named annotation element holds, flat form or single-element list} */
     private static java.util.List<String> readStringValues(AnnotationNode annotation, String name) {
@@ -2943,40 +2918,7 @@ public final class MixinJarPatcher {
         return i + 1; // primitive
     }
 
-    /** {@return the single {@code At} of the annotation that names an INVOKE anchor, or {@code null}} */
-    private static AnnotationNode singleInvokeAt(AnnotationNode injector) {
-        var ats = atAnnotationsOf(injector);
-        if (ats.size() != 1) {
-            return null;
-        }
-        var at = ats.get(0);
-        var kind = readStringValue(at, "value");
-        if (!"INVOKE".equals(kind) && !"INVOKE_ASSIGN".equals(kind)) {
-            return null;
-        }
-        return at;
-    }
 
-    /** {@return the owner, name and descriptor an {@code at} target string names, or {@code null}} */
-    private static CallTarget parseCallTarget(String target) {
-        // "Lowner;name(desc)Ret" - the owner ends at the first ';' following the leading 'L'.
-        if (!target.startsWith("L") || !target.contains("(")) {
-            return null;
-        }
-        var ownerEnd = target.indexOf(';');
-        if (ownerEnd < 0) {
-            return null;
-        }
-        var owner = target.substring(1, ownerEnd);
-        var rest = target.substring(ownerEnd + 1);
-        var open = rest.indexOf('(');
-        if (open < 0) {
-            return null;
-        }
-        return new CallTarget(owner, rest.substring(0, open), rest.substring(open));
-    }
-
-    private record CallTarget(String owner, String name, String desc) {}
 
     /** {@return whether the parameter list contains the exact type} */
     private static boolean containsType(Type[] types, Type type) {
@@ -3839,129 +3781,6 @@ public final class MixinJarPatcher {
      * vanilla order - its list is the same one the registry appends - so the scan is pointed at it.
      */
 
-    /**
-     * Widens a {@code @Redirect} handler whose call target a scoped realignment moved to a wider overload.
-     *
-     * <p>sponge-mixin accepts a redirect handler that declares a prefix of the redirected call's arguments
-     * and leaves the rest (and the host method's own parameters) off, which is how CreativeCore's
-     * configuration-finished redirect is written: it takes the {@code RegistryAccess} the one-argument
-     * {@code RegistryFriendlyByteBuf#decorator} received. Once the annotation is realigned to NeoForge's
-     * two-argument overload ({@link #SCOPED_ANNOTATION_TARGET_REALIGNMENTS}), the handler no longer declares
-     * a prefix of the call, and the injector rejects it with "has an invalid signature" - under
-     * {@code require = 1} that aborts the class, and every login died with a
-     * {@code MixinTransformerError} on {@code ServerConfigurationPacketListenerImpl}.
-     *
-     * <p>The missing trailing arguments are appended here. That is safe only when the body never read them,
-     * so the pass fires just for handlers that declare no local variables past their parameters; any other
-     * shape is left alone. Only static callees are handled - an instance call hands the receiver to the
-     * handler as its first parameter, a layout this repair does not need yet and should not guess.
-     */
-    private static byte[] widenRedirectHandlers(byte[] classBytes, String entryName,
-            java.util.function.Function<String, byte[]> targetBytecode) {
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var changed = false;
-        var resolvedOwners = new java.util.HashMap<String, ClassNode>();
-        for (var handler : node.methods) {
-            var redirect = findAnnotation(handler, "Lorg/spongepowered/asm/mixin/injection/Redirect;");
-            if (redirect == null) {
-                continue;
-            }
-            var at = singleInvokeAt(redirect);
-            if (at == null) {
-                continue;
-            }
-            var target = readStringValue(at, "target");
-            if (target == null) {
-                continue;
-            }
-            var callee = parseCallTarget(target);
-            if (callee == null || callee.name().equals("<init>")) {
-                continue;
-            }
-            ClassNode ownerNode;
-            if (resolvedOwners.containsKey(callee.owner())) {
-                ownerNode = resolvedOwners.get(callee.owner());
-            } else {
-                ClassNode resolved = null;
-                var ownerBytes = targetBytecode.apply(callee.owner());
-                if (ownerBytes != null) {
-                    try {
-                        resolved = new ClassNode();
-                        new ClassReader(ownerBytes).accept(resolved, 0);
-                    } catch (Throwable t) {
-                        // Treated as unresolvable below.
-                    }
-                }
-                resolvedOwners.put(callee.owner(), resolved);
-                ownerNode = resolved;
-            }
-            if (ownerNode == null) {
-                continue;
-            }
-            MethodNode wrapped = null;
-            for (var candidate : ownerNode.methods) {
-                if (candidate.name.equals(callee.name()) && candidate.desc.equals(callee.desc())) {
-                    wrapped = candidate;
-                    break;
-                }
-            }
-            if (wrapped == null || (wrapped.access & Opcodes.ACC_STATIC) == 0) {
-                continue;
-            }
-            var callArgs = Type.getArgumentTypes(callee.desc());
-            var handlerArgs = Type.getArgumentTypes(handler.desc);
-            if (handlerArgs.length >= callArgs.length) {
-                continue;
-            }
-            var prefixMatches = true;
-            for (var i = 0; i < handlerArgs.length; i++) {
-                if (!handlerArgs[i].equals(callArgs[i])) {
-                    prefixMatches = false;
-                    break;
-                }
-            }
-            if (!prefixMatches) {
-                continue;
-            }
-            var isStatic = (handler.access & Opcodes.ACC_STATIC) != 0;
-            var paramSlots = isStatic ? 0 : 1;
-            for (var arg : handlerArgs) {
-                paramSlots += arg.getSize();
-            }
-            if (handler.maxLocals != paramSlots) {
-                // The body keeps locals past its parameters; appended parameters would renumber them.
-                continue;
-            }
-            var missing = new Type[callArgs.length - handlerArgs.length];
-            System.arraycopy(callArgs, handlerArgs.length, missing, 0, missing.length);
-            var addedSlots = 0;
-            for (var missingType : missing) {
-                addedSlots += missingType.getSize();
-            }
-            var newArgs = new Type[callArgs.length];
-            System.arraycopy(handlerArgs, 0, newArgs, 0, handlerArgs.length);
-            System.arraycopy(missing, 0, newArgs, handlerArgs.length, missing.length);
-            handler.desc = Type.getMethodDescriptor(Type.getReturnType(handler.desc), newArgs);
-            handler.signature = null;
-            handler.maxLocals += addedSlots;
-            padParameterAnnotations(handler);
-            LOGGER.info("[NeoFobric] Widened @Redirect handler {}#{} for {}.{}{}", node.name.replace('/', '.'),
-                    handler.name, ownerNode.name.replace('/', '.'), wrapped.name, wrapped.desc);
-            changed = true;
-        }
-        if (!changed) {
-            return null;
-        }
-        var writer = frameWriter();
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
 
 
@@ -5497,7 +5316,7 @@ public final class MixinJarPatcher {
                 if (wrapsWidened != null) {
                     source = wrapsWidened;
                 }
-                var redirectsWidened = widenRedirectHandlers(source, entry.getName(), resolver);
+                var redirectsWidened = net.neoforged.fabricbridge.patch.WidenRedirectPass.INSTANCE.apply(source, entry.getName(), resolver);
                 if (redirectsWidened != null) {
                     source = redirectsWidened;
                 }
