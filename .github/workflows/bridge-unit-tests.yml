@@ -13,20 +13,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: bridge-unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   bridge-unit-tests:
-    # A push only tests the branch that was pushed; workflow_dispatch runs the whole matrix.
-    if: github.event_name != 'push' || github.ref_name == matrix.branch
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        branch:
-          - '26.4.1-Neoforbic'
-          - '26.3-NeoFobric'
-          - '26.2-NeoFobric'
-          - '26.1.2-NeoFobric'
-          - '26w14aCp26-Neofobric'
+        # A push only tests the branch that was pushed; workflow_dispatch runs the whole matrix.
+        branch: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["26.4.1-Neoforbic","26.3-NeoFobric","26.2-NeoFobric","26.1.2-NeoFobric","26w14aCp26-Neofobric"]') }}
     steps:
       - name: Checkout ${{ matrix.branch }}
         uses: actions/checkout@v4
