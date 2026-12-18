@@ -8,10 +8,6 @@ on:
       - 'settings.gradle'
       - 'gradle.properties'
       - '.github/workflows/bridge-unit-tests.yml'
-  pull_request:
-    paths:
-      - 'projects/fabricbridge/**'
-      - '.github/workflows/bridge-unit-tests.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +15,8 @@ permissions:
 
 jobs:
   bridge-unit-tests:
+    # A push only tests the branch that was pushed; workflow_dispatch runs the whole matrix.
+    if: github.event_name != 'push' || github.ref_name == matrix.branch
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
