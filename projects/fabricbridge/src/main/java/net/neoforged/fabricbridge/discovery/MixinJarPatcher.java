@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.discovery;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -889,7 +891,7 @@ public final class MixinJarPatcher {
      * @return the rewritten bytes, or null when this class carries no probe point
      */
     private static byte[] injectContinuityProbe(byte[] classBytes, String entryName) {
-        if (!Boolean.getBoolean("neofobric.debugContinuity")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.DEBUG_CONTINUITY)) {
             return null;
         }
         ClassNode node;
@@ -995,7 +997,7 @@ public final class MixinJarPatcher {
         if (entryName.contains("client/model/loading")) {
             return true;
         }
-        var extra = System.getProperty("neofobric.ctorRetarget");
+        var extra = BridgeOptions.system().string(BridgeOptions.Option.CTOR_RETARGET);
         if (extra == null || extra.isEmpty()) {
             return false;
         }
@@ -2526,7 +2528,7 @@ public final class MixinJarPatcher {
      */
     private static byte[] extendInjectorHandlerParams(byte[] classBytes, String entryName,
             java.util.function.Function<String, byte[]> targetBytecode) {
-        if (Boolean.getBoolean("neofobric.noHandlerExtension")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_HANDLER_EXTENSION)) {
             return null;
         }
         ClassNode node;
@@ -2777,7 +2779,7 @@ public final class MixinJarPatcher {
      */
     private static byte[] widenCallbackInfoToReturnable(byte[] classBytes, String entryName,
             java.util.function.Function<String, byte[]> targetBytecode) {
-        if (Boolean.getBoolean("neofobric.noHandlerFix")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_HANDLER_FIX)) {
             return null;
         }
         ClassNode node;
@@ -5751,7 +5753,7 @@ public final class MixinJarPatcher {
 
     /** {@return the patched copy to use, or {@code null} when this jar has to be patched again} */
     private static Path readPatchCache(Path jarPath, String stamp) {
-        if (stamp == null || Boolean.getBoolean("neofobric.noPatchCache")) {
+        if (stamp == null || BridgeOptions.system().enabled(BridgeOptions.Option.NO_PATCH_CACHE)) {
             return null;
         }
         try {
@@ -5774,7 +5776,7 @@ public final class MixinJarPatcher {
     }
 
     private static void writePatchCache(Path jarPath, String stamp, boolean patched) {
-        if (stamp == null || Boolean.getBoolean("neofobric.noPatchCache")) {
+        if (stamp == null || BridgeOptions.system().enabled(BridgeOptions.Option.NO_PATCH_CACHE)) {
             return;
         }
         try {
@@ -6063,7 +6065,7 @@ public final class MixinJarPatcher {
      */
     public static java.util.Map<String, java.util.Map<String, String>> scanAccessorCollisions(
             java.util.Collection<Path> fabricJars, TargetResolver resolver) {
-        if (Boolean.getBoolean("neofobric.noAccessorRenames")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_ACCESSOR_RENAMES)) {
             return java.util.Map.of();
         }
         var renames = new HashMap<String, java.util.Map<String, String>>();
@@ -6366,7 +6368,7 @@ public final class MixinJarPatcher {
 
     public static Path patchJar(Path jarPath, TargetResolver resolver,
             java.util.Map<String, java.util.Map<String, String>> accessorRenames) {
-        if (Boolean.getBoolean("neofobric.noJarPatcher")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_JAR_PATCHER)) {
             return jarPath;
         }
         var patchedPath = realignedPath(jarPath);
@@ -6401,7 +6403,7 @@ public final class MixinJarPatcher {
             // failing on exactly the class this was meant to provide. Finishing that needs the patched nested
             // jar written back into its parent's realigned copy; until then the feature stays behind this
             // switch so it cannot change the behaviour of packs that work.
-            var platformShading = Boolean.getBoolean("neofobric.shadePlatformCopies")
+            var platformShading = BridgeOptions.system().enabled(BridgeOptions.Option.SHADE_PLATFORM_COPIES)
                     ? platformNamespaceShadingPlan(zip, resolver)
                     : java.util.Map.<String, String>of();
             if (!platformShading.isEmpty()) {
@@ -6448,7 +6450,7 @@ public final class MixinJarPatcher {
                 // adds a reset icon). Keep files that still reference unifont (a full font
                 // replacement); drop the partial ones from the patched copy.
                 if (entry.getName().equals("assets/minecraft/font/default.json")
-                        && !Boolean.getBoolean("neofobric.keepFabricDefaultFont")) {
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_FABRIC_DEFAULT_FONT)) {
                     var fontJson = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     if (!fontJson.contains("unifont")) {
                         LOGGER.info("[NeoFobric] Dropped {} from {} so it cannot replace the vanilla font",
@@ -6485,7 +6487,7 @@ public final class MixinJarPatcher {
                 // other container widgets stay glass. The property keeps the old behaviour for debugging.
                 if (jarPath.getFileName().toString().startsWith("reglass-")
                         && entry.getName().equals("reglass.mixins.json")
-                        && !Boolean.getBoolean("neofobric.keepReglassCreativeMixin")) {
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_REGLASS_CREATIVE_MIXIN)) {
                     var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll(
                             "(?m)^\\s*\"client\\.CreativeModeInventoryScreenMixin\"\\s*,?\\s*\\r?\\n", "");
@@ -6499,7 +6501,7 @@ public final class MixinJarPatcher {
                 // would add the methods a second time once the config is selected in a different order.
                 if (jarPath.getFileName().toString().startsWith("owo-lib-")
                         && entry.getName().equals("owo.mixins.json")
-                        && !Boolean.getBoolean("neofobric.keepOwoCompoundTagMixin")) {
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_OWO_COMPOUND_TAG_MIXIN)) {
                     var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll(
                             "(?m)^\\s*\"serialization\\.CompoundTagMixin\"\\s*,?\\s*\\r?\\n", "");
@@ -6519,7 +6521,7 @@ public final class MixinJarPatcher {
                 // populated in mod code"), so the eager hook is dropped, not deferred.
                 if (jarPath.getFileName().toString().startsWith("fabric-registry-sync-v0-")
                         && entry.getName().equals("fabric-registry-sync-v0.mixins.json")
-                        && !Boolean.getBoolean("neofobric.keepRegistrySyncBlocksMixin")) {
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_REGISTRY_SYNC_BLOCKS_MIXIN)) {
                     var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll("(?m)^\\s*\"BlocksMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
@@ -6534,7 +6536,7 @@ public final class MixinJarPatcher {
                 // chunk-load stall can be bisected to a single mixin. Runs before the client/server
                 // sections are folded, so both sections are scanned. Entries match the config's short
                 // class name with or without its sub-package path.
-                var debugDropNoxesium = System.getProperty("neofobric.debugDropNoxesiumMixins");
+                var debugDropNoxesium = BridgeOptions.system().string(BridgeOptions.Option.DEBUG_DROP_NOXESIUM_MIXINS);
                 var isNoxesiumJar = jarPath.getFileName().toString().startsWith("noxesium-");
                 var isAdventureJar = jarPath.getFileName().toString().startsWith("adventure-platform-");
                 if ((isNoxesiumJar || isAdventureJar)
@@ -6567,7 +6569,7 @@ public final class MixinJarPatcher {
                 // (-Dneofobric.keepOwoFreezeHooks brings them back).
                 if (jarPath.getFileName().toString().startsWith("owo-lib-")
                         && entry.getName().equals("owo.mixins.json")
-                        && !Boolean.getBoolean("neofobric.keepOwoFreezeHooks")) {
+                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_OWO_FREEZE_HOOKS)) {
                     var configText = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
                     var filtered = configText.replaceAll("(?m)^\\s*\"MinecraftMixin\"\\s*,?\\s*\\r?\\n", "");
                     if (!filtered.equals(configText)) {
@@ -6586,7 +6588,7 @@ public final class MixinJarPatcher {
                         rewritten = withEntry;
                         partialModel = true;
                     }
-                    if (!Boolean.getBoolean("neofobric.keepCreateWorldOpenFlowsMixin")) {
+                    if (!BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_CREATE_WORLD_OPEN_FLOWS_MIXIN)) {
                         var withoutWorldgen = net.neoforged.fabricbridge.compbridlnk.CreateCompat
                                 .withoutWorldOpenFlowsMixin(rewritten);
                         if (withoutWorldgen != null) {
@@ -6849,7 +6851,7 @@ public final class MixinJarPatcher {
                     }
                     // A/B diagnostic: -Dneofobric.noTransferBridge=true leaves Fabric's transfer transactions
                     // on Fabric's own stack, so a failure can be attributed to this step or ruled out.
-                    if (!Boolean.getBoolean("neofobric.noTransferBridge")) {
+                    if (!BridgeOptions.system().enabled(BridgeOptions.Option.NO_TRANSFER_BRIDGE)) {
                         var bridgedTransactions = bridgeFabricTransferTransactions(plain, entry.getName());
                         if (bridgedTransactions != null) {
                             plain = bridgedTransactions;
@@ -6920,7 +6922,7 @@ public final class MixinJarPatcher {
                 // narrower descriptor, which the JVM rejects with "VerifyError: Bad local variable type" - and
                 // which shape the target has depends on the game content the resolver is pointed at, so the
                 // very same change can pass in dev and fail in a production install.
-                var fixed = Boolean.getBoolean("neofobric.noHandlerFix")
+                var fixed = BridgeOptions.system().enabled(BridgeOptions.Option.NO_HANDLER_FIX)
                         ? null
                         : MixinHandlerDescriptorFixer.fix(source, resolver);
                 if (fixed != null) {
@@ -7296,7 +7298,7 @@ public final class MixinJarPatcher {
         // there, so the regenerated one is equivalent) - with the caveat that two accessors targeting
         // the same member (fabric-networking-api-v1 and fabric-recipe-api-v1 both expose
         // ServerCommonPacketListenerImpl#getConnection) would then race to generate it.
-        if (!Boolean.getBoolean("neofobric.neutralizeAccessors")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.NEUTRALIZE_ACCESSORS)) {
             return null;
         }
         ClassNode node;

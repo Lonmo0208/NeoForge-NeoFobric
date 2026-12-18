@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -671,7 +673,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         if (!FabricBridge.hasFabricMods()) {
             return false;
         }
-        if (Boolean.getBoolean("neofobric.noClassTweaker")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_CLASS_TWEAKER)) {
             return false;
         }
         return selects(selection.type().getInternalName());
@@ -873,7 +875,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // with a method of the same name, because two unrelated defaults of the same signature make the
         // class unloadable with "Conflicting default methods". Kept behind a flag for a jar that really
         // is missing them.
-        if (missing != null && Boolean.getBoolean("neofobric.injectInterfaces")) {
+        if (missing != null && BridgeOptions.system().enabled(BridgeOptions.Option.INJECT_INTERFACES)) {
             changed |= injectMissingInterfaces(node, missing);
         }
         // Whatever the class already declares for those interfaces has to be public, or the JVM will
@@ -882,7 +884,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         // Also off by default. It matched on name and parameters only, which made it hit synthetic
         // lambdas (lambda$lookupOrThrow$0) as well as the intended methods; ensurePublicSelf below
         // handles the case that actually matters, precisely.
-        if (missing != null && Boolean.getBoolean("neofobric.unshadowInterfaces")) {
+        if (missing != null && BridgeOptions.system().enabled(BridgeOptions.Option.UNSHADOW_INTERFACES)) {
             changed |= unshadowInterfaceMethods(node, node.interfaces);
         }
         if (SELF_IMPLEMENTATIONS.containsKey(node.name)) {
@@ -954,7 +956,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * Fabric peer whose declarations misbehave: {@code -Dneofobric.suppressFabricChannelPackets=true}.
      */
     private static boolean suppressFabricChannelPackets(ClassNode node) {
-        if (!Boolean.getBoolean("neofobric.suppressFabricChannelPackets")) {
+        if (!BridgeOptions.system().enabled(BridgeOptions.Option.SUPPRESS_FABRIC_CHANNEL_PACKETS)) {
             return false;
         }
 
