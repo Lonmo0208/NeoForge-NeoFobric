@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -57,16 +58,14 @@ class BridgeOptionsTest {
     void integersAndStringsUseDefaultsAndFallbacks() {
         var defaults = options(Map.of());
         assertEquals(400, defaults.integer(BridgeOptions.Option.SELF_CHECK_SERVER_TICKS));
-        assertEquals(null, defaults.string(BridgeOptions.Option.CTOR_RETARGET));
+        assertEquals(null, defaults.string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER));
         assertEquals("fallback", defaults.string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER, "fallback"));
 
         var values = new HashMap<String, String>();
         values.put("neofobric.selfCheckServerTicks", "17");
-        values.put("neofobric.ctorRetarget", "Foo,Bar");
         values.put("neofobric.shellLanguageLoader", "custom");
         var set = options(values);
         assertEquals(17, set.integer(BridgeOptions.Option.SELF_CHECK_SERVER_TICKS));
-        assertEquals("Foo,Bar", set.string(BridgeOptions.Option.CTOR_RETARGET));
         assertEquals("custom", set.string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER, "fallback"));
 
         values.put("neofobric.selfCheckServerTicks", "not-a-number");
@@ -76,7 +75,7 @@ class BridgeOptionsTest {
     @Test
     void wrongAccessorsAreRejected() {
         var opts = options(Map.of());
-        assertThrows(IllegalArgumentException.class, () -> opts.enabled(BridgeOptions.Option.CTOR_RETARGET));
+        assertThrows(IllegalArgumentException.class, () -> opts.enabled(BridgeOptions.Option.SHELL_LANGUAGE_LOADER));
         assertThrows(IllegalArgumentException.class, () -> opts.integer(BridgeOptions.Option.DISABLED));
         assertThrows(IllegalArgumentException.class, () -> opts.string(BridgeOptions.Option.DISABLED));
     }
@@ -87,12 +86,27 @@ class BridgeOptionsTest {
 
         var values = new HashMap<String, String>();
         values.put("neofobric.disabled", "true");
-        values.put("neofobric.debugContinuity", "true");
+        values.put("neofobric.traceTags", "true");
         var opts = options(values);
         assertEquals(2, opts.active().size());
         var summary = opts.summary();
         assertTrue(summary.contains("neofobric.disabled=true"));
-        assertTrue(summary.contains("neofobric.debugContinuity=true [TEMPORARY]"));
+        assertTrue(summary.contains("neofobric.traceTags=true [DIAG]"));
+    }
+
+    @Test
+    void temporaryBisectionSwitchesHaveBeenRemoved() {
+        var keys = new HashSet<String>();
+        for (var option : BridgeOptions.Option.values()) {
+            keys.add(option.key());
+        }
+        for (var removed : List.of(
+                "neofobric.registryProbe", "neofobric.componentProbe", "neofobric.createProbe",
+                "neofobric.schematicTest", "neofobric.transferProbe", "neofobric.debugTags",
+                "neofobric.debugContinuity", "neofobric.ctorRetarget", "neofobric.debugDropNoxesiumMixins",
+                "neofobric.layerProbe", "neofobric.debugFluidTypes", "neofobric.debugSkipEntrypoints")) {
+            assertFalse(keys.contains(removed), "temporary option still registered: " + removed);
+        }
     }
 
     @Test
