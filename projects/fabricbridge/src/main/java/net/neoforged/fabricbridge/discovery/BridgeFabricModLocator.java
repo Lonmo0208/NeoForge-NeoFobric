@@ -989,8 +989,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             // Fabric side even though it also declares neoforge.mods.toml - handing it to FML puts its
             // classes in another module, and the Fabric parent cannot see them (NoClassDefFoundError:
             // dev/lambdaurora/spruceui/screen/SpruceScreen).
-            byte[] metadata = jar.readFile(FabricJarRegistry.FABRIC_MOD_JSON);
-            byte[] fmlToml = jar.readFile("META-INF/neoforge.mods.toml");
+            byte[] metadata = readJarEntryAllowingBadSignature(path, jar, FabricJarRegistry.FABRIC_MOD_JSON);
+            byte[] fmlToml = readJarEntryAllowingBadSignature(path, jar, "META-INF/neoforge.mods.toml");
             // A multiloader build can be published with an unfinished NeoForge metadata file: Glowing
             // Torchflower's Fabric build ships "version = ${version}", a Gradle placeholder nobody expanded.
             // FML refuses that version with InvalidModFileException, which aborts the whole discovery - no
@@ -1042,7 +1042,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             // Fabric mod - Create: Ultimate Factory's carries one with modLoader="javafml" and
             // loaderVersion="[47,)" left over from a Forge build - and leaving it to FML means FML skips the
             // jar as an old Forge build while the bridge never picks it up either, so the mod never loads.
-            if (metadata == null && jar.readFile("META-INF/mods.toml") != null) {
+            if (metadata == null && readJarEntryAllowingBadSignature(path, jar, "META-INF/mods.toml") != null) {
                 LOGGER.info("[NeoFobric] Leaving {} to FML - it declares META-INF/mods.toml and no fabric.mod.json",
                         path.getFileName());
                 FabricJarRegistry.markForeignModPath(path);
@@ -1491,6 +1491,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             i++;
         }
         return null;
+    }
+
+    static byte[] readJarEntryAllowingBadSignature(Path path, JarContents jar, String entry) throws IOException {
+        return LenientJarEntryReader.read(path, entry, jar::readFile, (format, args) -> LOGGER.warn(format, args));
     }
 
     /**
@@ -2637,7 +2641,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
     private static Path extractNestedJar(Path parentPath, FabricModInfo parentInfo, String nestedJar) throws IOException {
         byte[] nestedBytes;
         try (var jar = JarContents.ofPath(parentPath)) {
-            nestedBytes = jar.readFile(nestedJar);
+            nestedBytes = readJarEntryAllowingBadSignature(parentPath, jar, nestedJar);
         }
         if (nestedBytes == null) {
             throw new IOException("Nested jar " + nestedJar + " does not exist in " + parentPath);
