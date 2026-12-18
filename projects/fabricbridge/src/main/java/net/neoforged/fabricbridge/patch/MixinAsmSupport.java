@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge.patch;
 
+import java.io.IOException;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -708,5 +710,24 @@ public final class MixinAsmSupport {
 
     public static boolean hasAnnotation(MethodNode method, String descriptor) {
         return findAnnotation(method, descriptor) != null;
+    }
+
+    public static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) {
+        try (var in = zip.getInputStream(entry)) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    public static boolean looksLikeMixinClass(String path) {
+        if (!path.endsWith(".class")) {
+            return false;
+        }
+        // Deliberately not restricted to net/fabricmc: third-party Fabric mods ship their mixins under
+        // their own packages (sodium uses net/caffeinemc/...), and those need the same handling - both
+        // the handler realignment and the access scan, which is how members like
+        // SectionBufferBuilderPool#<init> get discovered at all.
+        return path.contains("/mixin/") || path.contains("/mixin.");
     }
 }
