@@ -34,7 +34,7 @@ class MixinJarPatcherRealignTest {
     @Test
     void realignsATargetOnAtDirectly() {
         var at = at(OLD_RUN);
-        assertTrue(MixinJarPatcher.realignAnnotations(List.of(at), Map.of()));
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.realignAnnotations(List.of(at), Map.of()));
         assertEquals(NEW_RUN, valueOf(at, "target"));
     }
 
@@ -43,20 +43,20 @@ class MixinJarPatcherRealignTest {
         var inner = at(OLD_RUN);
         var slice = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Slice;");
         slice.visit("from", List.of(inner));
-        assertTrue(MixinJarPatcher.realignAnnotations(List.of(slice), Map.of()));
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.realignAnnotations(List.of(slice), Map.of()));
         assertEquals(NEW_RUN, valueOf(inner, "target"));
     }
 
     @Test
     void leavesUnknownTargetsAloneAndHonoursTheScopedMap() {
         var plain = at("tick()V");
-        assertFalse(MixinJarPatcher.realignAnnotations(List.of(plain), Map.of()));
+        assertFalse(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.realignAnnotations(List.of(plain), Map.of()));
         assertEquals("tick()V", valueOf(plain, "target"));
 
         var params = "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;"
                 + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)";
         var scopedTarget = at("run" + params + "V");
-        assertTrue(MixinJarPatcher.realignAnnotations(List.of(scopedTarget), Map.of(params, "(IX)")));
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.realignAnnotations(List.of(scopedTarget), Map.of(params, "(IX)")));
         assertEquals("run(IX)V", valueOf(scopedTarget, "target"));
     }
 
