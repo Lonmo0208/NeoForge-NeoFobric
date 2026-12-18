@@ -534,112 +534,8 @@ public final class MixinJarPatcher {
 
 
 
-    /**
-     * Temporary diagnostic for the connected-textures pipeline, off unless asked for with
-     * {@code -Dneofobric.debugContinuity=true}.
-     *
-     * <p>Continuity is silent when nothing applies, so "CTM does not work" has three indistinguishable
-     * causes: its reload listener may never run, it may run and find no {@code .properties}, or it may find
-     * them and never wrap a model. One log line at each point separates them, and the lines go through
-     * slf4j, which Fabric mods already log through. Remove together with the property when the pipeline is
-     * understood.
-     *
-     * @return the rewritten bytes, or null when this class carries no probe point
-     */
-    private static byte[] injectContinuityProbe(byte[] classBytes, String entryName) {
-        if (!BridgeOptions.system().enabled(BridgeOptions.Option.DEBUG_CONTINUITY)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Exception e) {
-            return null;
-        }
-        var injected = false;
-        for (var method : node.methods) {
-            var message = probeMessage(entryName, method.name, method.desc);
-            if (message == null) {
-                continue;
-            }
-            var probe = new org.objectweb.asm.tree.InsnList();
-            probe.add(new org.objectweb.asm.tree.LdcInsnNode("NeoFobricCTM"));
-            probe.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                    "org/slf4j/LoggerFactory", "getLogger",
-                    "(Ljava/lang/String;)Lorg/slf4j/Logger;", false));
-            probe.add(new org.objectweb.asm.tree.LdcInsnNode(message));
-            probe.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE,
-                    "org/slf4j/Logger", "info", "(Ljava/lang/String;)V", true));
-            method.instructions.insert(probe);
-            // The injected logger call peaks at two stack slots (logger factory result plus message).
-            // ClassWriter(0) does not recompute maxStack, and without this every probe target whose
-            // original maxStack was 1 fails verification with "Operand stack overflow" - which is
-            // exactly what killed CtmQuadTransform.isActive and every chunk build that reached it.
-            method.maxStack = Math.max(method.maxStack, 2);
-            injected = true;
-        }
-        if (!injected) {
-            return null;
-        }
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        LOGGER.info("[NeoFobric] Injected the CTM probe into {}", entryName);
-        return writer.toByteArray();
-    }
 
-    private static final String COLLECT_PARTS_5ARG =
-            "(Lnet/minecraft/client/renderer/block/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;"
-                    + "Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/util/RandomSource;"
-                    + "Ljava/util/List;)V";
 
-    /**
-     * Adds the level-aware five-argument {@code collectParts} to Fabric's model wrapper.
-     *
-     * <p>NeoForge only calls the five-argument form when the model class overrides it (the
-     * {@code collectsWithContext} check). A model wrapped by {@code WrapperBlockStateModel} - which is
-     * how Iris and the Fabric model-loading plugins present models - therefore falls back to the
-     * vanilla two-argument form, and the world context never reaches the wrapped model. Delegating the
-     * five-argument form to the wrapped model keeps the context on the way to Continuity's CTM model.
-     */
-    private static byte[] addContextAwareWrapperCollectParts(byte[] classBytes, String entryName) {
-        if (!"net/fabricmc/fabric/api/client/model/loading/v1/wrapper/WrapperBlockStateModel.class"
-                .equals(entryName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        for (var method : node.methods) {
-            if ("collectParts".equals(method.name) && COLLECT_PARTS_5ARG.equals(method.desc)) {
-                return null;
-            }
-        }
-        var method = new MethodNode(Opcodes.ACC_PUBLIC, "collectParts", COLLECT_PARTS_5ARG, null, null);
-        var insns = method.instructions;
-        insns.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        insns.add(new FieldInsnNode(Opcodes.GETFIELD, node.name, "wrapped",
-                "Lnet/minecraft/client/renderer/block/dispatch/BlockStateModel;"));
-        for (var slot = 1; slot < 6; slot++) {
-            insns.add(new VarInsnNode(Opcodes.ALOAD, slot));
-        }
-        insns.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE,
-                "net/minecraft/client/renderer/block/dispatch/BlockStateModel", "collectParts",
-                COLLECT_PARTS_5ARG, true));
-        insns.add(new InsnNode(Opcodes.RETURN));
-        method.maxStack = 6;
-        method.maxLocals = 6;
-        node.methods.add(method);
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        LOGGER.info("[NeoFobric] Made Fabric's block model wrapper pass the level-aware collectParts "
-                + "call through to the wrapped model");
-        return writer.toByteArray();
-    }
 
     /**
      * {@return whether the constructor-selector repair runs on this class}
@@ -937,56 +833,6 @@ public final class MixinJarPatcher {
                 || fileName.contains("mixinextras");
     }
 
-    /** {@return the probe line for one method, or null when it carries no probe point} */
-    private static String probeMessage(String entryName, String methodName, String methodDesc) {
-        if (entryName.endsWith("CtmPropertiesLoader.class")) {
-            return methodName.equals("loadAll") && methodDesc.contains("ResourceManager")
-                    ? "probe: CTM scan entry reached" : null;
-        }
-        if (entryName.endsWith("CtmPropertiesLoader$LoadingContainer.class")) {
-            return methodName.equals("<init>") ? "probe: one CTM definition parsed" : null;
-        }
-        if (entryName.endsWith("CtmBlockStateModel$CtmQuadTransform.class")) {
-            return switch (methodName) {
-                case "prepare" -> "probe: CTM transform prepared";
-                case "transform" -> "probe: CTM quad transform called";
-                case "isActive" -> "probe: CTM isActive queried";
-                case "transformOnce" -> "probe: CTM transformOnce";
-                default -> null;
-            };
-        }
-        if (entryName.endsWith("CtmBlockStateModel.class")) {
-            if (methodName.equals("<init>")) {
-                return "probe: one block model wrapped for CTM";
-            }
-            return methodName.equals("emitQuads") ? "probe: CTM emitQuads reached" : null;
-        }
-        if (entryName.endsWith("ModelLoadingPluginManager.class")) {
-            return methodName.equals("preparePlugins") ? "probe: model loading plugins are being prepared" : null;
-        }
-        if (entryName.endsWith("ModelLoadingEventDispatcher.class")) {
-            if (methodName.equals("<init>")) {
-                return "probe: model loading dispatcher constructed";
-            }
-            return methodName.equals("modifyBlockModel") ? "probe: dispatcher per-model bake modifier ran" : null;
-        }
-        if (entryName.endsWith("ModelBakeryMixin.class")) {
-            if (methodName.equals("onReturnInit")) {
-                return "probe: bakery init hook ran (dispatcher attach)";
-            }
-            return methodName.equals("wrapBlockModelBake") ? "probe: bakery per-model bake hook ran" : null;
-        }
-        if (entryName.endsWith("object/builder/BlockEntityTypeMixin.class")) {
-            return methodName.equals("mutableBlocks") ? "probe: BlockEntityType validBlocks made mutable" : null;
-        }
-        if (entryName.endsWith("datagen/client/ModelProviderMixin.class")) {
-            return methodName.equals("init") ? "probe: datagen model provider hook ran" : null;
-        }
-        if (entryName.endsWith("core/model/quad/BakedQuadMixin.class")) {
-            return methodName.equals("init") ? "probe: sodium baked quad hook ran" : null;
-        }
-        return null;
-    }
 
     /**
      * Points a name-only {@code <init>} injector selector at the constructor NeoForge kept the body in.
@@ -4502,7 +4348,7 @@ public final class MixinJarPatcher {
                 // -Dneofobric.debugContinuity=true: it logs whether the CTM scan runs, how many definitions
                 // it finds, and whether any block model gets wrapped. Counters do not tell apart a listener
                 // that never runs from one that finds nothing, and the mod itself is silent either way.
-                var ctmProbed = injectContinuityProbe(versionMoved, entry.getName());
+                var ctmProbed = net.neoforged.fabricbridge.patch.InjectContinuityProbePass.INSTANCE.apply(versionMoved, entry.getName());
                 if (ctmProbed != null) {
                     versionMoved = ctmProbed;
                     patched.put(entry.getName(), versionMoved);
@@ -4524,7 +4370,7 @@ public final class MixinJarPatcher {
                                 ctmHelper);
                     }
                 }
-                var wrapperParts = addContextAwareWrapperCollectParts(versionMoved, entry.getName());
+                var wrapperParts = net.neoforged.fabricbridge.patch.AddContextAwareWrapperCollectPartsPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (wrapperParts != null) {
                     versionMoved = wrapperParts;
                     patched.put(entry.getName(), versionMoved);
