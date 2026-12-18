@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import static net.neoforged.fabricbridge.reflect.Reflect.*;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import org.slf4j.Logger;
@@ -352,20 +354,6 @@ public final class FabricBridgeHooks {
         }
     }
 
-    /** {@return the named method on {@code type} or any of its superclasses, made invokable, or null} */
-    private static java.lang.reflect.Method findMethod(Class<?> type, String name, Class<?>... parameters) {
-        for (var current = type; current != null; current = current.getSuperclass()) {
-            try {
-                var method = current.getDeclaredMethod(name, parameters);
-                if (method.trySetAccessible()) {
-                    return method;
-                }
-            } catch (NoSuchMethodException ignored) {
-                // keep walking up the hierarchy
-            }
-        }
-        return null;
-    }
 
     public static void runFabricEntrypoints() {
         if (!bridgeActive()) {
@@ -763,17 +751,6 @@ public final class FabricBridgeHooks {
         }
     }
 
-    /** {@return the named field on {@code type} or any of its superclasses, or null} */
-    private static java.lang.reflect.Field findField(Class<?> type, String name) {
-        for (var current = type; current != null; current = current.getSuperclass()) {
-            try {
-                return current.getDeclaredField(name);
-            } catch (NoSuchFieldException ignored) {
-                // keep walking up the hierarchy
-            }
-        }
-        return null;
-    }
 
     /**
      * Registers a blockstate model type with Fabric API's own registry, on behalf of the platform.

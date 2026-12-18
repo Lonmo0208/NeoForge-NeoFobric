@@ -60,7 +60,7 @@ public final class FabricTransferHooks {
     }
 
     private static Class<?> load(String name) throws ClassNotFoundException {
-        return Class.forName(name, false, gameLoader());
+        return net.neoforged.fabricbridge.reflect.Reflect.load(name, gameLoader());
     }
 
     // ------------------------------------------------------------------ Fabric transaction transplant
