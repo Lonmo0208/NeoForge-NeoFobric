@@ -6,6 +6,7 @@
 package net.neoforged.fabricbridge.discovery;
 
 import net.neoforged.fabricbridge.config.BridgeOptions;
+import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -1722,121 +1723,6 @@ public final class MixinJarPatcher {
         return null;
     }
 
-    private static final String CALLBACK_INFO = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
-
-    /**
-     * Widens constructor-injecting handlers to a constructor NeoForge gave extra parameters.
-     *
-     * <p>NeoForge's patches add record components - and therefore constructor parameters - to
-     * Minecraft classes. A Fabric mixin injecting into the vanilla-signature constructor keeps
-     * applying, because that constructor still exists, but when all construction flows through the
-     * widened canonical constructor instead, the callback never runs: the mixin degrades into silent
-     * no-op state (uninitialized {@code @Unique} fields) rather than an error. The case that
-     * motivated this: sodium's {@code BakedQuadMixin} computes per-quad normal data in an
-     * {@code @Inject} at the tail of {@code BakedQuad}'s vanilla constructor; NeoForge's record grew
-     * {@code BakedNormals}/{@code BakedColors} components, {@code FaceBakery} constructs every quad
-     * through the widened canonical constructor, and the uninitialized normal data killed the first
-     * chunk mesh with a {@code NullPointerException} in sodium's quad encoder.
-     *
-     * <p>The rewrite fires only when the shape is unambiguous: the handler targets {@code <init>}
-     * and its parameters (everything before the {@code CallbackInfo}) exactly match a constructor E
-     * of the target whose body delegates to a wider constructor D of the same class - the
-     * record-canonical shape {@code this(..., defaults)} - with D's leading parameters equal to E's
-     * and the delegation as E's only same-class constructor call. The handler is then widened to D's
-     * full parameter list and the injection retargeted to D. Because E delegates to D, every object
-     * that used to pass through E now passes through D, so the callback keeps running for exactly
-     * the constructions it used to cover. Appending the new parameters before the CallbackInfo
-     * shifts the callback's slot (and any locals after it), so those slot references are renumbered
-     * - the same treatment MixinHandlerDescriptorFixer applies to reordered slots.
-     *
-     * <p>This cannot be done at the NeoForge source level: a record's canonical constructor must
-     * assign every component itself and cannot delegate to the vanilla-signature constructor, and
-     * removing the added components would break NeoForge's own public API. Keeping the
-     * vanilla-signature constructor on the construction path is therefore impossible, which makes
-     * this bytecode rewrite the remaining option (strategy 3).
-     *
-     * <p>Idempotent: the rewrite only fires for a bare-name (or short-descriptor) annotation target
-     * and rewrites it to the widened constructor's descriptor, which no longer matches.
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing matched
-     */
-    static byte[] extendConstructorInjectorHandlers(byte[] classBytes, String entryName,
-            java.util.function.Function<String, byte[]> targetBytecode) {
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var handler : node.methods) {
-            if ((handler.access & org.objectweb.asm.Opcodes.ACC_STATIC) != 0) {
-                continue;
-            }
-            var inject = findAnnotation(handler, "Lorg/spongepowered/asm/mixin/injection/Inject;");
-            if (inject == null) {
-                continue;
-            }
-            var args = Type.getArgumentTypes(handler.desc);
-            if (args.length < 2 || !args[args.length - 1].getClassName().equals(CALLBACK_INFO.replace('/', '.'))) {
-                continue;
-            }
-            var targetParams = new Type[args.length - 1];
-            System.arraycopy(args, 0, targetParams, 0, targetParams.length);
-            if (targetParams.length == 0) {
-                continue;
-            }
-            var shortDesc = Type.getMethodDescriptor(Type.VOID_TYPE, targetParams);
-            var methodValue = singleMethodTarget(inject);
-            if (methodValue == null || !(methodValue.equals("<init>") || methodValue.equals("<init>" + shortDesc))) {
-                continue;
-            }
-
-            var targetClass = firstTargetClass(node, targetBytecode);
-            if (targetClass == null) {
-                continue;
-            }
-            var constructors = new HashMap<String, MethodNode>();
-            for (var method : targetClass.methods) {
-                if ("<init>".equals(method.name)) {
-                    constructors.put(method.desc, method);
-                }
-            }
-            var delegatee = delegatedConstructor(targetClass.name, constructors.get(shortDesc));
-            if (delegatee == null || delegatee.desc.equals(shortDesc)) {
-                continue;
-            }
-            var delegateeArgs = Type.getArgumentTypes(delegatee.desc);
-            if (delegateeArgs.length <= targetParams.length) {
-                continue;
-            }
-            for (var i = 0; i < targetParams.length; i++) {
-                if (!delegateeArgs[i].equals(targetParams[i])) {
-                    // The delegating constructor passes its arguments on in a different order or
-                    // shape - widening would silently bind the handler to the wrong values.
-                    delegatee = null;
-                    break;
-                }
-            }
-            if (delegatee == null) {
-                continue;
-            }
-
-            widenHandler(handler, inject, delegatee, targetParams);
-            LOGGER.info("[NeoFobric] Widened constructor-injection handler {}#{} from {} to the widened constructor {}{}",
-                    node.name.replace('/', '.'), handler.name, shortDesc, node.name, delegatee.desc);
-            changed = true;
-        }
-
-        if (!changed) {
-            return null;
-        }
-        var writer = frameWriter();
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
     private static byte[] mergeRegistryListSwap(byte[] classBytes, String entryName) {
         if (!entryName.endsWith(".class")) {
@@ -1988,40 +1874,6 @@ public final class MixinJarPatcher {
         }
     }
 
-    private static java.util.List<String> mixinTargets(ClassNode node) {
-        var targets = new java.util.ArrayList<String>();
-        for (var annotations : java.util.Arrays.asList(node.visibleAnnotations, node.invisibleAnnotations)) {
-            if (annotations == null) {
-                continue;
-            }
-            for (var annotation : annotations) {
-                if (annotation.values == null || !"Lorg/spongepowered/asm/mixin/Mixin;".equals(annotation.desc)) {
-                    continue;
-                }
-                for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-                    var name = String.valueOf(annotation.values.get(i));
-                    var value = annotation.values.get(i + 1);
-                    if (!(value instanceof java.util.List<?> list)) {
-                        continue;
-                    }
-                    if ("value".equals(name)) {
-                        for (var entry : list) {
-                            if (entry instanceof org.objectweb.asm.Type type) {
-                                targets.add(type.getInternalName());
-                            }
-                        }
-                    } else if ("targets".equals(name)) {
-                        for (var entry : list) {
-                            if (entry instanceof String text) {
-                                targets.add(text.replace('.', '/'));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return targets;
-    }
 
     /** {@return the {@code at} entries of an injection annotation, single form or list} */
     private static java.util.List<AnnotationNode> atAnnotationsOf(AnnotationNode annotation) {
@@ -2492,171 +2344,6 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-    /**
-     * Rewrites an {@code @Inject} handler's plain {@code CallbackInfo} into a
-     * {@code CallbackInfoReturnable} when the target(s) its selector names all return a value.
-     *
-     * <p>NeoForge reshapes vanilla methods to return a value where the Fabric build still sees a void
-     * method: {@code GuiRenderer#preparePictureInPictureState} is vanilla void, NeoForge builds it as a
-     * two-pass {@code boolean} (state, guiScale, firstPass). Fabric API 26.3's {@code GuiRendererMixin}
-     * injects at its RETURN with a plain {@code CallbackInfo}, and CallbackInjector rejects that with
-     * the hard error {@code CallbackInfoReturnable is required!} - which aborts the whole mixin apply.
-     * That abort is what actually breaks the game class: MixinExtras' sugar wrappers (the
-     * {@code @ModifyExpressionValue} handler of the same mixin) strip the sugar parameter from the
-     * handler's descriptor when the injection info is built and restore it once the injection is done;
-     * an apply that dies in between leaves the game class a handler whose descriptor no longer matches
-     * its body, which the JVM rejects with {@code VerifyError: Bad local variable type} the first time
-     * the class links.
-     *
-     * <p>The rewrite is descriptor-only, exactly like MixinHandlerDescriptorFixer's reordering:
-     * CallbackInfoReturnable extends CallbackInfo, so a body that never cancels works unchanged. It
-     * fires only when the selector names one method, every target method of that name is non-void, and
-     * the handler body never calls {@code cancel()} on the callback - cancelling a non-void callback
-     * needs {@code setReturnValue}, which a plain-CallbackInfo body cannot be calling correctly anyway.
-     * Frames are recomputed: the descriptor change makes the frames the handler carries lie about the
-     * callback's slot, and a stale frame riding into the game class is exactly the VerifyError above.
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing matched
-     */
-    private static byte[] widenCallbackInfoToReturnable(byte[] classBytes, String entryName,
-            java.util.function.Function<String, byte[]> targetBytecode) {
-        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_HANDLER_FIX)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var targets = mixinTargets(node);
-        if (targets.isEmpty()) {
-            return null;
-        }
-        // The target methods of the mixin, indexed by name: a bare-name selector matches every overload.
-        var byName = new HashMap<String, java.util.List<MethodNode>>();
-        for (var target : targets) {
-            var bytes = targetBytecode.apply(target);
-            if (bytes == null) {
-                continue;
-            }
-            ClassNode targetNode;
-            try {
-                targetNode = new ClassNode();
-                new ClassReader(bytes).accept(targetNode, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
-            } catch (Throwable t) {
-                continue;
-            }
-            for (var method : targetNode.methods) {
-                byName.computeIfAbsent(method.name, key -> new ArrayList<>()).add(method);
-            }
-        }
-        if (byName.isEmpty()) {
-            return null;
-        }
-
-        var callbackInfo = Type.getObjectType(CALLBACK_INFO);
-        var callbackInfoReturnable = Type.getObjectType(CALLBACK_INFO + "Returnable");
-        var changed = false;
-        var widened = new ArrayList<String>();
-        for (var handler : node.methods) {
-            var inject = findAnnotation(handler, "Lorg/spongepowered/asm/mixin/injection/Inject;");
-            if (inject == null) {
-                continue;
-            }
-            var args = Type.getArgumentTypes(handler.desc);
-            var callbackIndex = -1;
-            for (var i = 0; i < args.length; i++) {
-                if (args[i].equals(callbackInfo)) {
-                    callbackIndex = i;
-                    break;
-                }
-            }
-            if (callbackIndex < 0) {
-                continue; // No plain CallbackInfo, or already a CallbackInfoReturnable: nothing to widen.
-            }
-            var selector = singleMethodTarget(inject);
-            if (selector == null) {
-                continue;
-            }
-            // An explicit descriptor pins one shape; widening it would be a guess about a method this
-            // build does not even have. Only a bare name (which Mixin matches against every overload)
-            // carries the drift this pass repairs.
-            if (selector.contains("(")) {
-                continue;
-            }
-            var candidates = byName.get(selector);
-            if (candidates == null) {
-                continue;
-            }
-            var allNonVoid = true;
-            for (var candidate : candidates) {
-                if (Type.getReturnType(candidate.desc).equals(Type.VOID_TYPE)) {
-                    allNonVoid = false;
-                    break;
-                }
-            }
-            if (!allNonVoid) {
-                continue;
-            }
-            // A handler that cancels needs the returnable's setReturnValue semantics, which a plain
-            // CallbackInfo body cannot be using - leave it for Mixin to report instead of guessing.
-            var cancels = false;
-            for (var insn : handler.instructions) {
-                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
-                        && call.getOpcode() == Opcodes.INVOKEVIRTUAL
-                        && "cancel".equals(call.name)
-                        && call.owner.startsWith(CALLBACK_INFO)) {
-                    cancels = true;
-                    break;
-                }
-            }
-            if (cancels) {
-                continue;
-            }
-
-            var oldDesc = handler.desc;
-            args[callbackIndex] = callbackInfoReturnable;
-            handler.desc = Type.getMethodDescriptor(Type.getReturnType(handler.desc), args);
-            if (handler.signature != null && handler.signature.contains(CALLBACK_INFO + ";")) {
-                // "CallbackInfo;" only matches the plain class: inside "CallbackInfoReturnable;" the name
-                // is followed by "Returnable;", not the semicolon.
-                handler.signature = handler.signature.replace(CALLBACK_INFO + ";", CALLBACK_INFO + "Returnable;");
-            }
-            var slot = (handler.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
-            for (var i = 0; i < callbackIndex; i++) {
-                slot += args[i].getSize();
-            }
-            var returnableDescriptor = callbackInfoReturnable.getDescriptor();
-            if (handler.localVariables != null) {
-                for (var local : handler.localVariables) {
-                    if (local.index == slot && callbackInfo.getDescriptor().equals(local.desc)) {
-                        local.desc = returnableDescriptor;
-                    }
-                }
-            }
-            widened.add(handler.name + oldDesc.substring(oldDesc.indexOf('(')));
-            changed = true;
-        }
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Widened the CallbackInfo of {} in {} to CallbackInfoReturnable - the platform"
-                + " builds the method(s) they inject into to return a value", widened, entryName);
-        var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
-            @Override
-            protected String getCommonSuperClass(String type1, String type2) {
-                try {
-                    return super.getCommonSuperClass(type1, type2);
-                } catch (Throwable t) {
-                    return "java/lang/Object";
-                }
-            }
-        };
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
     /** Fabric API's tooltip-order scraper: it reads {@code ItemStack} bytecode to learn the vanilla order. */
 
@@ -4947,29 +4634,6 @@ public final class MixinJarPatcher {
         return null;
     }
 
-    /**
-     * Pads a method's parameter-annotation arrays to its descriptor's parameter count.
-     *
-     * <p>ASM writes as many parameter-annotation entries as the descriptor has parameters and indexes the
-     * array for each of them; a pass that widens a method's descriptor without growing the arrays makes it
-     * throw {@code ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 1} while serialising the
-     * class, which surfaces as an opaque crash while the game class loads.
-     */
-    static void padParameterAnnotations(MethodNode method) {
-        var count = Type.getArgumentTypes(method.desc).length;
-        method.visibleParameterAnnotations = pad(method.visibleParameterAnnotations, count);
-        method.invisibleParameterAnnotations = pad(method.invisibleParameterAnnotations, count);
-        // The class file also records how many parameters its annotation tables cover
-        // (num_parameters). A table rewritten under the stale count is written back truncated,
-        // which drops trailing MixinExtras sugar annotations and makes MixinExtras reject the
-        // handler as "non-trailing sugared parameters".
-        if (method.visibleAnnotableParameterCount > 0 && method.visibleParameterAnnotations != null) {
-            method.visibleAnnotableParameterCount = method.visibleParameterAnnotations.length;
-        }
-        if (method.invisibleAnnotableParameterCount > 0 && method.invisibleParameterAnnotations != null) {
-            method.invisibleAnnotableParameterCount = method.invisibleParameterAnnotations.length;
-        }
-    }
 
     /**
      * Rewrites a method's parameter-annotation arrays for a new parameter order: new position {@code i}
@@ -5018,69 +4682,7 @@ public final class MixinJarPatcher {
         return remapped;
     }
 
-    private static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] pad(
-            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int count) {
-        if (annotations == null) {
-            return null;
-        }
-        if (annotations.length == count) {
-            return annotations;
-        }
-        @SuppressWarnings("unchecked")
-        var padded = (java.util.List<org.objectweb.asm.tree.AnnotationNode>[]) new java.util.List<?>[count];
-        System.arraycopy(annotations, 0, padded, 0, Math.min(annotations.length, count));
-        return padded;
-    }
 
-    private static void widenHandler(MethodNode handler, AnnotationNode inject, MethodNode delegatee, Type[] targetParams) {
-        var oldArgs = Type.getArgumentTypes(handler.desc);
-        var delegateeArgs = Type.getArgumentTypes(delegatee.desc);
-        var newArgs = new Type[delegateeArgs.length + 1];
-        System.arraycopy(delegateeArgs, 0, newArgs, 0, delegateeArgs.length);
-        newArgs[delegateeArgs.length] = oldArgs[oldArgs.length - 1];
-
-        // Slot 0 is the receiver only for instance handlers; a static handler's first parameter is slot 0.
-        var oldCISlot = (handler.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
-        for (var param : targetParams) {
-            oldCISlot += param.getSize();
-        }
-        var addedSlots = 0;
-        for (var i = targetParams.length; i < delegateeArgs.length; i++) {
-            addedSlots += delegateeArgs[i].getSize();
-        }
-
-        // Everything the body addresses at or above the callback's old slot - the callback itself
-        // and any local variables declared after it - moves up by the slots the new parameters take.
-        for (var insn : handler.instructions) {
-            if (insn instanceof VarInsnNode varInsn && varInsn.var >= oldCISlot) {
-                varInsn.var += addedSlots;
-            } else if (insn instanceof IincInsnNode iinc && iinc.var >= oldCISlot) {
-                iinc.var += addedSlots;
-            }
-        }
-        if (handler.localVariables != null) {
-            for (var local : handler.localVariables) {
-                if (local.index >= oldCISlot) {
-                    local.index += addedSlots;
-                }
-            }
-        }
-        handler.maxLocals += addedSlots;
-        // The old generic signature described the old parameter list; keeping it makes MixinExtras
-        // read sugar generics for parameters the new descriptor does not have.
-        handler.signature = null;
-        handler.desc = Type.getMethodDescriptor(Type.VOID_TYPE, newArgs);
-
-        // Point the annotation at the method the handler was widened for, by descriptor. Constructors carry
-        // "<init>" in front of theirs; a method carries its own name - writing "<init>" for a method produced
-        // a selector that matches no target at all, which Mixin then reports as a missing method.
-        var selector = ("<init>".equals(delegatee.name) ? "<init>" : delegatee.name) + delegatee.desc;
-        for (var i = 0; i + 1 < inject.values.size(); i += 2) {
-            if ("method".equals(inject.values.get(i))) {
-                inject.values.set(i + 1, java.util.List.of(selector));
-            }
-        }
-    }
 
     /**
      * {@return the first resolvable class the mixin targets, or {@code null}}
@@ -5276,74 +4878,8 @@ public final class MixinJarPatcher {
         return true;
     }
 
-    private static ClassNode firstTargetClass(ClassNode mixin, java.util.function.Function<String, byte[]> targetBytecode) {
-        for (var target : readMixinTargets(mixin)) {
-            var bytes = targetBytecode.apply(target);
-            if (bytes == null) {
-                continue;
-            }
-            try {
-                var targetNode = new ClassNode();
-                // No SKIP_CODE: the delegating constructor's body is what identifies the widened
-                // canonical constructor, so method bodies have to be read.
-                new ClassReader(bytes).accept(targetNode, 0);
-                return targetNode;
-            } catch (Throwable t) {
-                // Try the next target: aborting here skipped every later, parseable target of a
-                // multi-target @Mixin and silently disabled the constructor retarget.
-                continue;
-            }
-        }
-        return null;
-    }
 
-    /**
-     * {@return the same-class constructor that {@code constructor} delegates to, or {@code null}}
-     *
-     * <p>A record-canonical delegation is the constructor call inside the body; a constructor that
-     * contains several distinct same-class calls (or none) is not a convenience constructor and is
-     * left alone.
-     */
-    private static MethodNode delegatedConstructor(String owner, MethodNode constructor) {
-        if (constructor == null || constructor.instructions == null) {
-            return null;
-        }
-        String delegatedDesc = null;
-        for (var insn : constructor.instructions) {
-            if (insn instanceof MethodInsnNode call
-                    && call.name.equals("<init>")
-                    && call.owner.equals(owner)) {
-                if (delegatedDesc != null && !delegatedDesc.equals(call.desc)) {
-                    return null;
-                }
-                delegatedDesc = call.desc;
-            }
-        }
-        return delegatedDesc == null ? null : new MethodNode(constructor.access, "<init>", delegatedDesc, null, null);
-    }
 
-    /**
-     * {@return the single {@code method} element of an injector annotation, or {@code null} when it
-     *         is absent or has more than one entry}
-     */
-    private static String singleMethodTarget(AnnotationNode inject) {
-        if (inject.values == null) {
-            return null;
-        }
-        for (var i = 0; i + 1 < inject.values.size(); i += 2) {
-            if ("method".equals(inject.values.get(i))) {
-                var value = inject.values.get(i + 1);
-                if (value instanceof String name) {
-                    return name;
-                }
-                if (value instanceof List<?> list && list.size() == 1 && list.get(0) instanceof String name) {
-                    return name;
-                }
-                return null;
-            }
-        }
-        return null;
-    }
 
     /** Suffix of the realigned copy that the game layer is pointed at instead of the original. */
     public static final String PATCHED_SUFFIX = ".neofobric-realigned.jar";
@@ -6557,11 +6093,11 @@ public final class MixinJarPatcher {
                 if (fixed != null) {
                     source = fixed;
                 }
-                var returnableWidened = widenCallbackInfoToReturnable(source, entry.getName(), resolver);
+                var returnableWidened = net.neoforged.fabricbridge.patch.WidenCallbackInfoPass.INSTANCE.apply(source, entry.getName(), resolver);
                 if (returnableWidened != null) {
                     source = returnableWidened;
                 }
-                var extended = extendConstructorInjectorHandlers(source, entry.getName(), resolver);
+                var extended = net.neoforged.fabricbridge.patch.ConstructorInjectorHandlerPass.INSTANCE.apply(source, entry.getName(), resolver);
                 if (extended != null) {
                     source = extended;
                 }
@@ -7113,67 +6649,7 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-    /**
-     * {@return the method's annotation with the given descriptor, or {@code null}}
-     */
-    private static AnnotationNode findAnnotation(MethodNode method, String descriptor) {
-        for (var list : java.util.Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
-            if (list == null) {
-                continue;
-            }
-            for (var annotation : list) {
-                if (descriptor.equals(annotation.desc)) {
-                    return annotation;
-                }
-            }
-        }
-        return null;
-    }
 
-    /**
-     * {@return the internal names of the classes the mixin targets}
-     */
-    private static java.util.List<String> readMixinTargets(ClassNode node) {
-        var targets = new java.util.ArrayList<String>();
-        for (var list : java.util.Arrays.asList(node.visibleAnnotations, node.invisibleAnnotations)) {
-            if (list == null) {
-                continue;
-            }
-            for (var annotation : list) {
-                if (!"Lorg/spongepowered/asm/mixin/Mixin;".equals(annotation.desc) || annotation.values == null) {
-                    continue;
-                }
-                for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-                    var key = annotation.values.get(i);
-                    if ("value".equals(key)) {
-                        if (annotation.values.get(i + 1) instanceof java.util.List<?> types) {
-                            for (var type : types) {
-                                if (type instanceof org.objectweb.asm.Type t) {
-                                    targets.add(t.getInternalName());
-                                }
-                            }
-                        } else if (annotation.values.get(i + 1) instanceof org.objectweb.asm.Type t) {
-                            targets.add(t.getInternalName());
-                        }
-                    } else if ("targets".equals(key)) {
-                        // @Mixin(targets = ...) is String[]; ASM stores every annotation array as a
-                        // List, so an instanceof String check missed the normal single-string form.
-                        var value = annotation.values.get(i + 1);
-                        if (value instanceof java.util.List<?> names) {
-                            for (var name : names) {
-                                if (name instanceof String text) {
-                                    targets.add(text.replace('.', '/'));
-                                }
-                            }
-                        } else if (value instanceof String text) {
-                            targets.add(text.replace('.', '/'));
-                        }
-                    }
-                }
-            }
-        }
-        return targets;
-    }
 
     private static final String ENVIRONMENT_DESCRIPTOR = "Lnet/fabricmc/api/Environment;";
     private static final String ENVIRONMENT_INTERFACE_DESCRIPTOR = "Lnet/fabricmc/api/EnvironmentInterface;";
@@ -7386,19 +6862,6 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-    /**
-     * A writer for passes that move local slots: the handler's existing StackMapTable frames describe
-     * the old layout, so they have to be recomputed. Loading classes for a common supertype is not
-     * possible at this layer; Object is verifier-acceptable for the merges these handlers contain.
-     */
-    private static ClassWriter frameWriter() {
-        return new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
-            @Override
-            protected String getCommonSuperClass(String type1, String type2) {
-                return "java/lang/Object";
-            }
-        };
-    }
 
     /** Reads one zip entry, closing the inflater stream; {@code readAllBytes} alone leaks it. */
     private static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) {

@@ -1,4 +1,4 @@
-package net.neoforged.fabricbridge.discovery;
+package net.neoforged.fabricbridge.patch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -6,20 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import net.neoforged.fabricbridge.patch.AsmTestSupport;
 import org.junit.jupiter.api.Test;
-import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-class MixinJarPatcherConstructorInjectorTest {
+class ConstructorInjectorHandlerPassTest {
     private static final String TARGET = "net/minecraft/client/resources/model/geometry/BakedQuad";
     private static final String MIXIN = "net/example/BakedQuadMixin";
     private static final String OLD_DESC = "(Ljava/lang/Object;J)V";
@@ -80,7 +77,7 @@ class MixinJarPatcherConstructorInjectorTest {
     @Test
     void widensNarrowConstructorHandlerToTheDelegatedCanonicalConstructor() {
         var target = targetClass();
-        var out = MixinJarPatcher.extendConstructorInjectorHandlers(
+        var out = ConstructorInjectorHandlerPass.INSTANCE.apply(
                 mixinClass(), MIXIN + ".class", name -> TARGET.equals(name) ? target : null);
         assertNotNull(out);
         AsmTestSupport.assertVerifies(out);
@@ -126,7 +123,7 @@ class MixinJarPatcherConstructorInjectorTest {
     @Test
     void leavesHandlersAloneWithoutADelegatingConstructorOrResolvableTarget() {
         var mixin = mixinClass();
-        assertNull(MixinJarPatcher.extendConstructorInjectorHandlers(mixin, MIXIN + ".class", name -> null));
+        assertNull(ConstructorInjectorHandlerPass.INSTANCE.apply(mixin, MIXIN + ".class", name -> null));
         // A target whose only constructor has the same shape delegates nowhere.
         var node = new ClassNode();
         node.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, TARGET, null, "java/lang/Object", null);
@@ -135,7 +132,7 @@ class MixinJarPatcherConstructorInjectorTest {
         ctor.instructions.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false));
         ctor.instructions.add(new InsnNode(Opcodes.RETURN));
         node.methods.add(ctor);
-        assertNull(MixinJarPatcher.extendConstructorInjectorHandlers(
+        assertNull(ConstructorInjectorHandlerPass.INSTANCE.apply(
                 mixin, MIXIN + ".class", name -> TARGET.equals(name) ? AsmTestSupport.write(node) : null));
     }
 }
