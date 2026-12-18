@@ -386,4 +386,91 @@ public final class MixinAsmSupport {
         }
         return false;
     }
+
+    public static java.util.List<AnnotationNode> allAnnotationsOf(org.objectweb.asm.tree.MethodNode method) {        var all = new java.util.ArrayList<AnnotationNode>();
+        if (method.visibleAnnotations != null) {
+            all.addAll(method.visibleAnnotations);
+        }
+        if (method.invisibleAnnotations != null) {
+            all.addAll(method.invisibleAnnotations);
+        }
+        return all;
+    }
+
+    public static AnnotationNode readAnnotationValue(AnnotationNode annotation, String name) {
+        if (annotation.values == null) {
+            return null;
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (!name.equals(annotation.values.get(i))) {
+                continue;
+            }
+            if (annotation.values.get(i + 1) instanceof AnnotationNode nested) {
+                return nested;
+            }
+            if (annotation.values.get(i + 1) instanceof java.util.List<?> list && list.size() == 1
+                    && list.get(0) instanceof AnnotationNode nested) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    public static void writeAnnotationValue(AnnotationNode annotation, String name, AnnotationNode value) {
+        if (annotation.values == null) {
+            annotation.values = new java.util.ArrayList<>();
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (name.equals(annotation.values.get(i))) {
+                annotation.values.set(i + 1, value);
+                return;
+            }
+        }
+        annotation.values.add(name);
+        annotation.values.add(value);
+    }
+
+    public static boolean retypeParameter(org.objectweb.asm.tree.MethodNode method, String fromInternal, String toInternal) {
+        var from = "L" + fromInternal + ";";
+        var to = "L" + toInternal + ";";
+        if (!method.desc.contains(from)) {
+            return false;
+        }
+        method.desc = method.desc.replace(from, to);
+        if (method.localVariables != null) {
+            for (var local : method.localVariables) {
+                if (from.equals(local.desc)) {
+                    local.desc = to;
+                }
+            }
+        }
+        for (var instruction : method.instructions) {
+            if (instruction instanceof org.objectweb.asm.tree.TypeInsnNode type && from.equals(type.desc)) {
+                type.desc = to;
+            }
+        }
+        return true;
+    }
+
+    public static byte[] writeClass(ClassNode node) {
+        var writer = new ClassWriter(0);
+        node.accept(writer);
+        return writer.toByteArray();
+    }
+
+    public static void writeStringValue(AnnotationNode annotation, String name, String replacement) {
+        if (annotation.values == null) {
+            return;
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (!name.equals(annotation.values.get(i))) {
+                continue;
+            }
+            if (annotation.values.get(i + 1) instanceof String) {
+                annotation.values.set(i + 1, replacement);
+            } else if (annotation.values.get(i + 1) instanceof java.util.List<?> list && list.size() == 1 && list.get(0) instanceof String) {
+                annotation.values.set(i + 1, java.util.List.of(replacement));
+            }
+        }
+    }
 }
