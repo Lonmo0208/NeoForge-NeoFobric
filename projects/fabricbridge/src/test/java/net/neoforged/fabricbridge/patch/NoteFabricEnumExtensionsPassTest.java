@@ -1,4 +1,4 @@
-package net.neoforged.fabricbridge.transform;
+package net.neoforged.fabricbridge.patch;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -8,9 +8,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
-import net.neoforged.fabricbridge.patch.NoteFabricEnumExtensionsPass;
-import net.neoforged.fabricbridge.patch.PassContext;
-import net.neoforged.fabricbridge.patch.TargetSession;
+import net.neoforged.fabricbridge.transform.FabricEnumExtensionTargets;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;

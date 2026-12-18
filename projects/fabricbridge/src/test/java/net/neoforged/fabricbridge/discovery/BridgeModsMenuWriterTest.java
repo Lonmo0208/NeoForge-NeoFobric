@@ -16,7 +16,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
+/** Uses JVM system properties, so keep it out of parallel runs with other property users. */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class BridgeModsMenuWriterTest {
     @TempDir
     Path tempDir;

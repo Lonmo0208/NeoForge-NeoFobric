@@ -9,5 +9,8 @@ class FabricChannelHooksTest {
     void nullAndNonFabricInputsAreRejected() {
         assertFalse(FabricChannelHooks.isFabricModClass(String.class));
         assertFalse(FabricChannelHooks.isFabricModClass(FabricChannelHooksTest.class));
+        assertFalse(FabricChannelHooks.isFabricModClass(int.class));
+        assertFalse(FabricChannelHooks.isFabricModNamespace(null));
+        assertFalse(FabricChannelHooks.letFabricDecode(null));
     }
 }
