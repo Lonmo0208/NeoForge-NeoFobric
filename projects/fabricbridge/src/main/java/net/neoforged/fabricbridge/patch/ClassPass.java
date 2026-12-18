@@ -12,6 +12,13 @@ import java.util.Objects;
 public interface ClassPass {
     String id();
 
+    /**
+     * Applies this pass to one class entry.
+     *
+     * @return the transformed bytes, or {@code null} or the exact input array when nothing changed.
+     *         Returning the input array unchanged is the explicit no-op contract; any change must
+     *         return a new array.
+     */
     byte[] apply(byte[] classBytes, PassContext context);
 
     static ClassPass of(String id, Transform transform) {

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -15,6 +16,8 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -215,5 +218,82 @@ class MixinJarPatcherIntegrationTest {
         var patchedCopy = MixinJarPatcher.realignedPath(jar);
         assertFalse(Files.exists(patchedCopy));
         assertTrue(Files.readString(stampFile(patchedCopy)).startsWith("unchanged:v1/"));
+    }
+    @Test
+    void multipleMixinClassesAndNestedJarSurviveTheFullPipeline() throws IOException {
+        var jar = tempDir.resolve("mods/multimixin.jar");
+        var gameContent = Files.createDirectories(tempDir.resolve("game"));
+        var caller = callerClass();
+        var alpha = plainClass("net/example/mixin/AlphaMixin");
+        var beta = plainClass("net/example/mixin/BetaMixin");
+        var nested = nestedJar();
+        var entries = new LinkedHashMap<String, byte[]>();
+        entries.put("fabric.mod.json", "{\"schemaVersion\":1,\"id\":\"multimixin\",\"version\":\"1.0\"}"
+                .getBytes(StandardCharsets.UTF_8));
+        entries.put("META-INF/jars/nested.jar", nested);
+        entries.put("net/example/mixin/AlphaMixin.class", alpha);
+        entries.put("net/example/mixin/BetaMixin.class", beta);
+        entries.put("net/example/Caller.class", caller);
+        writeJar(jar, entries);
+
+        var renames = Map.of("target/Old", Map.of("old()V", "neofobric$old"));
+        Path result;
+        try (var targetResolver = resolver(gameContent)) {
+            result = MixinJarPatcher.patchJar(jar, targetResolver, renames);
+        }
+        var out = readAll(result);
+        assertArrayEquals(nested, out.get("META-INF/jars/nested.jar"));
+        assertArrayEquals(alpha, out.get("net/example/mixin/AlphaMixin.class"));
+        assertArrayEquals(beta, out.get("net/example/mixin/BetaMixin.class"));
+        assertTrue(new String(out.get("net/example/Caller.class"), StandardCharsets.ISO_8859_1)
+                .contains("neofobric$old"));
+    }
+
+    @Test
+    void corruptJarFailsWithoutLeavingPatchedArtifacts() throws IOException {
+        var jar = tempDir.resolve("mods/corrupt.jar");
+        Files.createDirectories(jar.getParent());
+        Files.write(jar, "this is not a zip archive".getBytes(StandardCharsets.UTF_8));
+        var gameContent = Files.createDirectories(tempDir.resolve("game"));
+
+        try (var targetResolver = resolver(gameContent)) {
+            assertThrows(java.io.UncheckedIOException.class,
+                    () -> MixinJarPatcher.patchJar(jar, targetResolver, Map.of()));
+        }
+        var patched = MixinJarPatcher.realignedPath(jar);
+        assertFalse(Files.exists(patched));
+        assertFalse(Files.exists(stampFile(patched)));
+    }
+
+    @Test
+    void concurrentPatchesShareOneResolverAndProduceIndependentCopies() throws Exception {
+        var gameContent = Files.createDirectories(tempDir.resolve("game"));
+        var renames = Map.of("target/Old", Map.of("old()V", "neofobric$old"));
+        var jars = new java.util.ArrayList<Path>();
+        for (int i = 0; i < 4; i++) {
+            var jar = tempDir.resolve("mods/concurrent-" + i + ".jar");
+            var metadata = ("{\"schemaVersion\":1,\"id\":\"concurrent" + i + "\",\"version\":\"1.0\"}")
+                    .getBytes(StandardCharsets.UTF_8);
+            var entries = new LinkedHashMap<String, byte[]>();
+            entries.put("fabric.mod.json", metadata);
+            entries.put("net/example/Caller.class", callerClass());
+            writeJar(jar, entries);
+            jars.add(jar);
+        }
+        try (var targetResolver = resolver(gameContent);
+                var pool = Executors.newFixedThreadPool(4)) {
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<Path>>();
+            for (var jar : jars) {
+                futures.add(pool.submit(() -> MixinJarPatcher.patchJar(jar, targetResolver, renames)));
+            }
+            for (int i = 0; i < jars.size(); i++) {
+                var result = futures.get(i).get(30, TimeUnit.SECONDS);
+                assertTrue(Files.isRegularFile(result));
+                var patched = readAll(result);
+                assertTrue(new String(patched.get("net/example/Caller.class"), StandardCharsets.ISO_8859_1)
+                        .contains("neofobric$old"));
+                assertNotEquals(jars.get(i), result);
+            }
+        }
     }
 }

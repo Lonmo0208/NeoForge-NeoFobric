@@ -135,4 +135,46 @@ class MixinAsmSupportTest {
         assertEquals("(Lnew/Type;)V", method.desc);
         assertFalse(MixinHandlerSupport.retypeParameter(method, "missing/Type", "new/Type"));
     }
+    @Test
+    void annotationLookupSeesBothVisibleAndInvisibleAnnotations() {
+        var method = new MethodNode(Opcodes.ACC_PUBLIC, "handler", "()V", null, null);
+        var visible = annotation("La;", "value", "visible");
+        var invisible = annotation("Lb;", "value", "invisible");
+        method.visibleAnnotations = new java.util.ArrayList<>(List.of(visible));
+        method.invisibleAnnotations = new java.util.ArrayList<>(List.of(invisible));
+        assertEquals(visible, MixinAnnotationSupport.findAnnotation(method, "La;"));
+        assertEquals(invisible, MixinAnnotationSupport.findAnnotation(method, "Lb;"));
+        assertEquals(2, MixinAnnotationSupport.allAnnotationsOf(method).size());
+    }
+
+    @Test
+    void firstTargetClassSkipsMalformedTargetsAndKeepsLooking() {
+        var mixin = new ClassNode();
+        mixin.name = "test/Mixin";
+        mixin.visibleAnnotations = new java.util.ArrayList<>();
+        mixin.visibleAnnotations.add(annotation(
+                "Lorg/spongepowered/asm/mixin/Mixin;",
+                "targets", List.of("bad.Target", "good.Target")));
+        var goodBytes = new org.objectweb.asm.ClassWriter(0).toByteArray();
+        var writer = new org.objectweb.asm.ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "good/Target", null, "java/lang/Object", null);
+        writer.visitEnd();
+        var good = writer.toByteArray();
+        var target = MixinTargetSupport.firstTargetClass(mixin, name -> switch (name) {
+            case "bad/Target" -> new byte[] {1, 2, 3};
+            case "good/Target" -> good;
+            default -> null;
+        });
+        assertNotNull(target);
+        assertEquals("good/Target", target.name);
+        assertNotNull(goodBytes);
+    }
+
+    @Test
+    void rebuildsSignatureWithTypeParameters() {
+        var signature = "<T:Ljava/lang/Object;>(Ljava/util/List<TT;>;)V";
+        var args = new Type[] {Type.getType("Ljava/util/List;")};
+        assertEquals(signature, MixinHandlerSupport.rebuildMethodSignature(
+                signature, args, new int[] {0}, new Type[] {Type.getType("Ljava/util/List;")}));
+    }
 }

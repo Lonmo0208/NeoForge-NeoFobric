@@ -101,7 +101,6 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                     + "Lnet/minecraft/network/protocol/PacketFlow;)Lnet/minecraft/network/codec/StreamCodec;";
 
     private static boolean mixinRegistrationDone;
-    /** Set once Mixin has really prepared the Fabric configs; see {@link #forceMixinPreparationIfPending}. */
 
     @Override
     public ProcessorName name() {
