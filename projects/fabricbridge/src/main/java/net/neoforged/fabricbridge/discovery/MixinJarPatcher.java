@@ -463,73 +463,8 @@ public final class MixinJarPatcher {
         return desc.equals(constants.get(name));
     }
 
-    private static final String MOD_CONFIG_TYPE_OWNER = "net/neoforged/fml/config/ModConfig$Type";
 
-    /**
-     * FML 12 renamed {@code ModConfig.Type} constants: {@code COMMON} became {@code LOCAL} and
-     * {@code SERVER} became {@code SYNCED}. A Fabric mod built against the older NeoForge keeps the
-     * old names in its config setup, and the very first thing its main entrypoint does is register a
-     * config - the resulting {@code NoSuchFieldError} kills the whole entrypoint, so everything the
-     * mod registers later (payload types, structure placements, attributes) never exists. Twilight
-     * Forest Re26 fails exactly there, which then also breaks its client entrypoint ("no payload type
-     * has been registered") and the structures its data pack references.
-     *
-     * <p>The rename is one-to-one and semantically the same (LOCAL is the common config, SYNCED the
-     * server config that is synced to clients), so rewriting the field reference is safe.
-     */
-    private static byte[] retargetRenamedModConfigTypes(byte[] classBytes, String entryName) {
-        if (classBytes == null || !containsAscii(classBytes, MOD_CONFIG_TYPE_OWNER)) {
-            return null;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            var renamed = 0;
-            for (var method : node.methods) {
-                for (var insn : method.instructions) {
-                    if (insn instanceof org.objectweb.asm.tree.FieldInsnNode field && MOD_CONFIG_TYPE_OWNER.equals(field.owner)) {
-                        switch (field.name) {
-                            case "COMMON" -> {
-                                field.name = "LOCAL";
-                                renamed++;
-                            }
-                            case "SERVER" -> {
-                                field.name = "SYNCED";
-                                renamed++;
-                            }
-                            default -> {
-                            }
-                        }
-                    }
-                }
-            }
-            if (renamed == 0) {
-                return null;
-            }
-            var writer = new ClassWriter(0);
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Renamed {} old ModConfig.Type constant reference(s) in {}", renamed, entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not rename the old ModConfig.Type constants in {}", entryName, t);
-            return null;
-        }
-    }
 
-    /** {@return whether the needle appears in the bytes} */
-    private static boolean containsAscii(byte[] haystack, String needle) {
-        var target = needle.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        outer:
-        for (int i = 0; i <= haystack.length - target.length; i++) {
-            for (int j = 0; j < target.length; j++) {
-                if (haystack[i + j] != target[j]) {
-                    continue outer;
-                }
-            }
-            return true;
-        }
-        return false;
-    }
 
 
 
@@ -4512,7 +4447,7 @@ public final class MixinJarPatcher {
                     versionMoved = entityTypeConstantsMoved;
                     patched.put(entry.getName(), entityTypeConstantsMoved);
                 }
-                var modConfigTypesRenamed = retargetRenamedModConfigTypes(versionMoved, entry.getName());
+                var modConfigTypesRenamed = net.neoforged.fabricbridge.patch.RetargetRenamedModConfigTypesPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (modConfigTypesRenamed != null) {
                     versionMoved = modConfigTypesRenamed;
                     patched.put(entry.getName(), modConfigTypesRenamed);
@@ -4537,12 +4472,12 @@ public final class MixinJarPatcher {
                     versionMoved = addonGuardRemoved;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var frozenLibDuckDefaults = neutraliseFrozenLibPlacementDuckDefaults(versionMoved, entry.getName());
+                var frozenLibDuckDefaults = net.neoforged.fabricbridge.patch.NeutraliseFrozenLibPlacementDuckDefaultsPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (frozenLibDuckDefaults != null) {
                     versionMoved = frozenLibDuckDefaults;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var irisModPipelineFallback = addIrisModPipelineFallback(versionMoved, entry.getName());
+                var irisModPipelineFallback = net.neoforged.fabricbridge.patch.AddIrisModPipelineFallbackPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (irisModPipelineFallback != null) {
                     versionMoved = irisModPipelineFallback;
                     patched.put(entry.getName(), versionMoved);
@@ -5360,159 +5295,7 @@ public final class MixinJarPatcher {
         return writeClass(node);
     }
 
-    /**
-     * Turns FrozenLib's placement duck-interface defaults into no-ops.
-     *
-     * <p>{@code StructureSetAndPlacementInterface} is a mixin duck interface: its three default methods
-     * throw {@code AssertionError} because FrozenLib expects the interface to reach a placement only
-     * through its own mixin, which implements them on {@code AbstractSpreadingStructurePlacement}. But
-     * FrozenLib's class tweaker also injects the interface into the {@code StructurePlacement} interface
-     * itself, so <em>every</em> placement is an instance - and Twilight Forest's
-     * {@code LandmarkGridPlacement} implements {@code StructurePlacement} directly, never sees the mixin,
-     * and inherits the throwing defaults. FrozenLib's dynamic-registry event then calls
-     * {@code addGenerationConditions} on every structure set and dies with the assertion while the world
-     * is being created.
-     *
-     * <p>A placement FrozenLib has no conditions for should simply have none, which is exactly what its
-     * own {@code instanceof} check in {@code StructureSetMixin} already does for placements outside the
-     * mixin's reach. Making the defaults answer "no conditions" instead of throwing keeps that meaning
-     * for the classes the injection reaches without touching Fabric's class-tweaker behaviour (Fabric
-     * API's own duck interfaces injected into game interfaces, like {@code FabricRegistry} into
-     * {@code Registry}, do the same thing and must keep working).
-     */
-    private static byte[] neutraliseFrozenLibPlacementDuckDefaults(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        if (!"net/frozenblock/lib/levelgen/structure/impl/placement/StructureSetAndPlacementInterface"
-                .equals(internalName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var patched = 0;
-        for (var method : node.methods) {
-            var isAdd = ("frozenLib$addGenerationConditions".equals(method.name)
-                    || "frozenLib$addExclusions".equals(method.name))
-                    && "(Ljava/util/List;)V".equals(method.desc);
-            var isGet = "frozenLib$getGenerationConditions".equals(method.name)
-                    && "()Ljava/util/List;".equals(method.desc);
-            if (!isAdd && !isGet) {
-                continue;
-            }
-            method.instructions.clear();
-            if (method.tryCatchBlocks != null) {
-                method.tryCatchBlocks.clear();
-            }
-            method.localVariables = null;
-            if (isGet) {
-                // List is an interface: the constant has to be an InterfaceMethodref, or the JVM rejects
-                // the call with "Method 'java.util.List java.util.List.of()' must be InterfaceMethodref
-                // constant" the first time the default is invoked (/locate structure, FrozenLib's
-                // generation-condition read).
-                method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/util/List", "of",
-                        "()Ljava/util/List;", true));
-                method.instructions.add(new InsnNode(Opcodes.ARETURN));
-                method.maxStack = 1;
-                method.maxLocals = 1;
-            } else {
-                method.instructions.add(new InsnNode(Opcodes.RETURN));
-                method.maxStack = 0;
-                method.maxLocals = 2;
-            }
-            patched++;
-        }
-        if (patched == 0) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Turned {} throwing default(s) of FrozenLib's placement duck interface into"
-                + " no-ops - a placement the mixin does not reach (Twilight Forest's landmark grid) now has no"
-                + " generation conditions instead of killing the world load", patched);
-        return writeClass(node);
-    }
 
-    /**
-     * Wraps Iris's {@code IrisPipelines.getPipeline} so a mod-built pipeline can be answered too.
-     *
-     * <p>Iris only maps the vanilla render pipelines; a mod that builds its own (ShoulderSurfing's two
-     * translucent armor pipelines) falls through to "Missing program &lt;location&gt; in override list
-     * ... could lead to weird rendering" and is drawn with the vanilla program. The wrapper asks the
-     * bridge first, then delegates to the original method unchanged. The original body is renamed to
-     * {@code neofobric$getPipeline} and keeps its own stack map frames; the new method is generated with
-     * one explicit frame, so none of the original frame deltas are disturbed.
-     */
-    private static byte[] addIrisModPipelineFallback(byte[] classBytes, String entryName) {
-        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_IRIS_MOD_PIPELINE_FALLBACK)
-                || !"net/irisshaders/iris/pipeline/IrisPipelines.class".equals(entryName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        MethodNode pipelineMethod = null;
-        for (var method : node.methods) {
-            if (!"getPipeline".equals(method.name) || (method.access & Opcodes.ACC_STATIC) == 0) {
-                continue;
-            }
-            var args = Type.getArgumentTypes(method.desc);
-            if (args.length == 2 && method.desc.endsWith("Lnet/irisshaders/iris/pipeline/programs/ShaderKey;")) {
-                pipelineMethod = method;
-                break;
-            }
-        }
-        if (pipelineMethod == null) {
-            return null;
-        }
-        var delegateName = "neofobric$getPipeline";
-        for (var method : node.methods) {
-            if (delegateName.equals(method.name)) {
-                return null;
-            }
-        }
-
-        var desc = pipelineMethod.desc;
-        var owner = node.name;
-        var shaderKey = "net/irisshaders/iris/pipeline/programs/ShaderKey";
-        pipelineMethod.name = delegateName;
-
-        var wrapper = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "getPipeline", desc,
-                pipelineMethod.signature, pipelineMethod.exceptions == null ? null
-                        : pipelineMethod.exceptions.toArray(new String[0]));
-        var merge = new LabelNode();
-        var code = wrapper.instructions;
-        code.add(new VarInsnNode(Opcodes.ALOAD, 1));
-        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/neoforged/fabricbridge/FabricBridgeHooks",
-                "irisPipelineFallback", "(Ljava/lang/Object;)Ljava/lang/Object;", false));
-        code.add(new TypeInsnNode(Opcodes.CHECKCAST, shaderKey));
-        code.add(new VarInsnNode(Opcodes.ASTORE, 2));
-        code.add(new VarInsnNode(Opcodes.ALOAD, 2));
-        code.add(new JumpInsnNode(Opcodes.IFNULL, merge));
-        code.add(new VarInsnNode(Opcodes.ALOAD, 2));
-        code.add(new InsnNode(Opcodes.ARETURN));
-        code.add(merge);
-        // Locals at the merge: the two arguments plus the ShaderKey in slot 2, stack empty.
-        code.add(new FrameNode(Opcodes.F_APPEND, 1, new Object[] { shaderKey }, 0, null));
-        code.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        code.add(new VarInsnNode(Opcodes.ALOAD, 1));
-        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, delegateName, desc, false));
-        code.add(new InsnNode(Opcodes.ARETURN));
-        wrapper.maxStack = 2;
-        wrapper.maxLocals = 3;
-        node.methods.add(wrapper);
-        LOGGER.info("[NeoFobric] Taught Iris's pipeline lookup about the mod pipelines the shader packs do not"
-                + " describe (ShoulderSurfing's translucent armor)");
-        return writeClass(node);
-    }
 
 
 
