@@ -13,9 +13,11 @@ import org.objectweb.asm.tree.MethodNode;
 class RetargetItemStackDamageHookPassTest {
     private static final String ENTRY = "net/fabricmc/fabric/mixin/item/ItemStackMixin.class";
     private static final String PLAYER =
-            "Lnet/minecraft/world/entity/LivingEntity;hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/item/ItemStack;)V";
+            "Lnet/minecraft/world/entity/LivingEntity;hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;"
+                    + "Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/item/ItemStack;)V";
     private static final String ENTITY =
-            "Lnet/minecraft/world/entity/LivingEntity;hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;)V";
+            "Lnet/minecraft/world/entity/LivingEntity;hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;"
+                    + "Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;)V";
 
     private static byte[] mixinClass(String target) {
         var node = new ClassNode();
