@@ -1044,54 +1044,8 @@ public final class MixinJarPatcher {
             "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;",
             "Lcom/llamalad7/mixinextras/injector/wrapwithcondition/WrapWithCondition;");
 
-    /**
-     * The injectors that own an injection point outright: two of them at the same instruction cannot both
-     * run, so Mixin picks the higher priority and skips the other. {@link #lowerOptionalInjectorPriorities}
-     * makes sure an optional one never wins that contest over a required one.
-     */
-    private static final java.util.Set<String> CONFLICTING_INJECTOR_ANNOTATIONS = java.util.Set.of(
-            "Lorg/spongepowered/asm/mixin/injection/Redirect;",
-            "Lorg/spongepowered/asm/mixin/injection/ModifyArg;",
-            "Lorg/spongepowered/asm/mixin/injection/ModifyConstant;");
 
-    /** The priority an optional mixin is demoted to; the default is 1000, so a default-priority competitor wins. */
-    private static final int OPTIONAL_MIXIN_PRIORITY = 999;
 
-    /**
-     * Points references to a mod's loader-specific classes at the build that will actually load.
-     *
-     * <p>Some mods ship the same code once per loader with the loader's own classes in a loader-named
-     * subpackage, and a Fabric mod that integrates with one of them names the Fabric copy. Only one of the
-     * two builds can be the loaded one, and the resolver cannot see the other at all when it is an FML mod
-     * (FML mods are not game content and not Fabric jars), so the side that decides is the FABRIC one: its
-     * class resolving out of the Fabric jars of this pass means the Fabric build is what loads, and then the
-     * NeoForge-layout references are the dead ones (and vice versa).
-     */
-    private static byte[] retargetLoaderSpecificLayout(byte[] classBytes, String entryName, TargetResolver resolver) {
-        var moves = net.neoforged.fabricbridge.compbridlnk.SodiumLoaderLayoutLink.movedClassNames();
-        if (moves.isEmpty()) {
-            return null;
-        }
-        var applicable = new java.util.HashMap<String, String>(moves.size());
-        for (var move : moves.entrySet()) {
-            if (resolver.apply(move.getKey()) != null) {
-                // The Fabric build is loading: point NeoForge-layout references at the Fabric layout.
-                applicable.put(move.getValue(), move.getKey());
-            } else {
-                // No Fabric build of it in this pass: the Fabric-layout references are the dead ones.
-                applicable.put(move.getKey(), move.getValue());
-            }
-        }
-        if (applicable.isEmpty()) {
-            return null;
-        }
-        var rewritten = net.neoforged.fabricbridge.transform.LayoutRetargeter.retarget(entryName, classBytes, applicable);
-        if (rewritten == classBytes) {
-            return null; // Nothing in this class references the moved names.
-        }
-        LOGGER.info("[NeoFobric] Pointed a loader-specific reference at the build that loads in {}", entryName);
-        return rewritten;
-    }
 
     /**
      * Rewrites stale method descriptors inside this class's Mixin annotations.
@@ -1128,112 +1082,7 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-     /**
-     * Demotes the mixin priority of a class whose conflicting injectors are all optional.
-     *
-     * <p>Mixin allows one injector per injection point: when two mods redirect the same call, the one from
-     * the mixin with the higher <em>mixin</em> priority ({@code @Mixin(priority)}) is applied and the other
-     * is skipped with a warning. A skipped injector that was declared optional loses nothing - it exists to
-     * adjust behaviour, not to implement it - but a skipped one that is required aborts the whole launch
-     * with {@code InjectionError}. Polytone and Seamless Portals both redirect
-     * {@code Frustum.pointInFrustum} in the particle group's {@code extractRenderState}: polytone's is
-     * declared {@code require = 0}, the portal mod's is required, and with both mixins at the default
-     * priority the load order put the optional one first and the required one killed the game.
-     *
-     * <p>The demotion is one step below the default, not to the bottom: a competing default-priority mixin
-     * wins the point, which is the only outcome in which both mods can load, while this mixin keeps beating
-     * anything declared lower than the default (and its other injections keep their relative order).
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing had to change
-     */
-    private static byte[] lowerOptionalInjectorPriorities(byte[] bytes, String entryName) {
-        // Cheap gate: the annotation descriptors are plain ASCII in the constant pool, so a class without
-        // any injector annotation - almost every class - costs one byte scan instead of a full parse. The
-        // gate cannot rely on the path: polytone keeps its mixins under "mixins/" (plural), which the
-        // mixin-class check does not match, and this pass has to see those classes too.
-        if (!containsAscii(bytes, "spongepowered/asm/mixin/injection/")) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(bytes).accept(node, 0);
-        } catch (Exception e) {
-            return null;
-        }
-        var optional = 0;
-        for (var method : node.methods) {
-            // List.of rejects nulls, and most methods carry only one of the two lists.
-            var annotationsHere = new java.util.ArrayList<AnnotationNode>(2);
-            if (method.visibleAnnotations != null) {
-                annotationsHere.addAll(method.visibleAnnotations);
-            }
-            if (method.invisibleAnnotations != null) {
-                annotationsHere.addAll(method.invisibleAnnotations);
-            }
-            for (var annotation : annotationsHere) {
-                if (annotation.desc == null || annotation.values == null
-                        || !CONFLICTING_INJECTOR_ANNOTATIONS.contains(annotation.desc)) {
-                    continue;
-                }
-                for (var i = 0; i < annotation.values.size(); i += 2) {
-                    if ("require".equals(annotation.values.get(i)) && Integer.valueOf(0).equals(annotation.values.get(i + 1))) {
-                        optional++;
-                    }
-                }
-            }
-        }
-        if (optional == 0) {
-            return null;
-        }
-        // The consumer that owns the point is compared through the mixin's priority, so that is the value
-        // to change. A mixin already declared below the default already yields.
-        AnnotationNode mixin = null;
-        var lists = new java.util.ArrayList<java.util.List<AnnotationNode>>(2);
-        if (node.visibleAnnotations != null) {
-            lists.add(node.visibleAnnotations);
-        }
-        if (node.invisibleAnnotations != null) {
-            lists.add(node.invisibleAnnotations);
-        }
-        for (var list : lists) {
-            for (var annotation : list) {
-                if ("Lorg/spongepowered/asm/mixin/Mixin;".equals(annotation.desc)) {
-                    mixin = annotation;
-                    break;
-                }
-            }
-        }
-        if (mixin == null) {
-            return null;
-        }
-        if (mixin.values == null) {
-            mixin.values = new java.util.ArrayList<>();
-        }
-        var priorityIndex = -1;
-        var priority = 1000;
-        for (var i = 0; i < mixin.values.size(); i += 2) {
-            if ("priority".equals(mixin.values.get(i)) && mixin.values.get(i + 1) instanceof Integer declared) {
-                priorityIndex = i + 1;
-                priority = declared;
-            }
-        }
-        if (priority < OPTIONAL_MIXIN_PRIORITY) {
-            return null;
-        }
-        if (priorityIndex < 0) {
-            mixin.values.add("priority");
-            mixin.values.add(OPTIONAL_MIXIN_PRIORITY);
-        } else {
-            mixin.values.set(priorityIndex, OPTIONAL_MIXIN_PRIORITY);
-        }
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        LOGGER.info("[NeoFobric] Demoted the mixin priority of {} to {} ({} optional injector(s)) so a required"
-                + " injector at the same point wins", entryName, OPTIONAL_MIXIN_PRIORITY, optional);
-        return writer.toByteArray();
-    }
- 
+  
     static boolean realignAnnotations(List<AnnotationNode> annotations, Map<String, String> scoped) {
         if (annotations == null) {
             return false;
@@ -1353,66 +1202,6 @@ public final class MixinJarPatcher {
     }
 
     /**
-    /**
-     * Lifts a stale {@code @At(value = "RETURN", ordinal = N)} onto {@code @At("TAIL")} whenever the target
-     * method does not have that many returns any more.
-     *
-     * <p>A handler asking for the sixth return of a method this tree only gives three is dead weight: the
-     * injection point does not exist, so the handler never runs and whatever it was written to do silently
-     * never happens. That is how Create's key-release handler left the schematic key set unresponsive - key
-     * presses still arrived (that handler uses {@code @At("TAIL")}) while the release, which focuses and
-     * commits the selection, never did. NeoForge restructuring such a method is what makes the ordinal stale,
-     * and {@code TAIL} is the placement it meant: TAIL injects before the final RETURN, and an ordinal that
-     * used to be the last return can only have been that.
-     *
-     * <p>The rule fires only when the ordinal is out of range for <em>every</em> method the annotation names
-     * in <em>every</em> class the mixin targets. As long as it lands somewhere, the anchor means something
-     * and moving it would change behaviour - and when the target class is not part of the game (a mixin into
-     * its own mod's classes) nothing is decided at all. No class or handler is named here: the evidence is
-     * the patched target's return count.
-     */
-    private static byte[] retargetStaleReturnOrdinals(byte[] classBytes, String entryName, TargetResolver resolver) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var targets = mixinTargets(node);
-        if (targets.isEmpty()) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            for (var annotation : allAnnotationsOf(method)) {
-                var selectors = readStringValues(annotation, "method");
-                if (selectors.isEmpty()) {
-                    continue;
-                }
-                for (var at : atAnnotationsOf(annotation)) {
-                    if (!"RETURN".equals(readStringValue(at, "value"))) {
-                        continue;
-                    }
-                    var ordinal = readIntValue(at, "ordinal");
-                    if (ordinal == null || !ordinalIsPastEveryReturn(resolver, targets, selectors, ordinal)) {
-                        continue;
-                    }
-                    writeStringValue(at, "value", "TAIL");
-                    removeValue(at, "ordinal");
-                    LOGGER.info("[NeoFobric] Lifted @At(RETURN, ordinal) onto @At(TAIL) on {}#{} - the ordinal points past every return the target has",
-                            entryName.replace('/', '.'), method.name);
-                    changed = true;
-                }
-            }
-        }
-        return changed ? writeClass(node) : null;
-    }
 
     /** {@return the internal names the mixin's {@code @Mixin} annotation targets} */
     /**
@@ -1448,112 +1237,10 @@ public final class MixinJarPatcher {
 
 
 
-    /** {@return every string a named annotation element holds, flat form or single-element list} */
-    private static java.util.List<String> readStringValues(AnnotationNode annotation, String name) {
-        var single = readStringValue(annotation, name);
-        if (single != null) {
-            return java.util.List.of(single);
-        }
-        if (annotation.values == null) {
-            return java.util.List.of();
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (name.equals(annotation.values.get(i)) && annotation.values.get(i + 1) instanceof java.util.List<?> list) {
-                var values = new java.util.ArrayList<String>();
-                for (var entry : list) {
-                    if (entry instanceof String text) {
-                        values.add(text);
-                    }
-                }
-                return values;
-            }
-        }
-        return java.util.List.of();
-    }
 
-    /** {@return the int a named annotation element holds, or null} */
-    private static Integer readIntValue(AnnotationNode annotation, String name) {
-        if (annotation.values == null) {
-            return null;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (name.equals(annotation.values.get(i)) && annotation.values.get(i + 1) instanceof Integer value) {
-                return value;
-            }
-        }
-        return null;
-    }
 
-    /** Drops a named annotation element. */
-    private static void removeValue(AnnotationNode annotation, String name) {
-        if (annotation.values == null) {
-            return;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (name.equals(annotation.values.get(i))) {
-                annotation.values.remove(i);
-                annotation.values.remove(i);
-                return;
-            }
-        }
-    }
 
-    /**
-     * {@return whether the ordinal points past the returns of every method the selectors name, in every
-     * target class the resolver can find} An unresolvable target, or a selector that matches nothing in a
-     * class, answers {@code false}: the rule only ever fires on evidence.
-     */
-    private static boolean ordinalIsPastEveryReturn(TargetResolver resolver, java.util.List<String> targets,
-            java.util.List<String> selectors, int ordinal) {
-        var decided = false;
-        for (var targetInternalName : targets) {
-            var bytes = resolver.apply(targetInternalName);
-            if (bytes == null || bytes.length == 0) {
-                // The documented rule fails closed: a target the resolver cannot see may well have a
-                // return at this ordinal at runtime. Deciding from the other targets lifted a RETURN
-                // ordinal to TAIL on partial evidence.
-                return false;
-            }
-            ClassNode target;
-            try {
-                target = new ClassNode();
-                new ClassReader(bytes).accept(target, 0);
-            } catch (Throwable t) {
-                return false;
-            }
-            for (var selector : selectors) {
-                var bracket = selector.indexOf('(');
-                var name = bracket < 0 ? selector : selector.substring(0, bracket);
-                var descriptor = bracket < 0 ? null : selector.substring(bracket);
-                var matched = 0;
-                for (var method : target.methods) {
-                    if (!method.name.equals(name) || (descriptor != null && !method.desc.equals(descriptor))) {
-                        continue;
-                    }
-                    matched++;
-                    if (ordinal < returnCount(method)) {
-                        return false;
-                    }
-                }
-                if (matched > 0) {
-                    decided = true;
-                }
-            }
-        }
-        return decided;
-    }
 
-    /** {@return the number of RETURN-family instructions in the method} */
-    private static int returnCount(MethodNode method) {
-        var count = 0;
-        for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-            var opcode = insn.getOpcode();
-            if (opcode >= org.objectweb.asm.Opcodes.IRETURN && opcode <= org.objectweb.asm.Opcodes.RETURN) {
-                count++;
-            }
-        }
-        return count;
-    }
 
 
 
@@ -4314,7 +4001,7 @@ public final class MixinJarPatcher {
                 }
                 // First of the retargets: everything below reads targets and anchors, so a reference to a
                 // sibling build's loader package has to be on the build that loads before they look.
-                var loaderLayoutRetargeted = retargetLoaderSpecificLayout(versionMoved, entry.getName(), resolver);
+                var loaderLayoutRetargeted = net.neoforged.fabricbridge.patch.RetargetLoaderSpecificLayoutPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
                 if (loaderLayoutRetargeted != null) {
                     versionMoved = loaderLayoutRetargeted;
                     patched.put(entry.getName(), versionMoved);
@@ -4510,7 +4197,7 @@ public final class MixinJarPatcher {
                         }
                     }
                     // Mods that keep their mixins outside a "mixin/" package still declare injectors here.
-                    var latePrioritized = lowerOptionalInjectorPriorities(plain, entry.getName());
+                    var latePrioritized = net.neoforged.fabricbridge.patch.LowerOptionalInjectorPrioritiesPass.INSTANCE.apply(plain, entry.getName());
                     if (latePrioritized != null) {
                         patched.put(entry.getName(), latePrioritized);
                     }
@@ -4531,11 +4218,11 @@ public final class MixinJarPatcher {
                 // A redirect this mod declares optional must not take an injection point away from a
                 // required redirect another mod declares at the same call: Mixin skips the lower-priority
                 // one, and a skipped required injector aborts the launch.
-                var prioritized = lowerOptionalInjectorPriorities(source, entry.getName());
+                var prioritized = net.neoforged.fabricbridge.patch.LowerOptionalInjectorPrioritiesPass.INSTANCE.apply(source, entry.getName());
                 if (prioritized != null) {
                     source = prioritized;
                 }
-                var retargeted = retargetStaleReturnOrdinals(source, entry.getName(), resolver);
+                var retargeted = net.neoforged.fabricbridge.patch.RetargetStaleReturnOrdinalsPass.INSTANCE.apply(source, entry.getName(), resolver);
                 if (retargeted != null) {
                     source = retargeted;
                 }
