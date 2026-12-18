@@ -476,7 +476,8 @@ public final class FabricBridge {
         net.neoforged.fabricbridge.compbridlnk.SodiumCompat.pinBeforeIndigo(containers);
         for (var container : containers) {
             try {
-                var modId = container.getProvider().getMetadata().getId();                if (net.neoforged.fabricbridge.discovery.BridgeFabricModLocator.isProvidedByPlatformMod(modId)) {
+                var modId = container.getProvider().getMetadata().getId();
+                if (net.neoforged.fabricbridge.discovery.BridgeFabricModLocator.isProvidedByPlatformMod(modId)) {
                     // A Fabric build nested in another mod's jars array is discovered by fabric-loader itself,
                     // after the bridge's own scan, so that scan cannot skip it the way it skips top-level
                     // duplicates. Its classes are not the ones on the classpath (the platform build's are),
