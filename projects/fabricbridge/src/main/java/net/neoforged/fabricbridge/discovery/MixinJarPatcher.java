@@ -1370,91 +1370,10 @@ public final class MixinJarPatcher {
         return plan;
     }
 
-    /**
-     * Renames the planned accessor members and keeps Mixin able to find their member: the annotation's
-     * value is written out explicitly first, because without one Mixin derives the member name from the
-     * method name - which the rename is about to change.
-     */
-    private static boolean applyAccessorRenames(ClassNode mixin, java.util.Map<String, String> plan) {
-        var changed = false;
-        for (var method : mixin.methods) {
-            var newName = plan.get(method.name + method.desc);
-            if (newName == null) {
-                continue;
-            }
-            var accessor = findAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Accessor;");
-            var invoker = findAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Invoker;");
-            var annotation = accessor != null ? accessor : invoker;
-            if (annotation != null && !hasExplicitValue(annotation)) {
-                var derived = derivedMemberName(method.name, accessor != null);
-                if (derived != null) {
-                    annotation.values = new ArrayList<>(List.of("value", derived));
-                }
-            }
-            method.name = newName;
-            changed = true;
-        }
-        if (changed) {
-            LOGGER.info("[NeoFobric] Renamed colliding accessor member(s) {} in {}",
-                    plan.keySet(), mixin.name.replace('/', '.'));
-        }
-        return changed;
-    }
-
-    private static boolean hasExplicitValue(AnnotationNode annotation) {
-        if (annotation.values == null) {
-            return false;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if ("value".equals(annotation.values.get(i)) && annotation.values.get(i + 1) instanceof String text
-                    && !text.isEmpty()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * {@return the member an accessor/invoker without an explicit value refers to} Mirrors Mixin's own
-     * derivation: {@code getFoo}/{@code setFoo}/{@code isFoo} name the field {@code foo}, and
-     * {@code callFoo} names the method {@code foo}.
-     */
-    private static String derivedMemberName(String methodName, boolean accessor) {
-        if (!accessor) {
-            return methodName.startsWith("call") && methodName.length() > 4 ? methodName.substring(4) : methodName;
-        }
-        for (var prefix : new String[] { "get", "set", "is" }) {
-            if (methodName.length() > prefix.length() && methodName.startsWith(prefix)) {
-                return Character.toLowerCase(methodName.charAt(prefix.length())) + methodName.substring(prefix.length() + 1);
-            }
-        }
-        return methodName;
-    }
 
 
-    /**
-     * Renames the colliding accessor members of one mixin class.
-     *
-     * @return the rewritten class bytes, or {@code null} when this class has no planned rename
-     */
-    private static byte[] renameCollidingAccessors(byte[] classBytes, String entryName,
-            java.util.Map<String, java.util.Map<String, String>> renames) {
-        if (renames.isEmpty()) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var plan = renames.get(node.name);
-        if (plan == null || !applyAccessorRenames(node, plan)) {
-            return null;
-        }
-        return writeClass(node);
-    }
+
+
 
     /**
      * @param jarPath the mod jar to inspect
@@ -2005,7 +1924,7 @@ public final class MixinJarPatcher {
                 if (callSitesMoved != null) {
                     source = callSitesMoved;
                 }
-                var renamed = renameCollidingAccessors(source, entry.getName(), accessorRenames);
+                var renamed = net.neoforged.fabricbridge.patch.AccessorCollisionRenamePass.apply(source, entry.getName(), accessorRenames);
                 if (renamed != null) {
                     source = renamed;
                 }
