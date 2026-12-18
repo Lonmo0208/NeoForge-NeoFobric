@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -822,7 +824,7 @@ public final class FabricTransferHooks {
      * entrypoints - so it cannot run while mods are still initializing.
      */
     public static void probeInWorldOnce() {
-        if (probeDone || !Boolean.getBoolean("neofobric.transferProbe")) {
+        if (probeDone || !BridgeOptions.system().enabled(BridgeOptions.Option.TRANSFER_PROBE)) {
             return;
         }
         probeDone = true;
