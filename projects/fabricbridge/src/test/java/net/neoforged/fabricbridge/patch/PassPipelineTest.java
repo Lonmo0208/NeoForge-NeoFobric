@@ -96,6 +96,14 @@ class PassPipelineTest {
     }
 
     @Test
+    void returningTheSameArrayIsTheExplicitNoOpContract() {
+        var pass = ClassPass.of("same-array", (bytes, ctx) -> bytes);
+        var result = PassPipeline.of(pass).apply(new byte[] {1, 2}, context());
+        assertFalse(result.changed());
+        assertEquals(List.of(), result.applied());
+    }
+
+    @Test
     void stopsWhenAnEntryIsMovedOutOfThePipeline() {
         var pipeline = PassPipeline.of(ClassPass.of("move", (bytes, context) -> {
             context.moveEntry("moved.class");

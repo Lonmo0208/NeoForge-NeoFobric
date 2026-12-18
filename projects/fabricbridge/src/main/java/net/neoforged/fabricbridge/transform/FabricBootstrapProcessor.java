@@ -107,7 +107,6 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
                     + "Lnet/minecraft/network/protocol/PacketFlow;)Lnet/minecraft/network/codec/StreamCodec;";
 
     private static boolean mixinRegistrationDone;
-    /** Set once Mixin has really prepared the Fabric configs; see {@link #forceMixinPreparationIfPending}. */
 
     @Override
     public ProcessorName name() {
@@ -431,35 +430,6 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
             // of that interface are routed onto it by MixinJarPatcher#bridgeCreativeTabApi. Only the client
             // config is dropped: the common one carries the tab registration API Fabric mods actually use.
             "fabric-creative-tab-api-v1.client.mixins.json");
-
-    /**
-     * Makes Mixin select and prepare the just-registered configs, and retries until it takes.
-     *
-     * <p>Why: Mixin reads a config lazily - "Preparing {@code <config>} (N)" only happens when it next
-     * selects, and nothing selects before the platform's own mixin phase transitions. A class that is
-     * defined before its config was prepared <em>silently</em> keeps no mixins from that config: Mixin never
-     * revisits a loaded class and the miss is invisible in every log.
-     *
-     * <p>That is what cost us Create's {@code ComponentSerializationMixin}. The platform's first game class
-     * is {@code SharedConstants}, whose static initialiser pulls in the whole component codec chain;
-     * {@code ComponentSerialization} was therefore defined at 20.769 s while {@code create.mixins.json} was
-     * only prepared around 21.0 s (measured with {@code -verbose:class} plus Mixin's own log). Create's
-     * component type never came into existence, so its sequenced-assembly recipes failed to decode with
-     * {@code No matching codec found} and the world would not load - surfacing three layers away as
-     * "Failed to load level data or datapacks".
-     *
-     * <p>Neither a class load nor a phase change can trigger the select here (the platform has already mixed
-     * classes, so {@code MixinProcessor.checkSelect} stays quiet), and at {@code link()} time it is not
-     * possible either: Mixin rejects every config with "Service initialisation incomplete, launch plugin was
-     * not created" until the platform's mixin facade has run. So this is attempted from
-     * {@code processClass}, on the first game class the transformation pipeline hands over - which is after
-     * that facade, and before the class's own static initialiser drags in everything else.
-     *
-     * <p>The phase is moved to {@code DEFAULT} first (reflectively - {@code gotoPhase} is package-private,
-     * and the platform's own facade calls it the same way) so the current environment is the one every
-     * Fabric config is pinned to by {@link #pinMixinEnvironment}. Both the phase change and the select are
-     * the same operations the platform performs on its phase transitions, only earlier.
-     */
 
     /**
      * Finds the instruction that stores into the named instance field of the class under

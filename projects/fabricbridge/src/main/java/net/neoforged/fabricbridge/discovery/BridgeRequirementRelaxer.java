@@ -161,7 +161,7 @@ final class BridgeRequirementRelaxer {
                 continue;
             }
             var key = stripped.substring(0, eq).strip();
-            var value = BridgeFabricModLocator.tomlValue(stripped.substring(eq + 1).strip());
+            var value = BridgeTomlSupport.tomlValue(stripped.substring(eq + 1).strip());
             if ("modId".equals(key)) {
                 current.modId = value;
                 current.modIdLine = i;
