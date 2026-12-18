@@ -8,6 +8,7 @@ on:
       - 'settings.gradle'
       - 'gradle.properties'
       - '.github/workflows/bridge-unit-tests.yml'
+      - '.github/ci/**'
   workflow_dispatch:
 
 permissions:
@@ -53,7 +54,7 @@ jobs:
           # Maven Central occasionally answers 429 when the full matrix starts with cold caches;
           # retry a few times before treating the run as a real failure.
           for attempt in 1 2 3; do
-            if ./gradlew :fabricbridge:test --no-configuration-cache; then
+            if ./gradlew :fabricbridge:test --no-configuration-cache --init-script .github/ci/maven-mirror.init.gradle; then
               exit 0
             fi
             if [ "$attempt" = "3" ]; then
