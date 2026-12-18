@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.discovery;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -2180,9 +2182,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         var writtenShellIds = new java.util.HashSet<String>();
         // A shell is what makes FML answer ModList.getModContainerById with a container that has
         // an event bus; Architectury's NeoForge hooks need that lookup during the entrypoints.
-        var allFabricMods = "true".equalsIgnoreCase(System.getProperty("neofobric.shellAllFabricMods", "false"));
-        var shellLoader = System.getProperty("neofobric.shellLanguageLoader",
-                net.neoforged.fabricbridge.shell.BridgeShellLanguageLoader.NAME);
+        var allFabricMods = BridgeOptions.system().enabled(BridgeOptions.Option.SHELL_ALL_FABRIC_MODS);
+        var shellLoader = BridgeOptions.system().string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER, net.neoforged.fabricbridge.shell.BridgeShellLanguageLoader.NAME);
         for (var entry : fabricJars.entrySet()) {
             var jarPath = entry.getKey();
             var info = entry.getValue();

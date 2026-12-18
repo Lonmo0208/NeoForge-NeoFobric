@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.config.BridgeOptions;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -128,7 +130,7 @@ public final class MixinConflictFilter {
      * @return the config content with conflicting entries removed (or the original content)
      */
     public static byte[] filter(byte[] configContent, JarContents jar, String modId, boolean clientSide) {
-        if (Boolean.getBoolean("neofobric.noConflictFilter")) {
+        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_CONFLICT_FILTER)) {
             LOGGER.warn("[NeoFobric] Mixin conflict filtering disabled (neofobric.noConflictFilter)");
             return configContent;
         }
@@ -160,7 +162,7 @@ public final class MixinConflictFilter {
                     if (classBytes == null) {
                         continue;
                     }
-                    if (Boolean.getBoolean("neofobric.traceMixinClasses")
+                    if (BridgeOptions.system().enabled(BridgeOptions.Option.TRACE_MIXIN_CLASSES)
                             && mixinClass.contains("PacketListener")) {
                         LOGGER.info("[NeoFobric] Trace: config entry {} from {} kept (file present, {} bytes)",
                                 mixinClass, modId, classBytes.length);
@@ -175,7 +177,7 @@ public final class MixinConflictFilter {
                         continue;
                     }
                     // A/B diagnosis: skip individual mixin classes by name.
-                    var skipClass = System.getProperty("neofobric.skipMixinClasses");
+                    var skipClass = BridgeOptions.system().string(BridgeOptions.Option.SKIP_MIXIN_CLASSES);
                     if (skipClass != null && !skipClass.isBlank()) {
                         var skipAny = false;
                         for (var needle : skipClass.split(",")) {
@@ -195,8 +197,8 @@ public final class MixinConflictFilter {
                     // enough that a substring test also catches longer siblings, and silently
                     // dropping e.g. RegistryFriendlyByteBufMixin alongside FriendlyByteBufMixin
                     // costs working functionality.
-                    if (!Boolean.getBoolean("neofobric.registerAllMixinConfigs")
-                            && !Boolean.getBoolean("neofobric.noDefaultMixinSkips")
+                    if (!BridgeOptions.system().enabled(BridgeOptions.Option.REGISTER_ALL_MIXIN_CONFIGS)
+                            && !BridgeOptions.system().enabled(BridgeOptions.Option.NO_DEFAULT_MIXIN_SKIPS)
                             && DEFAULT_SKIPPED_MIXIN_CLASSES.stream().anyMatch(skipped -> isSameMixinClass(mixinClass, skipped))) {
                         LOGGER.warn("[NeoFobric] Skipping mixin class {} - it cannot bind its state on this loader", mixinClass);
                         removals.add(mixinClass);
