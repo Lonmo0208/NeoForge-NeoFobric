@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.Map;
 
 /** Detects Sodium builds that need the FRAPI emitter gate and writes flattened emitter-gated copies. */
 final class SodiumEmitterGate {

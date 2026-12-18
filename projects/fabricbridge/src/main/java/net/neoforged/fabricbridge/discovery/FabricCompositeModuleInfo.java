@@ -23,7 +23,7 @@ final class FabricCompositeModuleInfo implements JarModuleInfo {
      * JPMS cannot put a single class of the composite into the platform's package. This is
      * expected to stay empty - it only fills when a mod adds classes into platform packages.
      */
-    private final Set<String> strandedClasses = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    final Set<String> strandedClasses = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     FabricCompositeModuleInfo(Set<String> platformPackages) {
         this.platformPackages = platformPackages;
@@ -61,7 +61,9 @@ final class FabricCompositeModuleInfo implements JarModuleInfo {
         // which would also drop legitimate ServiceLoader entries like IrisPlatformHelpers and make
         // Iris's Mixin plugin NPE. Validate each provider class against the composite module and
         // drop only the stale entries.
-        var seenProviders = new HashSet<String>();
+        // ModuleDescriptor.Builder.provides rejects a second call for the same service, so collect
+        // every valid provider first and register each service once with its complete provider list.
+        var providersByService = new java.util.LinkedHashMap<String, java.util.LinkedHashSet<String>>();
         for (var serviceFile : serviceFiles) {
             var serviceName = serviceFile.substring("META-INF/services/".length());
             String text;
@@ -71,6 +73,8 @@ final class FabricCompositeModuleInfo implements JarModuleInfo {
                 LOGGER.debug("[NeoFobric] Could not read service file {}", serviceFile, e);
                 continue;
             }
+            var providers = providersByService.computeIfAbsent(serviceName,
+                    key -> new java.util.LinkedHashSet<>());
             for (var raw : text.split("\\R")) {
                 var line = raw;
                 var comment = line.indexOf('#');
@@ -85,14 +89,18 @@ final class FabricCompositeModuleInfo implements JarModuleInfo {
                     LOGGER.debug("[NeoFobric] Dropping stale service provider {} for {}", line, serviceName);
                     continue;
                 }
-                if (!seenProviders.add(serviceName + " " + line)) {
-                    continue;
-                }
-                try {
-                    builder.provides(serviceName, java.util.List.of(line));
-                } catch (RuntimeException e) {
-                    LOGGER.debug("[NeoFobric] Dropping invalid service entry {} -> {}", serviceName, line, e);
-                }
+                providers.add(line);
+            }
+        }
+        for (var service : providersByService.entrySet()) {
+            if (service.getValue().isEmpty()) {
+                continue;
+            }
+            try {
+                builder.provides(service.getKey(), java.util.List.copyOf(service.getValue()));
+            } catch (RuntimeException e) {
+                LOGGER.debug("[NeoFobric] Dropping invalid service entry {} -> {}", service.getKey(),
+                        service.getValue(), e);
             }
         }
         if (!strandedClasses.isEmpty()) {
