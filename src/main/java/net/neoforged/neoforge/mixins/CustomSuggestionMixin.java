@@ -7,13 +7,8 @@ package net.neoforged.neoforge.mixins;
 
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
-import com.mojang.brigadier.suggestion.Suggestions;
-import com.mojang.brigadier.suggestion.SuggestionsBuilder;
-import java.util.concurrent.CompletableFuture;
 import net.minecraft.commands.suggestions.CustomSuggestion;
 import net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion;
-import net.minecraft.commands.suggestions.SuggestionContext;
-import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
