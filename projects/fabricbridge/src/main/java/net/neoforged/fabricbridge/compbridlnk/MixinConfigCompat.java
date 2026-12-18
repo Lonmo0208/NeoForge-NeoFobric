@@ -2,8 +2,6 @@ package net.neoforged.fabricbridge.compbridlnk;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.function.Supplier;
 import net.neoforged.fabricbridge.config.BridgeOptions;
@@ -117,39 +115,6 @@ public final class MixinConfigCompat {
                         + " callback builds those caches once registration is complete");
                 changed = true;
             }
-        }
-
-        // TEMPORARY DIAGNOSTIC (not for release): -Dneofobric.debugDropNoxesiumMixins=entry,entry
-        // strips listed mixin entries from the noxesium and adventure mixin configs so the chunk-load
-        // stall can be bisected to a single mixin. Runs before the client/server sections are folded,
-        // so both sections are scanned. Entries match the config's short class name with or without
-        // its sub-package path.
-        var debugDropNoxesium = options.string(BridgeOptions.Option.DEBUG_DROP_NOXESIUM_MIXINS);
-        var isNoxesiumJar = jarFileName.startsWith("noxesium-");
-        var isAdventureJar = jarFileName.startsWith("adventure-platform-");
-        if ((isNoxesiumJar || isAdventureJar) && debugDropNoxesium != null && !debugDropNoxesium.isBlank()) {
-            var configText = text(current, loaded, entryReader);
-            current = configText.bytes;
-            loaded = true;
-            var drop = new HashSet<>(Arrays.asList(debugDropNoxesium.split(",")));
-            var sb = new StringBuilder();
-            var droppedCount = 0;
-            for (var configLine : configText.text.split("\n", -1)) {
-                var stripped = configLine.strip();
-                var shortName = stripped.replaceAll("\"", "").replaceFirst(",$", "");
-                var leaf = shortName.contains(".") ? shortName.substring(shortName.lastIndexOf('.') + 1) : shortName;
-                var leafInner = leaf.contains("$") ? leaf.substring(0, leaf.indexOf('$')) : leaf;
-                var matched = drop.contains(shortName) || drop.contains(leaf) || drop.contains(leafInner);
-                if (matched) {
-                    droppedCount++;
-                } else {
-                    sb.append(configLine).append('\n');
-                }
-            }
-            LOGGER.info("[NeoFobric][DIAG] {} {}: dropped {} mixin entr(y/ies)",
-                    jarFileName, entryName, droppedCount);
-            current = sb.toString().getBytes(StandardCharsets.UTF_8);
-            changed = true;
         }
 
         if (CreateCompat.handlesMixinConfig(entryName)) {

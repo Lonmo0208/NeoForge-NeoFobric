@@ -418,9 +418,6 @@ public final class FabricBridge {
             // Every Fabric storage the mod set registers exists by now, so the NeoForge capabilities can be
             // offered to Fabric's lookups from here on (see FabricTransferHooks).
             FabricTransferHooks.install();
-            // The moment the Fabric entrypoints are done is the moment to ask whether what they register into
-            // the game's own registries landed (-Dneofobric.registryProbe).
-            BridgeSelfCheck.registryProbe("fabric entrypoints done");
         }
     }
 
@@ -491,14 +488,6 @@ public final class FabricBridge {
         for (var container : containers) {
             try {
                 var modId = container.getProvider().getMetadata().getId();
-                // TEMPORARY DIAGNOSTIC (not for release): -Dneofobric.debugSkipEntrypoints=<id1,id2>
-                // skips those mods' entrypoints entirely, to separate entrypoint-driven behaviour from
-                // jar-presence-driven behaviour (the noxesium chunk stall bisection).
-                var debugSkip = BridgeOptions.system().string(BridgeOptions.Option.DEBUG_SKIP_ENTRYPOINTS);
-                if (debugSkip != null && java.util.Arrays.asList(debugSkip.split(",")).contains(modId)) {
-                    LOGGER.info("[NeoFobric][DIAG] Skipping the '{}' entrypoint of '{}' (debugSkipEntrypoints)", key, modId);
-                    continue;
-                }
                 if (net.neoforged.fabricbridge.discovery.BridgeFabricModLocator.isProvidedByPlatformMod(modId)) {
                     // A Fabric build nested in another mod's jars array is discovered by fabric-loader itself,
                     // after the bridge's own scan, so that scan cannot skip it the way it skips top-level

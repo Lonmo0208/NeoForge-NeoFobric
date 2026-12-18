@@ -82,17 +82,6 @@ class MixinConfigCompatTest {
     }
 
     @Test
-    void noxesiumDiagnosticDropsOnlyListedEntries() {
-        var config = "{\n  \"mixins\": [\n    \"foo.BarMixin\",\n    \"BazMixin\"\n  ]\n}\n";
-        var result = MixinConfigCompat.patch(
-                options(Map.of("neofobric.debugDropNoxesiumMixins", "BarMixin")),
-                "noxesium-1.jar", "noxesium.mixins.json",
-                () -> config.getBytes(StandardCharsets.UTF_8));
-        assertFalse(text(result).contains("BarMixin"));
-        assertTrue(text(result).contains("BazMixin"));
-    }
-
-    @Test
     void unrelatedEntriesAndJarsAreLeftAlone() {
         assertFalse(MixinConfigCompat.patch(options(Map.of()), "x.jar", "other.mixins.json",
                 () -> "{}".getBytes(StandardCharsets.UTF_8)).changed());
