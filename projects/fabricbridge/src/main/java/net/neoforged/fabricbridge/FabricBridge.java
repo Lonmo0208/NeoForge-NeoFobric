@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import static net.neoforged.fabricbridge.reflect.Reflect.findField;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import net.neoforged.api.distmarker.Dist;
@@ -349,16 +351,6 @@ public final class FabricBridge {
         }
     }
 
-    private static java.lang.reflect.Field findField(Class<?> type, String name) {
-        for (var current = type; current != null; current = current.getSuperclass()) {
-            try {
-                return current.getDeclaredField(name);
-            } catch (NoSuchFieldException ignored) {
-                // keep walking
-            }
-        }
-        return null;
-    }
 
     private static void registerEnumExtensionTargets() {
         var extensions = FabricLoaderImpl.INSTANCE.getClassTweaker().getAllEnumExtensions();
