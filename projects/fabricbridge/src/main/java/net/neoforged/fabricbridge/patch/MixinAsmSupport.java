@@ -547,4 +547,148 @@ public final class MixinAsmSupport {
         }
         return false;
     }
+
+    public static String rebuildMethodSignature(String signature, Type[] newArgs, int[] sigSource, Type[] oldArgs) {
+        var rest = signature;
+        var typeParams = "";
+        if (rest.startsWith("<")) {
+            var depth = 0;
+            var i = 0;
+            while (i < rest.length()) {
+                var c = rest.charAt(i);
+                if (c == '<') {
+                    depth++;
+                } else if (c == '>') {
+                    depth--;
+                    if (depth == 0) {
+                        i++;
+                        break;
+                    }
+                }
+                i++;
+            }
+            typeParams = rest.substring(0, i);
+            rest = rest.substring(i);
+        }
+        if (rest.isEmpty() || rest.charAt(0) != '(') {
+            return null;
+        }
+        var open = 0;
+        var close = rest.indexOf(')');
+        if (close < 0) {
+            return null;
+        }
+        var oldTokens = new ArrayList<String>();
+        var cursor = open + 1;
+        while (cursor < close) {
+            var end = signatureTokenEnd(rest, cursor);
+            if (end < 0 || end > close) {
+                return null;
+            }
+            oldTokens.add(rest.substring(cursor, end));
+            cursor = end;
+        }
+        if (oldTokens.size() != oldArgs.length) {
+            return null;
+        }
+        var rebuilt = new StringBuilder(typeParams).append('(');
+        for (var i = 0; i < newArgs.length; i++) {
+            var source = sigSource[i];
+            rebuilt.append(source >= 0 ? oldTokens.get(source) : newArgs[i].getDescriptor());
+        }
+        rebuilt.append(rest.substring(close));
+        return rebuilt.toString();
+    }
+
+    public static boolean declaresSugar(java.util.List<AnnotationNode>[] parameters) {
+        if (parameters == null) {
+            return false;
+        }
+        for (var annotations : parameters) {
+            if (annotations == null) {
+                continue;
+            }
+            for (var annotation : annotations) {
+                if (HOST_FRAME_SUGAR.contains(annotation.desc)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static void remapParameterAnnotations(MethodNode method, int[] source, int count) {
+        method.visibleParameterAnnotations =
+                remapParameterAnnotations(method.visibleParameterAnnotations, source, count);
+        method.invisibleParameterAnnotations =
+                remapParameterAnnotations(method.invisibleParameterAnnotations, source, count);
+        // The class file also records how many parameters its annotation tables cover
+        // (num_parameters). A table rewritten under the stale count is written back truncated,
+        // which drops trailing MixinExtras sugar annotations and makes MixinExtras reject the
+        // handler as "non-trailing sugared parameters".
+        if (method.visibleAnnotableParameterCount > 0 && method.visibleParameterAnnotations != null) {
+            method.visibleAnnotableParameterCount = method.visibleParameterAnnotations.length;
+        }
+        if (method.invisibleAnnotableParameterCount > 0 && method.invisibleParameterAnnotations != null) {
+            method.invisibleAnnotableParameterCount = method.invisibleParameterAnnotations.length;
+        }
+        if (method.parameters != null) {
+            var remapped = new java.util.ArrayList<org.objectweb.asm.tree.ParameterNode>(count);
+            for (var i = 0; i < count; i++) {
+                var old = i < source.length ? source[i] : -1;
+                remapped.add(old >= 0 && old < method.parameters.size()
+                        ? method.parameters.get(old)
+                        : new org.objectweb.asm.tree.ParameterNode(null, 0));
+            }
+            method.parameters = remapped;
+        }
+    }
+
+    public static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] remapParameterAnnotations(
+            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int[] source, int count) {
+        if (annotations == null) {
+            return null;
+        }
+        @SuppressWarnings("unchecked")
+        var remapped = (java.util.List<org.objectweb.asm.tree.AnnotationNode>[]) new java.util.List<?>[count];
+        for (var i = 0; i < count; i++) {
+            var old = i < source.length ? source[i] : -1;
+            if (old >= 0 && old < annotations.length) {
+                remapped[i] = annotations[old];
+            }
+        }
+        return remapped;
+    }
+
+    public static int signatureTokenEnd(String s, int start) {
+        var i = start;
+        while (i < s.length() && s.charAt(i) == '[') {
+            i++;
+        }
+        if (i >= s.length()) {
+            return -1;
+        }
+        var c = s.charAt(i);
+        if (c == 'T') {
+            var end = s.indexOf(';', i);
+            return end < 0 ? -1 : end + 1;
+        }
+        if (c == 'L') {
+            var depth = 0;
+            i++;
+            while (i < s.length()) {
+                var d = s.charAt(i);
+                if (d == '<') {
+                    depth++;
+                } else if (d == '>') {
+                    depth--;
+                } else if (d == ';' && depth == 0) {
+                    return i + 1;
+                }
+                i++;
+            }
+            return -1;
+        }
+        return i + 1; // primitive
+    }
 }
