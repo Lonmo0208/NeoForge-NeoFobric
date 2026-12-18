@@ -24,6 +24,11 @@ public final class Reflect {
         return Class.forName(name, true, loader);
     }
 
+    /** Loads and initialises {@code name} through the caller's class loader. */
+    public static Class<?> loadInitialized(String name) throws ClassNotFoundException {
+        return Class.forName(name);
+    }
+
     /** Loads a class, returning {@code null} when it (or one of its dependencies) is absent. */
     public static Class<?> loadOrNull(String name, ClassLoader loader) {
         try {

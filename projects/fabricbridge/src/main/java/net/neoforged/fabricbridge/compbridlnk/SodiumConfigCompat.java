@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.compbridlnk;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,8 +32,8 @@ public final class SodiumConfigCompat {
     public static void wrapConfigModInfoFunction() {
         try {
             var loader = Thread.currentThread().getContextClassLoader();
-            var manager = Class.forName(CONFIG_MANAGER, false, loader);
-            var metadataClass = Class.forName(MOD_METADATA, false, loader);
+            var manager = Reflect.load(CONFIG_MANAGER, loader);
+            var metadataClass = Reflect.load(MOD_METADATA, loader);
             var metadataCtor = metadataClass.getDeclaredConstructor(String.class, String.class);
             metadataCtor.setAccessible(true);
             var field = manager.getDeclaredField("modInfoFunction");

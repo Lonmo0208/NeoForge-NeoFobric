@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import java.io.IOException;
@@ -531,7 +533,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 continue;
             }
             try {
-                Class.forName(name, false, loader);
+                Reflect.load(name, loader);
                 return true;
             } catch (Throwable notYet) {
                 // Try the next one.

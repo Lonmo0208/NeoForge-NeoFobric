@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge.compbridlnk;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import java.util.function.Supplier;
 
 import net.fabricmc.loader.api.FabricLoader;
@@ -62,7 +64,7 @@ public final class SodiumConfigApiLink {
         var fabricBuild = false;
         for (var loader : loaders) {
             try {
-                Class.forName(FABRIC_BUILD_MARKER, false, loader);
+                Reflect.load(FABRIC_BUILD_MARKER, loader);
                 fabricBuild = true;
                 break;
             } catch (Throwable absent) {
@@ -74,8 +76,8 @@ public final class SodiumConfigApiLink {
         Class<?> entryPoint = null;
         for (var loader : loaders) {
             try {
-                manager = Class.forName(CONFIG_MANAGER, false, loader);
-                entryPoint = Class.forName(CONFIG_ENTRY_POINT, false, loader);
+                manager = Reflect.load(CONFIG_MANAGER, loader);
+                entryPoint = Reflect.load(CONFIG_ENTRY_POINT, loader);
                 break;
             } catch (Throwable absent) {
                 manager = null;
@@ -178,7 +180,7 @@ public final class SodiumConfigApiLink {
                 Supplier<Object> supplier = () -> {
                     for (var loader : loaders) {
                         try {
-                            return Class.forName(pageClass, false, loader).getDeclaredConstructor().newInstance();
+                            return Reflect.load(pageClass, loader).getDeclaredConstructor().newInstance();
                         } catch (Throwable absent) {
                             // Try the next loader.
                         }
@@ -241,8 +243,7 @@ public final class SodiumConfigApiLink {
     /** Installs a mod-info lookup that answers for FML mods and for Fabric mods alike. */
     private static void installModInfoFallback(Class<?> manager) {
         try {
-            var metadataClass = Class.forName("net.caffeinemc.mods.sodium.client.config.ConfigManager$ModMetadata",
-                    false, manager.getClassLoader());
+            var metadataClass = Reflect.load("net.caffeinemc.mods.sodium.client.config.ConfigManager$ModMetadata", manager.getClassLoader());
             var metadataCtor = metadataClass.getDeclaredConstructor(String.class, String.class);
             metadataCtor.setAccessible(true);
             var setFunction = manager.getMethod("setModInfoFunction", java.util.function.Function.class);
