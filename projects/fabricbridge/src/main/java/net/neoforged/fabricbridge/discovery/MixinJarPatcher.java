@@ -425,71 +425,6 @@ public final class MixinJarPatcher {
      * @return the class bytes with the channel literal replaced, or the original when it is not one of
      *         the affected classes
      */
-    /**
-     * Points Fabric API's overlay-condition handler at {@link net.neoforged.fabricbridge.PackOverlayGuard}.
-     *
-     * <p>Two rewrites, both in {@code fabric-resource-conditions-api-v1}'s Pack mixin. The section lookup is
-     * guarded: the handler reads a {@code fabric:overlays} section out of every pack it meets, and a pack
-     * belonging to a NeoForge-build jar of a dual-loader mod names NeoForge-side condition types its parser
-     * does not know - the whole pack read then fails, the pack comes back null, and a mod that trusts it
-     * (Tectonic hands it straight into the pack repository) takes world creation and re-creation down with
-     * an NPE. The guard answers "no section" for packs owned by FML mods, whose {@code fabric:} metadata
-     * belongs to their Fabric twin, and defers everything else to the pack.
-     *
-     * <p>The handler's closing {@code List.copyOf} is redirected too: it would hand the {@code overlaySet}
-     * local back as an immutable list, but NeoForge's own patch to {@code readPackMetadata} appends the
-     * {@code neoforge:overlays} entries to that local with {@code addAll} - which dies on an immutable list
-     * with an {@code UnsupportedOperationException} for every dual-loader pack that has NeoForge-format
-     * overlays. The guard returns an ordinary mutable copy instead.
-     *
-     * @return the rewritten bytes, or null when this class does not carry the handler
-     */
-    private static byte[] guardForeignPackOverlayConditions(byte[] classBytes, String entryName) {
-        if (!"net/fabricmc/fabric/mixin/resource/conditions/PackMixin.class".equals(entryName)) {
-            return null;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            var changed = false;
-            for (var method : node.methods) {
-                if (!"applyOverlayConditions".equals(method.name)) {
-                    continue;
-                }
-                for (var insn : method.instructions) {
-                    if (!(insn instanceof MethodInsnNode call)) {
-                        continue;
-                    }
-                    if ("getMetadataSection".equals(call.name)
-                            && "(Lnet/minecraft/server/packs/metadata/MetadataSectionType;)Ljava/lang/Object;".equals(call.desc)) {
-                        call.setOpcode(Opcodes.INVOKESTATIC);
-                        call.owner = "net/neoforged/fabricbridge/PackOverlayGuard";
-                        call.name = "getOverlaySection";
-                        call.desc = "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;";
-                        call.itf = false;
-                        changed = true;
-                    } else if ("java/util/List".equals(call.owner) && "copyOf".equals(call.name)
-                            && "(Ljava/util/Collection;)Ljava/util/List;".equals(call.desc)) {
-                        call.setOpcode(Opcodes.INVOKESTATIC);
-                        call.owner = "net/neoforged/fabricbridge/PackOverlayGuard";
-                        call.name = "copyOfOverlays";
-                        call.itf = false;
-                        changed = true;
-                    }
-                }
-            }
-            if (!changed) {
-                return null;
-            }
-            var writer = new ClassWriter(0);
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Guarded foreign-build packs' Fabric overlay conditions in {}", entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not guard the Fabric overlay conditions in {}", entryName, t);
-            return null;
-        }
-    }
 
     private static final String MOVED_ENTITY_TYPE_OWNER = "net/minecraft/world/entity/EntityType";
     private static final String ENTITY_TYPES_OWNER = "net/minecraft/world/entity/EntityTypes";
@@ -573,143 +508,11 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    /** The vanilla shape of the dynamic-registry element parse Fabric's condition hook anchors on. */
-    private static final String DECODER_PARSE_ANCHOR =            "Lcom/mojang/serialization/Decoder;parse(Lcom/mojang/serialization/DynamicOps;Ljava/lang/Object;)Lcom/mojang/serialization/DataResult;";
-    /** The shape the same call compiles to once the platform's conditional wrapper owns the receiver. */
-    private static final String CODEC_PARSE_ANCHOR =
-            "Lcom/mojang/serialization/Codec;parse(Lcom/mojang/serialization/DynamicOps;Ljava/lang/Object;)Lcom/mojang/serialization/DataResult;";
 
-    /**
-     * Points Fabric API's registry-load condition hook at the receiver the platform compiles the parse call on.
-     *
-     * <p>{@code fabric-resource-conditions-api-v1} cancels the element parse of a dynamic registry entry whose
-     * conditions exclude it, anchored on the vanilla shape of that call - {@code Decoder#parse}. NeoForge wraps
-     * the call in a conditional codec before parsing, and Java then compiles the invocation against
-     * {@code Codec} - the vanilla-shaped anchor finds nothing, the hook stays silently unbound, and every
-     * condition in a dynamic registry is ignored. The platform keeps the upstream shape on purpose (NeoForge
-     * mods compiled against it anchor on {@code Codec}; moving the platform to satisfy Fabric instead broke
-     * lithostitched with a fatal injection failure), so the anchor is the side that moves.
-     *
-     * @return the rewritten bytes, or null when this class does not carry the anchor
-     */
-    private static byte[] retargetRegistryParseReceiver(byte[] classBytes, String entryName) {
-        if (!"net/fabricmc/fabric/mixin/resource/conditions/RegistryLoadTaskPendingRegistrationMixin.class".equals(entryName)) {
-            return null;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            var changed = false;
-            for (var method : node.methods) {
-                changed |= rewriteAnchorValues(method.visibleAnnotations);
-                changed |= rewriteAnchorValues(method.invisibleAnnotations);
-            }
-            if (!changed) {
-                return null;
-            }
-            var writer = new ClassWriter(0);
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Pointed the registry-load parse anchor at the Codec receiver in {}", entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not point the registry-load parse anchor in {}", entryName, t);
-            return null;
-        }
-    }
 
-    /** {@return whether a Decoder-shaped parse anchor was found and swapped for the Codec-shaped one} */
-    @SuppressWarnings("unchecked")
-    private static boolean rewriteAnchorValues(java.util.List<org.objectweb.asm.tree.AnnotationNode> annotations) {
-        if (annotations == null) {
-            return false;
-        }
-        var changed = false;
-        for (var annotation : annotations) {
-            changed |= rewriteAnchorElements(annotation.values);
-        }
-        return changed;
-    }
 
-    /** Walks annotation values (strings, nested annotations, arrays) and swaps the parse anchor wherever it sits. */
-    @SuppressWarnings("unchecked")
-    private static boolean rewriteAnchorElements(java.util.List<Object> values) {
-        if (values == null) {
-            return false;
-        }
-        var changed = false;
-        for (var i = 0; i < values.size(); i++) {
-            var value = values.get(i);
-            if (DECODER_PARSE_ANCHOR.equals(value)) {
-                values.set(i, CODEC_PARSE_ANCHOR);
-                changed = true;
-            } else if (value instanceof org.objectweb.asm.tree.AnnotationNode nested) {
-                changed |= rewriteAnchorElements(nested.values);
-            } else if (value instanceof java.util.List<?> nestedList) {
-                changed |= rewriteAnchorElements((java.util.List<Object>) nestedList);
-            }
-        }
-        return changed;
-    }
 
-    private static final String FABRIC_REGISTRY_SYNC_MANAGER =
-            "net/fabricmc/fabric/impl/registry/sync/RegistrySyncManager";
 
-    /**
-     * Keeps a client Fabric API's registry sync cannot talk to, instead of letting it disconnect.
-     *
-     * <p>{@code RegistrySyncManager.configureClient} asks
-     * {@code ServerConfigurationNetworking.canSend(listener, RegistrySyncPayload.ID)} and, when the answer
-     * is false, disconnects with "This server requires Fabric API installed on your client!". That test
-     * fits a Fabric server, where a peer without the payload type cannot decode the registry dump - but a
-     * NeoForge client syncs the registries its mods add through NeoForge's own channel, and the Fabric
-     * payload type is only registered for a Fabric peer. The disconnect is therefore a false alarm; the
-     * platform hook keeps the connection, records the related namespaces and warns the player in chat
-     * after the join.
-     *
-     * <p>Only the {@code disconnect(Component)} call is rewritten. The method still returns immediately
-     * after it, so no {@code SyncConfigurationTask} is queued and NeoForge's own configuration handling
-     * continues.
-     */
-    private static byte[] keepClientsRejectedByRegistrySync(byte[] classBytes, String entryName) {
-        if (!FABRIC_REGISTRY_SYNC_MANAGER.equals(entryName.replace(".class", ""))) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (!(insn instanceof MethodInsnNode call)
-                        || !"net/minecraft/server/network/ServerConfigurationPacketListenerImpl".equals(call.owner)
-                        || !"disconnect".equals(call.name)
-                        || !"(Lnet/minecraft/network/chat/Component;)V".equals(call.desc)) {
-                    continue;
-                }
-                // The receiver (the listener) and the reason are both on the stack already, which is
-                // exactly the shape the hook takes, so only the call target changes.
-                call.setOpcode(Opcodes.INVOKESTATIC);
-                call.owner = "net/neoforged/neoforge/network/registration/FabricRegistrySyncHooks";
-                call.name = "keepInsteadOfDisconnecting";
-                call.desc = "(Lnet/minecraft/server/network/ServerConfigurationPacketListenerImpl;"
-                        + "Lnet/minecraft/network/chat/Component;)V";
-                call.itf = false;
-                changed = true;
-            }
-        }
-        if (!changed) {
-            return null;
-        }
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        LOGGER.info("[NeoFobric] Fabric API's registry-sync screen now keeps the client and warns the"
-                + " player in chat instead of disconnecting");
-        return writer.toByteArray();
-    }
 
     /**
      * Temporary diagnostic for the connected-textures pipeline, off unless asked for with
@@ -2016,115 +1819,8 @@ public final class MixinJarPatcher {
 
     /** Fabric API's tooltip-order scraper: it reads {@code ItemStack} bytecode to learn the vanilla order. */
 
-    /** Fabric API's client-side tag loader: it reads tag files straight out of the mods' jars. */
-    private static final String FABRIC_CLIENT_TAG_LOADER = "net/fabricmc/fabric/impl/tag/client/ClientTagsLoader";
 
-    /**
-     * Hands Fabric API's client-side tag loader a parse that understands its own spelling of the removal list.
-     *
-     * <p>{@code ClientTagsLoader} parses the tag files it finds with {@code TagFile.CODEC}, and Fabric's
-     * tag-removal extension writes that list as a {@code fabric:remove} field - so this one call site is pointed
-     * at {@code TagFileHooks}, which folds the Fabric key into the vanilla one before parsing. The codec itself
-     * cannot carry the second spelling: Fabric wraps it (to keep the removal list it reads) and the client's
-     * registry sync runs through the wrapped codec, where a changed shape leaves the client without the tags it
-     * needs to parse the registries it receives.
-     *
-     * <p>The receiver is already on the stack when the call is made, so the static call keeps its shape by
-     * taking the codec as its first argument.
-     *
-     * @return the class bytes with the call redirected, or the original when it does not contain it
-     */
-    private static byte[] redirectFabricTagFileParse(byte[] classBytes, String entryName) {
-        if (!FABRIC_CLIENT_TAG_LOADER.equals(entryName.replace(".class", ""))) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
 
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
-                        && call.getOpcode() == Opcodes.INVOKEINTERFACE
-                        && "com/mojang/serialization/Codec".equals(call.owner)
-                        && "parse".equals(call.name)
-                        && "(Lcom/mojang/serialization/Dynamic;)Lcom/mojang/serialization/DataResult;".equals(call.desc)) {
-                    call.setOpcode(Opcodes.INVOKESTATIC);
-                    call.owner = "net/neoforged/neoforge/common/TagFileHooks";
-                    call.name = "parseTagFile";
-                    call.desc = "(Lcom/mojang/serialization/Codec;Lcom/mojang/serialization/Dynamic;)Lcom/mojang/serialization/DataResult;";
-                    call.itf = false;
-                    changed = true;
-                }
-            }
-        }
-
-        if (!changed) {
-            LOGGER.info("[NeoFobric] Fabric's client tag loader no longer parses through Codec#parse; the"
-                    + " fabric:remove redirect needs checking against it");
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed Fabric API's client tag loader at TagFileHooks for its tag file parse");
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
-
-    /**
-     * Points Fabric API's blockstate model type registration at the platform's dispatch.
-     *
-     * <p>A Fabric mod registers its blockstate model types with
-     * {@code CustomUnbakedBlockStateModel.register}, and Fabric's blockstates refer to them with a
-     * {@code "fabric:type"} key. NeoForge dispatches on {@code "type"} and knows only its own registry
-     * (see {@code BlockStateModelHooks.makeSingleModelCodec}), and the codec replacement Fabric ships for
-     * this - {@code BlockStateModelUnbakedMixin} - is deliberately dropped: it bypasses NeoForge's model
-     * dispatch, and without it every vanilla model fails to decode. The result was that a Fabric mod's
-     * custom-model blocks degraded to the missing model (Twilight Forest's aurora block and its giant logs
-     * and leaves among them).
-     *
-     * <p>{@code BlockStateModelHooks.registerFabricModelType} takes the same arguments, keeps Fabric's own
-     * registry in the loop, and feeds the platform's dispatch, which also learns to read the
-     * {@code "fabric:type"} key for those ids.
-     *
-     * @return the class bytes with the call redirected, or the original when it does not contain it
-     */
-    private static byte[] redirectFabricBlockStateModelTypes(byte[] classBytes) {
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
-                        && "net/fabricmc/fabric/api/client/model/loading/v1/CustomUnbakedBlockStateModel".equals(call.owner)
-                        && "register".equals(call.name)
-                        && "(Lnet/minecraft/resources/Identifier;Lcom/mojang/serialization/MapCodec;)V".equals(call.desc)) {
-                    call.owner = "net/neoforged/neoforge/client/model/block/BlockStateModelHooks";
-                    call.name = "registerFabricModelType";
-                    call.itf = false;
-                    changed = true;
-                }
-            }
-        }
-
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed Fabric's blockstate model type registration at BlockStateModelHooks");
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
     /**
      * Points Fabric API's tooltip injections at the method NeoForge split them out of.
@@ -5100,7 +4796,7 @@ public final class MixinJarPatcher {
                     versionMoved = orderScanRetargeted;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var tagParseRedirected = redirectFabricTagFileParse(versionMoved, entry.getName());
+                var tagParseRedirected = net.neoforged.fabricbridge.patch.RedirectFabricTagFileParsePass.INSTANCE.apply(versionMoved, entry.getName());
                 if (tagParseRedirected != null) {
                     versionMoved = tagParseRedirected;
                     patched.put(entry.getName(), versionMoved);
@@ -5115,22 +4811,22 @@ public final class MixinJarPatcher {
                     versionMoved = resourceLookupRedirected;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var overlayConditionsGuarded = guardForeignPackOverlayConditions(versionMoved, entry.getName());
+                var overlayConditionsGuarded = net.neoforged.fabricbridge.patch.GuardForeignPackOverlayConditionsPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (overlayConditionsGuarded != null) {
                     versionMoved = overlayConditionsGuarded;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var registryParseAnchorRetargeted = retargetRegistryParseReceiver(versionMoved, entry.getName());
+                var registryParseAnchorRetargeted = net.neoforged.fabricbridge.patch.RetargetRegistryParseReceiverPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (registryParseAnchorRetargeted != null) {
                     versionMoved = registryParseAnchorRetargeted;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var registrySyncKept = keepClientsRejectedByRegistrySync(versionMoved, entry.getName());
+                var registrySyncKept = net.neoforged.fabricbridge.patch.KeepClientsRejectedByRegistrySyncPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (registrySyncKept != null) {
                     versionMoved = registrySyncKept;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var blockStateModelTypesRedirected = redirectFabricBlockStateModelTypes(versionMoved);
+                var blockStateModelTypesRedirected = net.neoforged.fabricbridge.patch.RedirectFabricBlockStateModelTypesPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (blockStateModelTypesRedirected != null) {
                     versionMoved = blockStateModelTypesRedirected;
                     patched.put(entry.getName(), versionMoved);
