@@ -28,4 +28,22 @@ class TargetResolverSessionCacheTest {
             Files.deleteIfExists(dir);
         }
     }
+
+    @Test
+    void memoCachesValuesForTheResolversLifetime() throws IOException {
+        try (var resolver = new MixinJarPatcher.TargetResolver(List.of(), List.of())) {
+            var loads = new int[1];
+            var first = resolver.memo("test", () -> {
+                loads[0]++;
+                return "first";
+            });
+            var second = resolver.memo("test", () -> {
+                loads[0]++;
+                return "second";
+            });
+            assertEquals("first", first);
+            assertEquals("first", second);
+            assertEquals(1, loads[0]);
+        }
+    }
 }
