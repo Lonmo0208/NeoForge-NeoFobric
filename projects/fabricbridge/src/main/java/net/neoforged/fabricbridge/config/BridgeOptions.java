@@ -11,18 +11,15 @@ import java.util.function.Function;
  *
  * <p>Bridge code must read switches through this class instead of calling
  * {@code Boolean.getBoolean("neofobric....")} or {@code System.getProperty(...)} directly. Keeping the
- * keys, defaults, value kinds, and diagnostic lifetimes in one place makes it possible to list what
- * is active at startup, to test option handling without global state, and to enforce removal of
- * temporary bisection switches before a release. The backward-compatible property names are kept.
+ * keys, defaults, value kinds, and scopes in one place makes it possible to list what is active at
+ * startup and to test option handling without global state. The backward-compatible property names are kept.
  */
 public final class BridgeOptions {
     public enum Scope {
         /** Stable behavior switches that are supported in released builds. */
         PRODUCTION,
         /** Development and diagnostic switches; safe to leave in a build but not for normal users. */
-        DIAGNOSTIC,
-        /** Temporary bisection/test switches that must be removed after the issue is closed. */
-        TEMPORARY_DIAGNOSTIC
+        DIAGNOSTIC
     }
 
     public enum Type {
@@ -40,26 +37,14 @@ public final class BridgeOptions {
                 "Run the bridge self-check (only the literal value false disables it)."),
         SELF_CHECK_SERVER_TICKS("neofobric.selfCheckServerTicks", Type.INTEGER, "400", Scope.DIAGNOSTIC,
                 "Server ticks observed by the bridge self-check."),
-        REGISTRY_PROBE("neofobric.registryProbe", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Print registry lookup probes for diagnosing late registration failures."),
-        COMPONENT_PROBE("neofobric.componentProbe", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Print component codec probes for diagnosing custom component types."),
         NO_SCHEMATIC_PROBE("neofobric.noSchematicProbe", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Disable the Create schematic-table upload progress probe."),
-        CREATE_PROBE("neofobric.createProbe", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Print Create registry state after registry freeze."),
-        SCHEMATIC_TEST("neofobric.schematicTest", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Run the headless schematic upload driver."),
-        TRANSFER_PROBE("neofobric.transferProbe", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Run the transfer bridge self-test probe."),
         TRACE_TAGS("neofobric.traceTags", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Trace Fabric tag loading."),
         NO_CLIENT_ENTRYPOINTS("neofobric.noClientEntrypoints", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Skip Fabric client entrypoints."),
         NO_PREPARE_MOD_INIT("neofobric.noPrepareModInit", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Skip the mod-initializer preparation hook."),
-        DEBUG_TAGS("neofobric.debugTags", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Log detailed Fabric tag diagnostics."),
         NO_COMPONENT_REPLAY("neofobric.noComponentReplay", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Skip replaying Fabric component registrations into the platform registry."),
         INDIGO_YIELDS_TO_SODIUM("neofobric.indigoYieldsToSodium", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
@@ -78,10 +63,6 @@ public final class BridgeOptions {
                 "Generate platform shell jars for every bridged Fabric mod."),
         SHELL_LANGUAGE_LOADER("neofobric.shellLanguageLoader", Type.STRING, null, Scope.DIAGNOSTIC,
                 "Override the language loader written into generated shell jars."),
-        DEBUG_CONTINUITY("neofobric.debugContinuity", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Log Continuity CTM patching decisions."),
-        CTOR_RETARGET("neofobric.ctorRetarget", Type.STRING, null, Scope.TEMPORARY_DIAGNOSTIC,
-                "Comma-separated class fragments for experimental constructor-selector retargeting."),
         NO_HANDLER_EXTENSION("neofobric.noHandlerExtension", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Skip extending injector handler parameters."),
         NO_HANDLER_FIX("neofobric.noHandlerFix", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
@@ -102,8 +83,6 @@ public final class BridgeOptions {
                 "Keep the Owo compound tag mixin."),
         KEEP_REGISTRY_SYNC_BLOCKS_MIXIN("neofobric.keepRegistrySyncBlocksMixin", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Keep the registry sync blocks mixin."),
-        DEBUG_DROP_NOXESIUM_MIXINS("neofobric.debugDropNoxesiumMixins", Type.STRING, null, Scope.TEMPORARY_DIAGNOSTIC,
-                "Comma-separated Noxesium mixin class fragments to drop."),
         KEEP_OWO_FREEZE_HOOKS("neofobric.keepOwoFreezeHooks", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Keep Owo registry freeze hooks."),
         KEEP_CREATE_WORLD_OPEN_FLOWS_MIXIN("neofobric.keepCreateWorldOpenFlowsMixin", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
@@ -120,8 +99,6 @@ public final class BridgeOptions {
                 "Use SAFE mixin initializer injection mode."),
         NO_CLASS_PATCH("neofobric.noClassPatch", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Disable class patching in the bootstrap processor."),
-        LAYER_PROBE("neofobric.layerProbe", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Log class-layer probes."),
         CODEC_REDIRECT("neofobric.codecRedirect", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Enable the Fabric codec redirect."),
         NO_FREEZE_HOOK("neofobric.noFreezeHook", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
@@ -146,12 +123,8 @@ public final class BridgeOptions {
                 "Suppress Fabric channel packets."),
         NO_BYTECODE_FALLBACK("neofobric.noBytecodeFallback", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
                 "Disable the mixin bytecode fallback."),
-        DEBUG_FLUID_TYPES("neofobric.debugFluidTypes", Type.BOOLEAN, "false", Scope.TEMPORARY_DIAGNOSTIC,
-                "Log Fabric fluid type diagnostics."),
         KEEP_RENDERING_MIXINS("neofobric.keepRenderingMixins", Type.BOOLEAN, "false", Scope.DIAGNOSTIC,
-                "Keep rendering-related mixin configs that are skipped by default."),
-        DEBUG_SKIP_ENTRYPOINTS("neofobric.debugSkipEntrypoints", Type.STRING, null, Scope.TEMPORARY_DIAGNOSTIC,
-                "Comma-separated Fabric mod ids whose entrypoints are skipped.");
+                "Keep rendering-related mixin configs that are skipped by default.");
 
         private final String key;
         private final Type type;
@@ -272,9 +245,7 @@ public final class BridgeOptions {
                 builder.append("; ");
             }
             builder.append(option.key()).append('=').append(lookup.apply(option.key()));
-            if (option.scope() == Scope.TEMPORARY_DIAGNOSTIC) {
-                builder.append(" [TEMPORARY]");
-            } else if (option.scope() == Scope.DIAGNOSTIC) {
+            if (option.scope() == Scope.DIAGNOSTIC) {
                 builder.append(" [DIAG]");
             }
         }

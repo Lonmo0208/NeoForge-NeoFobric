@@ -59,47 +59,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
 
     private static final int MAX_NESTING_DEPTH = 10;
 
-    /**
-     * Marker file identifying a classpath entry that exposes the Minecraft classes.
-     */
-    private static final String GAME_CONTENT_MARKER = "net/minecraft/server/MinecraftServer.class";
-
-    /** A plain mod id, as both loaders spell them. */
-    private static final java.util.regex.Pattern MOD_ID = java.util.regex.Pattern.compile("[a-z0-9_.-]+");
-
-    /**
-     * {@return the mod id when it is usable as a cache directory name, otherwise null}
-     *
-     * <p>Mod ids arrive from a jar's own {@code fabric.mod.json}, so they are attacker-controlled
-     * input: an id like {@code ../../Downloads} would walk out of the cache directory the moment it
-     * is resolved into a path.
-     */
-    private static String safeCacheId(String modId) {
-        return modId != null && MOD_ID.matcher(modId).matches() ? modId : null;
-    }
-
-    /**
-     * {@return the plain file name of a nested jar entry, or null when it is not one}
-     *
-     * <p>The same trust question as {@link #safeCacheId}: an entry name is split on both separators
-     * (a zip may use either), must come back a plain name, and must not carry {@code ..} or the
-     * drive/stream separator {@code :} into a write.
-     */
-    private static String safeNestedFileName(String nestedJar) {
-        var name = nestedJar == null ? "" : nestedJar;
-        var slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
-        if (slash >= 0) {
-            name = name.substring(slash + 1);
-        }
-        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf(':') >= 0
-                || name.indexOf('\\') >= 0 || name.indexOf('/') >= 0) {
-            return null;
-        }
-        return name;
-    }
-
     /** The mod ids the NeoForge mods in the mods folder provide, for the current discovery pass. */
-    private static volatile java.util.Set<String> fmlProvidedModIds = java.util.Set.of();
+    static volatile java.util.Set<String> fmlProvidedModIds = java.util.Set.of();
 
     private static volatile java.util.Set<Path> hiddenDuplicateJars = java.util.Set.of();
 
@@ -273,7 +234,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * relaxation writes a copy without them) can have exactly those contributions withdrawn again - while
      * packages its own top-level classes still provide stay.
      */
-    private static final java.util.Map<java.nio.file.Path, java.util.Set<String>> fmlPackagesByJar =
+    private static final Map<Path, java.util.Set<String>> fmlPackagesByJar =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
@@ -291,7 +252,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * Fabric jar is claimed as well, and the two module layers fail to resolve because both export
      * {@code me.shedaniel.*} (ResolutionException: Module cloth_config contains package ...).
      */
-    private static String normalizeModId(String id) {
+    static String normalizeModId(String id) {
         return id.toLowerCase(java.util.Locale.ROOT).replace('-', '_');
     }
 
@@ -347,15 +308,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             LOGGER.debug("[NeoFobric] Could not read the JarJar metadata of {}", jarPath, e);
         }
     }
-
-    /**
-     * Marker for entries that only carry the client half of the Minecraft classes. In dev the main
-     * and client sourcesets are compiled into separate folders, and only the common one contains
-     * {@link #GAME_CONTENT_MARKER} - but client-only classes (for example BakedQuad) are exactly the
-     * ones the jar patcher has to resolve to realign client mixins, so a client-only entry counts as
-     * game content too.
-     */
-    private static final String CLIENT_GAME_CONTENT_MARKER = "net/minecraft/client/Minecraft.class";
 
     /**
      * Metadata files that mark a jar as a NeoForge mod. Such a jar is never claimed by the bridge, so a
@@ -454,7 +406,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // a mixed pack the Sodium that loads is the Fabric build - FML alone would refuse the whole launch
         // ("Mod iris requires sodium ... which is missing"). Those requirements are relaxed in a rewritten
         // copy of the mod file, which claims the original and takes its place in the pipeline.
-        relaxFabricSatisfiableRequirements(context, pipeline, modsDir, fabricJars);
+        BridgeRequirementRelaxer.relaxFabricSatisfiableRequirements(context, pipeline, modsDir, fabricJars);
 
         // NeoFobric: Architectury's NeoForge build resolves a mod's event bus through FML's mod list
         // (`EventBusesHooks.getModEventBus(modId)` -> `ModList.get().getModContainerById(id)`), and a
@@ -544,7 +496,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // priority over the parent classloader, so once the jar is part of it, its classes are
         // transformed like any other game content.
         for (var marker : EXTRA_LIBRARY_MARKERS) {
-            var libraryJar = locateSystemJarContaining(marker);
+            var libraryJar = BridgeGameContent.locateSystemJarContaining(marker);
             if (libraryJar != null) {
                 try {
                     contentsList.add(JarContents.ofPath(libraryJar));
@@ -566,7 +518,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // patched Minecraft jars in production) - without it no mixin target resolves and nothing
         // gets realigned. The view only ever covers game content, and it is closed before the jars
         // are written so no handle is held on them.
-        var gameContent = classpathGameContent();
+        var gameContent = BridgeGameContent.classpathGameContent();
         // Original jar path -> realigned copy. Only jars that actually needed a rewrite appear here.
         // Written from every patching thread at once.
         var realignedJars = new java.util.concurrent.ConcurrentHashMap<Path, Path>();
@@ -622,7 +574,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // copies it finds in the parent jar, so a nested mod whose classes were rewritten would
                 // otherwise be loaded in its original shape (that is how the platform-namespace shading
                 // failed to reach the classpath).
-                injectPatchedNestedJars(fabricJars, realignedJars);
+                BridgeNestedJarStore.injectPatchedNestedJars(fabricJars, realignedJars);
             }
             if (realigned > 0) {
                 LOGGER.info("[NeoFobric] Realigned Mixin handlers in {} Fabric jar(s)", realigned);
@@ -728,13 +680,13 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * is the whole point of the redirect.
      */
     private static void redirectFabricModsFolder(Path modsDir, Map<Path, FabricModInfo> fabricJars,
-            java.util.Map<Path, Path> realignedJars) {
-        var view = net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve(".neofobric").resolve("fabricMods");
+            Map<Path, Path> realignedJars) {
+        var view = FMLPaths.GAMEDIR.get().resolve(".neofobric").resolve("fabricMods");
         try {
             if (Files.isDirectory(view)) {
                 try (var entries = Files.list(view)) {
                     for (var entry : (Iterable<Path>) entries::iterator) {
-                        deleteQuietly(entry);
+                        BridgeNestedJarStore.deleteQuietly(entry);
                     }
                 }
             } else {
@@ -783,7 +735,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             // same Fabric mod set.
             System.setProperty("neofobric.allowForeignEntityData", "true");
         }
-        var file = net.neoforged.fml.loading.FMLPaths.GAMEDIR.get()
+        var file = FMLPaths.GAMEDIR.get()
                 .resolve(".neofobric").resolve("mods-menu.json");
         try {
             Files.createDirectories(file.getParent());
@@ -945,7 +897,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             }
             return;
         }
-        deleteQuietly(path.resolveSibling(path.getFileName() + MixinJarPatcher.PATCHED_SUFFIX));
+        BridgeNestedJarStore.deleteQuietly(path.resolveSibling(path.getFileName() + MixinJarPatcher.PATCHED_SUFFIX));
 
         FabricModInfo info;
         // True for the placeholder-version fallback below: the jar's own FML metadata names the Fabric
@@ -1048,10 +1000,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         LOGGER.info("[NeoFobric] Found Fabric mod {} {} ({})", info.modId(), info.version(), path);
 
         // Extract nested jars to the cache and examine them as well.
-        pruneNestedCache(info);
+        BridgeNestedJarStore.pruneNestedCache(info);
         for (var nestedJar : info.nestedJarPaths()) {
             try {
-                var extracted = extractNestedJar(path, info, nestedJar);
+                var extracted = BridgeNestedJarStore.extractNestedJar(path, info, nestedJar);
                 examineJar(extracted, fabricJars, depth + 1, info.modId());
             } catch (Exception e) {
                 LOGGER.error("[NeoFobric] Failed to process nested jar {} of Fabric mod {}", nestedJar, info.modId(), e);
@@ -1128,7 +1080,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     // not take the whole locator down, which is exactly what happened: an id of
                     // `"bagus_lib" #mandatory` threw InvalidPathException out of the discovery pass and the
                     // game never started.
-                    if (!MOD_ID.matcher(id).matches()) {
+                    if (!BridgeNestedJarStore.MOD_ID.matcher(id).matches()) {
                         LOGGER.warn("[NeoFobric] Ignoring the mod id '{}' in {} - it is not a plain mod id",
                                 id, jarPath.getFileName());
                         continue;
@@ -1143,7 +1095,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                                 effectiveCustom = propsInner;
                             }
                         }
-                    } catch (java.io.IOException ignored) {
+                    } catch (IOException ignored) {
                     }
                     writePlatformModJar(view.resolve("neofobric-platform-" + id + ".jar"), id,
                             sanitizeFabricVersion(mod[1]), mod[2].isEmpty() ? id : mod[2], effectiveCustom, jarPath, exposed);
@@ -1204,7 +1156,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         continue;
                     }
                     var id = idMatcher.group(1);
-                    if (id.isEmpty() || blocked.contains(id) || !MOD_ID.matcher(id).matches()) {
+                    if (id.isEmpty() || blocked.contains(id) || !BridgeNestedJarStore.MOD_ID.matcher(id).matches()) {
                         continue;
                     }
                     var versionMatcher = java.util.regex.Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"")
@@ -1224,7 +1176,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     // a platform shell. Its custom values then stay invisible to Fabric-side lookups
                     // (Tapestry inside Camerapture reads its own "tapestry" block that way), so the id being
                     // claimed is exactly the situation this exposure exists for.
-                    if (id.isEmpty() || blocked.contains(id) || !MOD_ID.matcher(id).matches()) {
+                    if (id.isEmpty() || blocked.contains(id) || !BridgeNestedJarStore.MOD_ID.matcher(id).matches()) {
                         continue;
                     }
                     // Same flavour rule as the top-level jars: the toml's [modproperties] name the
@@ -1237,7 +1189,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                             sanitizeFabricVersion(mod[1]), mod[2].isEmpty() ? id : mod[2], effectiveCustom, null, exposed);
                 }
             }
-        } catch (java.io.IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             LOGGER.debug("[NeoFobric] Did not expose nested mods of {}", jarPath, e);
         }
     }
@@ -1264,18 +1216,18 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 + "\",\"environment\":\"*\",\"custom\":" + customJson + "}")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (sourceJar == null) {
-            try (var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(target))) {
+            try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(target))) {
                 out.putNextEntry(new java.util.zip.ZipEntry("fabric.mod.json"));
                 out.write(metadata);
                 out.closeEntry();
                 exposed.add(id + " " + version);
-            } catch (java.io.IOException e) {
+            } catch (IOException e) {
                 LOGGER.warn("[NeoFobric] Failed to write the Fabric view of platform mod {}", id, e);
             }
             return;
         }
         try (var source = new java.util.zip.ZipFile(sourceJar.toFile());
-                var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(target))) {
+                var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(target))) {
             out.putNextEntry(new java.util.zip.ZipEntry("fabric.mod.json"));
             out.write(metadata);
             out.closeEntry();
@@ -1297,7 +1249,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 out.closeEntry();
             }
             exposed.add(id + " " + version);
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             LOGGER.warn("[NeoFobric] Failed to write the Fabric view of platform mod {}", id, e);
         }
     }
@@ -1319,7 +1271,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             }
             return extractTopLevelCustomInner(
                     new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8));
-        } catch (java.io.IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             return null;
         }
     }
@@ -1420,7 +1372,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * <p>Reading an entry without closing its stream leaks the inflater behind it (and, on Windows, the
      * file handle the jar is opened with) until the whole ZipFile goes away.
      */
-    private static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) throws IOException {
+    static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) throws IOException {
         try (var in = zip.getInputStream(entry)) {
             return in.readAllBytes();
         }
@@ -1434,7 +1386,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 }
             }
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             return null;
         }
         return null;
@@ -1529,7 +1481,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // The bracket is already stripped from the header at this point, so the prefix matches on
         // the plain dotted path.
         var prefix = "modproperties." + modId;
-        var root = new java.util.LinkedHashMap<String, Object>();
+        var root = new LinkedHashMap<String, Object>();
         java.util.List<String> path = null;
         for (var rawLine : toml.split("\n")) {
             var line = rawLine.strip();
@@ -1573,12 +1525,12 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // and the caller falls back to the Fabric copy of the data.
                 return null;
             }
-            java.util.Map<String, Object> dir = root;
+            Map<String, Object> dir = root;
             for (int i = 0; i < path.size(); i++) {
                 var segment = path.get(i);
                 @SuppressWarnings("unchecked")
-                var next = (java.util.Map<String, Object>) dir.computeIfAbsent(segment,
-                        k -> new java.util.LinkedHashMap<String, Object>());
+                var next = (Map<String, Object>) dir.computeIfAbsent(segment,
+                        k -> new LinkedHashMap<String, Object>());
                 if (i == path.size() - 1) {
                     next.put(key, value);
                 }
@@ -1594,7 +1546,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
     }
 
     /** One member list of a JSON object; values are the maps/lists/strings produced above. */
-    private static void writeJsonMembers(java.util.Map<String, Object> map, StringBuilder json) {
+    private static void writeJsonMembers(Map<String, Object> map, StringBuilder json) {
         var first = true;
         for (var entry : map.entrySet()) {
             if (!first) {
@@ -1620,7 +1572,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 json.append(']');
             } else {
                 @SuppressWarnings("unchecked")
-                var nested = (java.util.Map<String, Object>) value;
+                var nested = (Map<String, Object>) value;
                 json.append('{');
                 writeJsonMembers(nested, json);
                 json.append('}');
@@ -1691,81 +1643,8 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         return null;
     }
 
-    /** Suffix of the rewritten copy of an FML mod whose unsatisfiable-in-FML requirements were relaxed. */
-    private static final String RELAXED_SUFFIX = ".neofobric-fml.jar";
-
     /** Suffix of Sodium's emitter-gated copy (see {@link #writeSodiumEmitterGateCopy}). */
     private static final String SODIUM_GATE_SUFFIX = ".neofobric-emittergate.jar";
-
-    /**
-     * Relaxes the mod-file requirements that only a Fabric mod can satisfy.
-     *
-     * <p>FML resolves a mod's dependencies against FML mods alone, so a NeoForge mod that requires a library
-     * whose only build on disk is the Fabric one is refused outright - in a mixed pack Iris requires
-     * Sodium, and Sodium is the Fabric build there. The requirement is turned into an optional one in a
-     * freshly written copy of the mod file (same container, same classes, only that entry changed): the
-     * bridge claims the original path so FML's folder locator skips it, and hands the copy to the discovery
-     * pipeline instead. The classes keep working because the Fabric build answers for the same code at
-     * runtime, and the loader layout link moves the mod's own references onto that build
-     * (see compbridlnk.SodiumLoaderLayoutLink).
-     *
-     * <p>Only requirements whose id no FML mod provides and a loading Fabric mod does are touched; anything
-     * else stays exactly as the mod declared it. The declared version range is not evaluated - the
-     * substitution is logged so a mismatch is visible.
-     */
-    private static void relaxFabricSatisfiableRequirements(ILaunchContext context, IDiscoveryPipeline pipeline,
-            Path modsDir, Map<Path, FabricModInfo> fabricJars) {
-        if (fabricJars.isEmpty()) {
-            return;
-        }
-        var fabricIds = new java.util.HashMap<String, FabricModInfo>();
-        for (var info : fabricJars.values()) {
-            fabricIds.putIfAbsent(normalizeModId(info.modId()), info);
-        }
-        var loadedFabricIds = java.util.Set.copyOf(fabricIds.keySet());
-        try (var jars = Files.list(modsDir)) {
-            for (var jarPath : (Iterable<Path>) jars::iterator) {
-                var fileName = jarPath.getFileName().toString();
-                if (!Files.isRegularFile(jarPath) || !fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-                    continue;
-                }
-                if (sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
-                    var copy = writeSodiumEmitterGateCopy(modsDir, jarPath);
-                    if (copy != null) {
-                        context.addLocated(jarPath);
-                        pipeline.addPath(copy, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
-                        LOGGER.info("[NeoFobric] Left {} to the emitter-gated copy {} - the Fabric renderer API "
-                                + "is visible to FML here, and Sodium's FRAPI emitter drops Continuity's tint on "
-                                + "this build; the default emitter re-tints every quad itself", fileName,
-                                copy.getFileName());
-                        continue;
-                    }
-                }
-                var relaxed = planRequirementRelaxations(jarPath, fabricIds);
-                if (relaxed == null) {
-                    continue;
-                }
-                var copy = writeRelaxedCopy(modsDir, jarPath, relaxed, loadedFabricIds);
-                if (copy == null) {
-                    continue;
-                }
-                context.addLocated(jarPath);
-                pipeline.addPath(copy, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
-                // The relaxed copy drops the nested jars, so FML no longer provides their packages: the
-                // composite has to be able to export them again (jei's nested mezz_config -> Fabric side).
-                dropNestedPackageContributions(jarPath);
-                for (var substitution : relaxed.substitutions()) {
-                    LOGGER.info("[NeoFobric] {}: {} - the requirement is relaxed and the Fabric build answers "
-                            + "for it at runtime", fileName, substitution);
-                }
-                LOGGER.info("[NeoFobric] Left {} to the rewritten copy {}", fileName, copy.getFileName());
-            }
-        } catch (IOException e) {
-            LOGGER.debug("[NeoFobric] Could not list the mods folder for requirement relaxation", e);
-        }
-    }
-
-    private record RelaxedToml(byte[] bytes, java.util.List<String> substitutions) {}
 
     /**
      * {@return whether this FML mod file is Sodium's NeoForge build while the Fabric renderer API loads,
@@ -1776,7 +1655,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * state the NeoForge build was never shipped for. Forcing the default emitter restores the path the
      * 26.2 line was validated on (see compbridlnk.SodiumFrapiGate).
      */
-    private static boolean sodiumRunsItsFrapiEmitter(Path jarPath, java.util.Set<String> loadedFabricIds) {
+    static boolean sodiumRunsItsFrapiEmitter(Path jarPath, java.util.Set<String> loadedFabricIds) {
         // The set is keyed by normalizeModId, which folds dashes to underscores.
         if (!loadedFabricIds.contains("fabric_renderer_api_v1")) {
             return false;
@@ -1823,14 +1702,14 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * manifest would make FML register the flattened copy as a library again and every dependency
      * would report "sodium is not installed". Service files the two jars both carry are concatenated.
      */
-    private static Path writeSodiumEmitterGateCopy(Path modsDir, Path jarPath) {
+    static Path writeSodiumEmitterGateCopy(Path modsDir, Path jarPath) {
         var cacheDir = modsDir.resolve(MixinJarPatcher.CACHE_DIR_NAME);
         var copy = cacheDir.resolve(jarPath.getFileName().toString() + SODIUM_GATE_SUFFIX);
         try {
             Files.createDirectories(cacheDir);
             try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
                 byte[] innerBytes = null;
-                var outerEntries = new java.util.LinkedHashMap<String, byte[]>();
+                var outerEntries = new LinkedHashMap<String, byte[]>();
                 var entries = zip.entries();
                 while (entries.hasMoreElements()) {
                     var entry = entries.nextElement();
@@ -1852,7 +1731,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 var gated = false;
                 byte[] innerManifest = null;
                 byte[] innerModsToml = null;
-                var merged = new java.util.LinkedHashMap<String, byte[]>(outerEntries);
+                var merged = new LinkedHashMap<String, byte[]>(outerEntries);
                 try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(innerBytes))) {
                     java.util.zip.ZipEntry innerEntry;
                     while ((innerEntry = in.getNextEntry()) != null) {
@@ -1937,212 +1816,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         return out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
-    /** One {@code [[dependencies.<owner>]]} block while it is being evaluated. */
-    private static final class DependencyBlock {
-        String owner;
-        String modId;
-        String type;
-        int modIdLine = -1;
-        int typeLine = -1;
-    }
-
-    /**
-     * {@return the relaxed {@code META-INF/neoforge.mods.toml} of this jar, or null when every requirement
-     *         is already satisfiable within FML}
-     */
-    private static RelaxedToml planRequirementRelaxations(Path jarPath, Map<String, FabricModInfo> fabricIds) {
-        String text;
-        String jarJarMetadata = null;
-        try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
-            var entry = zip.getEntry("META-INF/neoforge.mods.toml");
-            if (entry == null) {
-                return null;
-            }
-            text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
-            var metaEntry = zip.getEntry("META-INF/jarjar/metadata.json");
-            if (metaEntry != null) {
-                jarJarMetadata = new String(readEntry(zip, metaEntry), java.nio.charset.StandardCharsets.UTF_8);
-            }
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Could not read neoforge.mods.toml of {}", jarPath, e);
-            return null;
-        }
-        // A Fabric mod that already runs on the Fabric side must not be turned into an FML copy at all:
-        // its copy would drop the nested jars (see writeRelaxedCopy) that satisfy its own dependencies
-        // (LambDynamicLights' lambdynlights_api is the case), and dropping them makes the copy unloadable.
-        // Pure FML jars are exempt from this guard: for them the relaxation is the point - their nested
-        // jars are dropped and the Fabric side answers for the relaxed requirement (FancyMenu's konkret).
-        // The guard therefore applies only to jars that carry BOTH jarjar metadata and fabric.mod.json.
-        if (jarJarMetadata != null && jarJarMetadata.contains("\"jars\"")) {
-            try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
-                if (zip.getEntry("fabric.mod.json") != null) {
-                    LOGGER.debug("[NeoFobric] Leaving {} unrelaxed - it carries JarInJar metadata and runs on the Fabric side", jarPath.getFileName());
-                    return null;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        var lines = new ArrayList<>(java.util.List.of(text.split("\n", -1)));
-        var blocks = new ArrayList<DependencyBlock>();
-        DependencyBlock current = null;
-        for (var i = 0; i < lines.size(); i++) {
-            var stripped = lines.get(i).strip();
-            if (stripped.startsWith("[[dependencies") && stripped.endsWith("]]")) {
-                current = new DependencyBlock();
-                current.owner = stripped.substring("[[dependencies".length(), stripped.length() - 2).strip();
-                blocks.add(current);
-                continue;
-            }
-            if (stripped.startsWith("[")) {
-                current = null;
-                continue;
-            }
-            if (current == null || stripped.isEmpty() || stripped.startsWith("#")) {
-                continue;
-            }
-            var eq = stripped.indexOf('=');
-            if (eq < 0) {
-                continue;
-            }
-            var key = stripped.substring(0, eq).strip();
-            var value = tomlValue(stripped.substring(eq + 1).strip());
-            if ("modId".equals(key)) {
-                current.modId = value;
-                current.modIdLine = i;
-            } else if ("type".equals(key)) {
-                current.type = value;
-                current.typeLine = i;
-            }
-        }
-
-        // An absent type means required, and only a requirement that no FML mod provides but a loading
-        // Fabric mod does gets relaxed. Replacements go in by index; insertions are remembered and applied
-        // afterwards in descending order, so the indexes stay valid while the list grows.
-        var substitutions = new ArrayList<String>();
-        var insertions = new ArrayList<Integer>();
-        for (var dep : blocks) {
-            if (dep.modId == null || dep.modId.isEmpty()) {
-                continue;
-            }
-            var normalized = normalizeModId(dep.modId);
-            var provider = fabricIds.get(normalized);
-            if (provider == null || fmlProvidedModIds.contains(normalized)) {
-                continue;
-            }
-            if (dep.type != null && !"required".equals(dep.type)) {
-                continue;
-            }
-            if (dep.typeLine >= 0) {
-                lines.set(dep.typeLine, "type = \"optional\"");
-            } else {
-                insertions.add(dep.modIdLine);
-            }
-            substitutions.add(dep.owner + " depends on " + dep.modId + ", answered by "
-                    + provider.modId() + " " + provider.version());
-        }
-        if (substitutions.isEmpty()) {
-            return null;
-        }
-        // The relaxed copy also drops every nested jar (see writeRelaxedCopy), so the toml's
-        // [[jars]] declarations must go with them - FML validates that a declared JiJ actually
-        // exists in the file and refuses the whole mod otherwise. Only the [[jars]] blocks are
-        // rewritten: [[accessTransformers]] uses the same "file =" key for the AT file, which the
-        // copy keeps, and dropping that line left FancyMenu without its access transformers.
-        // The insertions go in first, while the recorded indexes still describe this list: the jars
-        // removal below deletes lines, and an insertion index recorded before it could land outside
-        // its dependency block once a [[jars]] block above it is gone.
-        insertions.sort(java.util.Collections.reverseOrder());
-        for (var after : insertions) {
-            lines.add(after + 1, "type = \"optional\"");
-        }
-        var hadJars = false;
-        var inJarsSection = false;
-        for (var i = 0; i < lines.size(); i++) {
-            var stripped = lines.get(i).strip();
-            if (stripped.startsWith("[")) {
-                inJarsSection = stripped.startsWith("[[jars");
-                if (inJarsSection) {
-                    lines.remove(i);
-                    i--;
-                    hadJars = true;
-                }
-                continue;
-            }
-            if (inJarsSection && (stripped.startsWith("file =") || stripped.startsWith("file="))) {
-                lines.remove(i);
-                i--;
-            }
-        }
-        if (hadJars) {
-            substitutions.add("nested jar declarations removed together with the dropped META-INF/jars entries");
-        }
-        return new RelaxedToml(String.join("\n", lines).getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                java.util.List.copyOf(substitutions));
-    }
-
-    /**
-     * Writes the relaxed copy of an FML mod file into the bridge's cache directory.
-     *
-     * <p>Class entries go through the loader layout link while they are copied: with the Fabric build of
-     * Sodium loading, the NeoForge layout the mod was compiled against does not exist, and its references
-     * have to point at the Fabric one. Signature files are dropped - a rewritten entry invalidates them.
-     */
-    private static Path writeRelaxedCopy(Path modsDir, Path jarPath, RelaxedToml relaxed,
-            java.util.Set<String> loadedFabricIds) {
-        var cacheDir = modsDir.resolve(MixinJarPatcher.CACHE_DIR_NAME);
-        var copy = cacheDir.resolve(jarPath.getFileName().toString() + RELAXED_SUFFIX);
-        try {
-            Files.createDirectories(cacheDir);
-            try (var zip = new java.util.zip.ZipFile(jarPath.toFile());
-                    var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(copy,
-                            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING))) {
-                var entries = zip.entries();
-                while (entries.hasMoreElements()) {
-                    var entry = entries.nextElement();
-                    var entryName = entry.getName();
-                    if (isJarSignature(entryName)) {
-                        continue;
-                    }
-                    // Drop nested jars from the FML-side copy: every META-INF/jars member becomes an FML
-                    // JarInJar mod, and a Fabric mod bundled twice this way (skinshuffle's and
-                    // lambdynamiclights' spruceui, for example) then reaches FML's MixinFacade twice -
-                    // its unguarded decoration of an already-registered config kills the launch. The
-                    // Fabric side answers for these libraries at runtime, which is the whole premise of
-                    // the relaxation. jarjar's metadata.json declares the same nested jars and must go
-                    // with them - FML validates every declaration against the file's contents.
-                    if (entryName.startsWith("META-INF/jars/") && entryName.endsWith(".jar")) {
-                        continue;
-                    }
-                    if (entryName.equals("META-INF/jarjar/metadata.json")) {
-                        continue;
-                    }
-                    out.putNextEntry(new java.util.zip.ZipEntry(entryName));
-                    if (entry.getName().equals("META-INF/neoforge.mods.toml")) {
-                        out.write(relaxed.bytes());
-                    } else if (entry.getName().endsWith(".class")) {
-                        byte[] bytes;
-                        try (var in = zip.getInputStream(entry)) {
-                            bytes = in.readAllBytes();
-                        }
-                        out.write(net.neoforged.fabricbridge.compbridlnk.SodiumLoaderLayoutLink
-                                .retargetForFabricBuild(entry.getName(), bytes, loadedFabricIds));
-                    } else {
-                        try (var in = zip.getInputStream(entry)) {
-                            in.transferTo(out);
-                        }
-                    }
-                    out.closeEntry();
-                }
-            }
-            return copy;
-        } catch (IOException e) {
-            LOGGER.error("[NeoFobric] Could not write the relaxed copy of {}", jarPath, e);
-            return null;
-        }
-    }
-
-    private static boolean isJarSignature(String entryName) {
+    static boolean isJarSignature(String entryName) {
         var upper = entryName.toUpperCase(java.util.Locale.ROOT);
         return upper.startsWith("META-INF/")
                 && (upper.endsWith(".SF") || upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"));
@@ -2273,7 +1947,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * #mandatory} - and a plain unquote hands back {@code "bagus_lib" #mandatory} (quotes and comment included),
      * which then went on to become a file name. The comment is cut first, then the quotes.
      */
-    private static String tomlValue(String value) {
+    static String tomlValue(String value) {
         var inSingle = false;
         var inDouble = false;
         for (var i = 0; i < value.length(); i++) {
@@ -2313,120 +1987,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
 
     private static String escapeJson(String text) {
         return text.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static void deleteQuietly(Path path) {
-        try {
-            Files.deleteIfExists(path);
-        } catch (IOException e) {
-            LOGGER.debug("[NeoFobric] Could not delete {}", path, e);
-        }
-    }
-
-    /**
-     * Removes cached nested jars that the parent no longer ships.
-     *
-     * <p>Extraction only ever writes (a jar the parent still ships is replaced when the parent is
-     * newer), so a module the parent used to bundle stayed in the cache forever. After a mod update
-     * that dropped or bumped a nested library, both copies were found as mods: Distant Horizons' old
-     * Fabric API module was still extracted while the standalone Fabric API brought the newer one, and
-     * the duplicate registration split the resource-condition types from the copy that parses data
-     * files - every conditioned recipe and worldgen file was skipped with "Unknown resource condition
-     * key". The cache directory belongs to one parent, so anything in it that the current nested list
-     * does not name is a leftover.
-     */
-    private static void pruneNestedCache(FabricModInfo info) {
-        var cacheId = safeCacheId(info.modId());
-        if (cacheId == null || !NESTED_CACHE_PRUNED.add(cacheId)) {
-            return;
-        }
-        var dir = getCacheDirectory().resolve(cacheId);
-        if (!Files.isDirectory(dir)) {
-            return;
-        }
-        var wanted = new java.util.HashSet<String>();
-        for (var nestedJar : info.nestedJarPaths()) {
-            var name = safeNestedFileName(nestedJar);
-            if (name == null) {
-                continue;
-            }
-            wanted.add(name);
-            // The patcher writes its rewritten copy next to the extracted one.
-            wanted.add(name + ".neofobric-realigned.jar");
-            wanted.add(name + ".neofobric-realigned.jar.neofobric-stamp");
-        }
-        var removed = 0;
-        try (var files = Files.list(dir)) {
-            for (var file : (Iterable<Path>) files::iterator) {
-                if (!wanted.contains(file.getFileName().toString())) {
-                    deleteQuietly(file);
-                    removed++;
-                }
-            }
-        } catch (IOException e) {
-            LOGGER.debug("[NeoFobric] Could not prune the nested jar cache of {}", info.modId(), e);
-        }
-        if (removed > 0) {
-            LOGGER.info("[NeoFobric] Removed {} cached nested jar(s) of {} that the mod no longer ships",
-                    removed, info.modId());
-        }
-    }
-
-    /** One prune per parent and launch; examineJar can reach the same parent more than once. */
-    private static final java.util.Set<String> NESTED_CACHE_PRUNED =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    private static Path extractNestedJar(Path parentPath, FabricModInfo parentInfo, String nestedJar) throws IOException {
-        byte[] nestedBytes;
-        try (var jar = JarContents.ofPath(parentPath)) {
-            nestedBytes = readJarEntryAllowingBadSignature(parentPath, jar, nestedJar);
-        }
-        if (nestedBytes == null) {
-            throw new IOException("Nested jar " + nestedJar + " does not exist in " + parentPath);
-        }
-
-        var fileName = safeNestedFileName(nestedJar);
-        var cacheId = safeCacheId(parentInfo.modId());
-        if (fileName == null || cacheId == null) {
-            throw new IOException("Refusing to extract nested jar '" + nestedJar + "' of mod '"
-                    + parentInfo.modId() + "': the entry name or the mod id is not usable as a file name");
-        }
-
-        var targetDir = getCacheDirectory().resolve(cacheId);
-        Files.createDirectories(targetDir);
-        var target = targetDir.resolve(fileName);
-
-        // Re-extract when the source jar changes so upstream mod updates are picked up. The size is
-        // deliberately not compared: the cached copy may carry a Mixin handler realignment, which
-        // changes its length without the source having changed. An updated source jar is newer than
-        // the cache, so it still triggers a fresh extraction and a fresh realignment pass.
-        if (!Files.exists(target)
-                || Files.getLastModifiedTime(parentPath).toMillis() > Files.getLastModifiedTime(target).toMillis()) {
-            // Write beside the target and move into place: a kill mid-write left a truncated cached jar
-            // whose fresh mtime made the check above skip re-extraction forever.
-            var temporary = Files.createTempFile(targetDir, fileName, ".tmp");
-            try {
-                Files.write(temporary, nestedBytes);
-                try {
-                    Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                } catch (java.nio.file.AtomicMoveNotSupportedException
-                        | java.nio.file.FileAlreadyExistsException e) {
-                    try {
-                        Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    } catch (java.nio.file.AccessDeniedException denied) {
-                        // The cached copy is open in another instance sharing this game directory.
-                        target = MixinJarPatcher.moveAside(temporary, target);
-                    }
-                } catch (java.nio.file.AccessDeniedException denied) {
-                    target = MixinJarPatcher.moveAside(temporary, target);
-                }
-            } catch (IOException e) {
-                Files.deleteIfExists(temporary);
-                throw e;
-            }
-        }
-        return target;
     }
 
     /**
@@ -2477,7 +2037,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 platform.add(packageName);
             }
         }
-        for (var root : systemClasspathRoots()) {
+        for (var root : BridgeGameContent.systemClasspathRoots()) {
             try {
                 if (Files.isDirectory(root)) {
                     for (var packageName : fabricPackages) {
@@ -2542,7 +2102,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * so jei died with {@code NoClassDefFoundError: net/mezzdev/config/api/Configs}. Only this jar's own
      * top-level packages stay: they are what the relaxed copy still contains.
      */
-    private static void dropNestedPackageContributions(Path jar) {
+    static void dropNestedPackageContributions(Path jar) {
         var packages = fmlPackagesByJar.get(jar);
         if (packages == null || packages.isEmpty()) {
             return;
@@ -2573,7 +2133,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
     }
 
     private static void collectPackages(java.util.zip.ZipFile zip, int depth, java.util.Set<String> out) throws IOException {
-        var nested = new java.util.ArrayList<java.util.zip.ZipEntry>();
+        var nested = new ArrayList<java.util.zip.ZipEntry>();
         // Nested jars FML's JarJar loads into its own layer, whatever their own metadata says. They are
         // FML-side content even when they carry a fabric.mod.json (Loom generates one into every library
         // jar, so the bridge would otherwise also take them into the composite and the two modules then
@@ -2756,10 +2316,10 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * fabric-resource-loader). The copy with the highest version keeps all of its packages, the others lose
      * all of theirs.
      */
-    private static java.util.Map<Path, java.util.Set<String>> duplicateFabricPackages(Map<Path, FabricModInfo> fabricJars) {
+    private static Map<Path, java.util.Set<String>> duplicateFabricPackages(Map<Path, FabricModInfo> fabricJars) {
         var copies = new java.util.HashMap<String, java.util.List<Map.Entry<Path, FabricModInfo>>>();
         for (var entry : fabricJars.entrySet()) {
-            copies.computeIfAbsent(entry.getValue().modId(), key -> new java.util.ArrayList<>()).add(entry);
+            copies.computeIfAbsent(entry.getValue().modId(), key -> new ArrayList<>()).add(entry);
         }
 
         var hidden = new java.util.HashMap<Path, java.util.Set<String>>();
@@ -2983,438 +2543,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
     }
 
     /**
-     * {@return every root the system classloader searches} The launcher feeds FML and the game
-     * through the classpath in both dev and production, so this is the platform's own view of
-     * itself - no need to guess at directory names or jar file names.
-     */
-    private static java.util.Set<Path> systemClasspathRoots() {
-        var roots = new java.util.LinkedHashSet<Path>();
-        for (var entry : System.getProperty("java.class.path", "").split(java.io.File.pathSeparator)) {
-            if (!entry.isBlank()) {
-                roots.add(Path.of(entry));
-            }
-        }
-        try {
-            for (var url : ((java.net.URLClassLoader) ClassLoader.getSystemClassLoader()).getURLs()) {
-                if ("file".equals(url.getProtocol())) {
-                    roots.add(Path.of(url.toURI()));
-                }
-            }
-        } catch (Throwable ignored) {
-            // Not a URLClassLoader (or the URL is not a file) - the class path property is enough.
-        }
-        return roots;
-    }
-
-    public static java.util.List<Path> gameContentRoots() {
-        return classpathGameContent();
-    }
-
-    private static java.util.List<Path> classpathGameContent() {
-        // The installed game first: that jar is the one the runtime classes come from, and handler realignment
-        // has to be resolved against exactly that. The class path is not a safe substitute on a production
-        // client - there it leads to the launcher's own versions/<id>/<id>.jar, the *unpatched* game, and a
-        // handler whose target NeoForge re-ordered then looks like it needs no rewrite at all. Fabric's loot
-        // api realigns one in ReloadableServerRegistries, and the mismatch that followed from resolving
-        // against the vanilla jar was a VerifyError that killed the client as soon as it loaded server
-        // resources. In dev there is no installed game, so the class path (the extracted classes) is used.
-        var found = new ArrayList<Path>(installedGameContent());
-        if (found.isEmpty()) {
-            for (var candidate : systemClasspathRoots()) {
-                if (exposesGameContent(candidate)) {
-                    found.add(candidate);
-                }
-            }
-        }
-        LOGGER.info("[NeoFobric] Game content roots for mixin target resolution (in resolution order): {}", found);
-        return found;
-    }
-
-    /**
-     * {@return the patched Minecraft jars from the install's library directory, most recently installed first}
-     *
-     * <p>These describe the game as it runs. A production dedicated server has nothing else to offer - the game
-     * lives in its own module layer rather than on the class path - and without a game to resolve against the
-     * whole realigning pass used to be skipped there, which cost everything the bridge does to the jars: the
-     * config registration redirect never happened, ForgeConfigAPIPort threw {@code NoSuchMethodError} inside
-     * Twilight Forest's entrypoint, and the server died loading registries that referred to those
-     * registrations. A production client does have a game on its class path, but the wrong one, so it uses
-     * these too (see {@link #classpathGameContent()}).
-     */
-    private static java.util.List<Path> installedGameContent() {
-        var found = new ArrayList<Path>();
-        // NeoFobric: the libraries root moves with the install layout, exactly like MixinJarPatcher's
-        // FML layer scan. A standard install puts it under the game directory; an isolated per-version
-        // install (game directory = .minecraft/versions/<version>) keeps it two levels above. Missing
-        // the walk-up left isolated installs with no patched game here, so mixin target resolution
-        // fell back to the class path - the *unpatched* versions/<id>.jar - and a handler whose anchor
-        // NeoForge moved then scanned 0 targets at runtime.
-        var gameDir = FMLPaths.GAMEDIR.get();
-        var roots = new ArrayList<Path>();
-        roots.add(gameDir.resolve("libraries").resolve("net").resolve("neoforged"));
-        var parent = gameDir.getParent();
-        if (parent != null) {
-            roots.add(parent.resolve("libraries").resolve("net").resolve("neoforged"));
-            var grandParent = parent.getParent();
-            if (grandParent != null) {
-                roots.add(grandParent.resolve("libraries").resolve("net").resolve("neoforged"));
-            }
-        }
-        for (var patchedRoot : roots) {
-            // Whichever side this is, the newest install of either jar describes the same patched game; a
-            // client-only or server-only install simply has one of them.
-            for (var name : new String[] { "minecraft-client-patched", "minecraft-server-patched" }) {
-                var versions = patchedRoot.resolve(name);
-                if (!Files.isDirectory(versions)) {
-                    continue;
-                }
-                var byNewest = new ArrayList<Path>();
-                try (var entries = Files.list(versions)) {
-                    entries.filter(Files::isDirectory).forEach(byNewest::add);
-                } catch (IOException e) {
-                    LOGGER.debug("[NeoFobric] Failed to list the installed game versions under {}", versions, e);
-                    continue;
-                }
-                // Newest first, by when the version directory was written: an install that was upgraded leaves the
-                // older game behind, and resolving mixin targets against it would realign handlers for a Minecraft
-                // that is not the one running. (Ordering by name would misread 26.2.0.99 as newer than 26.2.0.117.)
-                byNewest.sort(java.util.Comparator.comparingLong(BridgeFabricModLocator::lastModified).reversed());
-                // NeoFobric: one shared libraries directory holds the patched jars of EVERY NeoFobric line the
-                // launcher has installed - a 26.2 and a 26.3 install sit side by side, and "newest first" then
-                // hands a 26.3 run the 26.2 game's shapes. The realigner resolved fabric-entity-events'
-                // nearby-monsters redirect against the 26.2 lambda signature (one BlockPos parameter) while the
-                // running game's lambda takes four, and the half-rewritten handler died in verification. Serve
-                // only the running Minecraft's line; serving none makes the realigner skip instead of guessing.
-                var mcVersion = currentMcVersion();
-                if (mcVersion != null) {
-                    var lineDirs = byNewest.stream()
-                            .filter(dir -> dir.getFileName().toString().startsWith(mcVersion + "."))
-                            .toList();
-                    if (!lineDirs.isEmpty()) {
-                        byNewest = new ArrayList<>(lineDirs);
-                    } else {
-                        // A broken install (the running line's game is absent). Serving another line's jar
-                        // realigned handlers against the wrong Minecraft once already - serve none instead,
-                        // which makes the realigner skip rather than guess.
-                        LOGGER.warn("[NeoFobric] No patched game for Minecraft {} under {} - none of the other"
-                                + " lines' installs can describe the running game", mcVersion, versions);
-                        byNewest.clear();
-                    }
-                }
-                for (var versionDir : byNewest) {
-                    try (var jars = Files.list(versionDir)) {
-                        for (var jar : jars.filter(path -> path.getFileName().toString().endsWith(".jar")).toList()) {
-                            if (exposesGameContent(jar)) {
-                                found.add(jar);
-                            }
-                        }
-                    } catch (IOException e) {
-                        LOGGER.debug("[NeoFobric] Failed to list the game jars under {}", versionDir, e);
-                    }
-                    if (!found.isEmpty()) {
-                        break;
-                    }
-                }
-                if (!found.isEmpty()) {
-                    break;
-                }
-            }
-        }
-        return found;
-    }
-
-    /** {@return when a path was last written, or 0 when that cannot be read} Used to rank installed games. */
-    private static long lastModified(Path path) {
-        try {
-            return Files.getLastModifiedTime(path).toMillis();
-        } catch (IOException e) {
-            return 0L;
-        }
-    }
-
-    /**
-     * {@return the Minecraft version the game is running as, or {@code null} when FML has not told yet} Used to
-     * pick the installed patched game of the running line out of a libraries directory that holds several.
-     */
-    private static String currentMcVersion() {
-        try {
-            var loader = net.neoforged.fml.loading.FMLLoader.getCurrentOrNull();
-            if (loader != null) {
-                return loader.getVersionInfo().mcVersion();
-            }
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] FML has not published the running Minecraft version yet", t);
-        }
-        return null;
-    }
-
-    /**
-     * {@return whether a classpath entry carries the Minecraft classes} In dev this is the folder of
-     * extracted classes, in production the patched Minecraft jar - probing for one class covers both
-     * without guessing at file names. A dev entry holding only the client sourceset is accepted too
-     * (see {@link #CLIENT_GAME_CONTENT_MARKER}).
-     */
-    private static boolean exposesGameContent(Path candidate) {
-        try {
-            if (Files.isDirectory(candidate)) {
-                return Files.isRegularFile(candidate.resolve(GAME_CONTENT_MARKER))
-                        || Files.isRegularFile(candidate.resolve(CLIENT_GAME_CONTENT_MARKER));
-            }
-            if (Files.isRegularFile(candidate)) {
-                try (var jar = JarContents.ofPath(candidate)) {
-                    return jar.readFile(GAME_CONTENT_MARKER) != null || jar.readFile(CLIENT_GAME_CONTENT_MARKER) != null;
-                }
-            }
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Failed to probe classpath entry {}", candidate, e);
-        }
-        return false;
-    }
-
-    /**
-     * Marker file identifying a classpath entry that exposes Minecraft's own data files.
-     */
-    private static final String VANILLA_DATA_MARKER = "data/minecraft/tags/block/mineable/pickaxe.json";
-
-    /** The classpath entries carrying Minecraft's data, found on the first call. */
-    private static volatile java.util.List<Path> vanillaDataRoots;
-
-    /**
-     * {@return the classpath entries that carry Minecraft's own data files}
-     *
-     * <p>Fabric's {@code minecraft} mod is built from the paths the bridge hands it, and Fabric APIs read vanilla
-     * files by path: the client tag API walks the mods' jars for tag files, and a tag a mod aliases to a vanilla
-     * one (its {@code c:ores} against {@code #minecraft:diamond_ores}) dead-ends unless the entry holding the
-     * vanilla data is one of them. In dev the patched game jar holds classes only - the data lives in the
-     * resources jar neodev assembles - and this has to be probed for, because the paths are needed while FML is
-     * still discovering mods, long before any mod file can be queried.
-     */
-    public static java.util.List<Path> vanillaDataRoots() {
-        var cached = vanillaDataRoots;
-        if (cached != null) {
-            return cached;
-        }
-
-        var found = new ArrayList<Path>();
-        for (var candidate : systemClasspathRoots()) {
-            if (exposesVanillaData(candidate)) {
-                found.add(candidate);
-            }
-        }
-
-        cached = java.util.List.copyOf(found);
-        vanillaDataRoots = cached;
-        LOGGER.info("[NeoFobric] Classpath entries carrying Minecraft's data: {}", cached);
-        return cached;
-    }
-
-    private static boolean exposesVanillaData(Path candidate) {
-        try {
-            if (Files.isDirectory(candidate)) {
-                return Files.isRegularFile(candidate.resolve(VANILLA_DATA_MARKER));
-            }
-            if (Files.isRegularFile(candidate)) {
-                try (var jar = JarContents.ofPath(candidate)) {
-                    return jar.readFile(VANILLA_DATA_MARKER) != null;
-                }
-            }
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Failed to probe classpath entry {} for data", candidate, e);
-        }
-        return false;
-    }
-
-    /**
-     * {@return the directory extracted nested jars are cached in}
-     */
-    public static Path getCacheDirectory() {
-        return FMLPaths.GAMEDIR.get().resolve(".neofobric").resolve("processedMods");
-    }
-
-    /**
-     * Replaces the nested jars inside a rewritten parent jar with the copies that were rewritten too.
-     *
-     * <p>Nested jars are extracted and patched as mods of their own, but the parent jar still carries the
-     * original bytes of each one. fabric-loader reads mods from the parent (it unpacks {@code META-INF/jars}
-     * entries itself), so anything a pass changed inside a nested jar - a rewritten mixin, a shaded class -
-     * only takes effect if the same bytes are also inside the parent. A parent that needed no rewrite of its
-     * own gets a rewritten copy here for exactly that reason.
-     */
-    private static void injectPatchedNestedJars(Map<Path, FabricModInfo> fabricJars,
-            java.util.Map<Path, Path> realignedJars) {
-        var injected = 0;
-        for (var entry : fabricJars.entrySet()) {
-            var parent = entry.getKey();
-            var info = entry.getValue();
-            if (info.nestedJarPaths().isEmpty()) {
-                continue;
-            }
-            var replacements = nestedReplacements(info.modId(), info.nestedJarPaths());
-            if (replacements.isEmpty()) {
-                continue;
-            }
-            try {
-                var target = realignedJars.get(parent);
-                if (target == null) {
-                    target = MixinJarPatcher.realignedPath(parent);
-                    // Copy beside the destination and move into place, so a crash never leaves a
-                    // half-written parent jar where the cache stamp expects a complete one.
-                    var copy = target.resolveSibling(target.getFileName() + ".copying");
-                    Files.copy(parent, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    try {
-                        Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                    } catch (java.nio.file.AtomicMoveNotSupportedException
-                            | java.nio.file.FileAlreadyExistsException e) {
-                        try {
-                            Files.move(copy, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        } catch (java.nio.file.AccessDeniedException denied) {
-                            // The previous realigned copy is still open (Windows refuses to replace
-                            // it). The rewritten nested jars have to travel inside *some* copy, so the
-                            // new one lands beside it - see MixinJarPatcher.moveAside. Continuing with
-                            // the locked file would mean writing into a handle this process cannot get.
-                            target = MixinJarPatcher.moveAside(copy, target);
-                        }
-                    } catch (java.nio.file.AccessDeniedException denied) {
-                        target = MixinJarPatcher.moveAside(copy, target);
-                    }
-                }
-                var repack = replaceNestedEntries(target, replacements);
-                target = repack.parent();
-                if (!target.equals(MixinJarPatcher.realignedPath(parent))) {
-                    // The rewritten parent landed beside the canonical (locked) copy, so the
-                    // canonical file still carries the original nested jars. The cache stamp for
-                    // the parent must not be trusted: the next launch has to redo this injection
-                    // into the file it can actually replace.
-                    MixinJarPatcher.invalidatePatchCache(parent);
-                }
-                if (repack.replaced() > 0) {
-                    realignedJars.put(parent, target);
-                    injected += repack.replaced();
-                    LOGGER.info("[NeoFobric] Carried {} rewritten nested jar(s) inside {}", repack.replaced(),
-                            target.getFileName());
-                }
-            } catch (Exception e) {
-                // Continuing here loaded the parent with its original nested jars - every rewrite made
-                // for those mods silently missing, with the resulting failure far from this point.
-                throw new RuntimeException(
-                        "NeoFobric could not carry the rewritten nested jars of " + parent + " along", e);
-            }
-        }
-        if (injected > 0) {
-            LOGGER.info("[NeoFobric] {} rewritten nested jar(s) now travel inside their parent jars", injected);
-        }
-    }
-
-    /** {@return the nested entry name -> the rewritten copy that should replace it} */
-    private static java.util.Map<String, Path> nestedReplacements(String parentModId,
-            java.util.List<String> nestedJarPaths) {
-        var replacements = new java.util.HashMap<String, Path>();
-        var cacheId = safeCacheId(parentModId);
-        if (cacheId == null) {
-            return replacements;
-        }
-        for (var nested : nestedJarPaths) {
-            var fileName = safeNestedFileName(nested);
-            if (fileName == null) {
-                continue;
-            }
-            var patched = getCacheDirectory().resolve(cacheId)
-                    .resolve(fileName + ".neofobric-realigned.jar");
-            if (Files.isRegularFile(patched)) {
-                replacements.put(nested, patched);
-            }
-        }
-        return replacements;
-    }
-
-    /**
-     * Repacks {@code parentRealigned} with the rewritten nested jars.
-     *
-     * <p>{@return the file the repacked parent actually landed on (it differs from the argument when the
-     * canonical copy is open in another process and had to be moved aside) and how many nested entries
-     * were replaced}
-     */
-    private static RepackResult replaceNestedEntries(Path parentRealigned,
-            java.util.Map<String, Path> replacements) throws IOException {
-        var temporary = parentRealigned.resolveSibling(parentRealigned.getFileName() + ".repacking");
-        var replaced = 0;
-        try (var zip = new java.util.zip.ZipFile(parentRealigned.toFile());
-                var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(temporary))) {
-            var it = zip.entries();
-            while (it.hasMoreElements()) {
-                var entry = it.nextElement();
-                var patched = replacements.get(entry.getName());
-                var outEntry = new java.util.zip.ZipEntry(entry.getName());
-                if (entry.getMethod() == java.util.zip.ZipEntry.STORED && patched == null) {
-                    outEntry.setMethod(java.util.zip.ZipEntry.STORED);
-                    outEntry.setSize(entry.getSize());
-                    outEntry.setCompressedSize(entry.getSize());
-                    outEntry.setCrc(entry.getCrc());
-                }
-                out.putNextEntry(outEntry);
-                if (patched != null) {
-                    Files.copy(patched, out);
-                    replaced++;
-                } else if (!entry.isDirectory()) {
-                    try (var in = zip.getInputStream(entry)) {
-                        in.transferTo(out);
-                    }
-                }
-                out.closeEntry();
-            }
-        }
-        try {
-            Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException
-                | java.nio.file.FileAlreadyExistsException e) {
-            try {
-                Files.move(temporary, parentRealigned, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AccessDeniedException denied) {
-                // The realigned parent is open in another instance sharing this game directory
-                // (Windows refuses to replace it). Land the repacked copy beside it - the caller
-                // invalidates the patch cache so the next launch redoes this into the canonical file.
-                parentRealigned = MixinJarPatcher.moveAside(temporary, parentRealigned);
-            }
-        } catch (java.nio.file.AccessDeniedException denied) {
-            parentRealigned = MixinJarPatcher.moveAside(temporary, parentRealigned);
-        }
-        return new RepackResult(parentRealigned, replaced);
-    }
-
-    /** The file a repacked parent jar actually landed on, plus how many nested entries were replaced. */
-    private record RepackResult(Path parent, int replaced) {
-    }
-
-    /**
-     * {@return the jar on the system classpath that contains the given resource, or null if the
-     * resource is absent or not served from a jar file}
-     */
-    private static Path locateSystemJarContaining(String resourcePath) {
-        try {
-            var url = ClassLoader.getSystemResource(resourcePath);
-            if (url == null) {
-                return null;
-            }
-
-            var spec = url.toURI().getSchemeSpecificPart();
-            int bang = spec.indexOf('!');
-            if (bang >= 0) {
-                spec = spec.substring(0, bang);
-            }
-            if (spec.startsWith("file:")) {
-                var path = Path.of(URI.create(spec));
-                return Files.isRegularFile(path) ? path : null;
-            }
-            return null;
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Failed to locate the system jar containing {}", resourcePath, e);
-            return null;
-        }
-    }
-
-    /**
      * A {@link JarModuleInfo} describing the composite module that contains all Fabric mods.
      * Scanned like an automatic module: every package with classes is part of the module and all
      * {@code META-INF/services} entries are collected as service providers.
@@ -3450,7 +2578,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             // 定位类，包没登记就直接抛 ClassNotFoundException —— 这正是 Fabric 入口点全部加载失败的原因
             // （Minecraft 自己的包登记在别的模块里，所以只有 mod 的类受影响）。
             var packages = new java.util.HashSet<String>();
-            var serviceFiles = new java.util.ArrayList<String>();
+            var serviceFiles = new ArrayList<String>();
             contents.visitContent((path, resource) -> {
                 collectPackage(packages, path);
                 if (path.startsWith("META-INF/services/") && !path.endsWith("/")) {
@@ -3533,4 +2661,16 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             return path.substring(0, path.length() - ".class".length()).replace('/', '.');
         }
     }
+    public static java.util.List<Path> gameContentRoots() {
+        return BridgeGameContent.gameContentRoots();
+    }
+
+    public static java.util.List<Path> vanillaDataRoots() {
+        return BridgeGameContent.vanillaDataRoots();
+    }
+
+    public static Path getCacheDirectory() {
+        return BridgeNestedJarStore.getCacheDirectory();
+    }
+
 }
