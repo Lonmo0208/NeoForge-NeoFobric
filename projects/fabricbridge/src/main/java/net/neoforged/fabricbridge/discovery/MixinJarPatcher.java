@@ -1977,7 +1977,7 @@ public final class MixinJarPatcher {
      *
      * @return the rewritten class bytes, or {@code null} when nothing matched
      */
-    private static byte[] extendConstructorInjectorHandlers(byte[] classBytes, String entryName,
+    static byte[] extendConstructorInjectorHandlers(byte[] classBytes, String entryName,
             java.util.function.Function<String, byte[]> targetBytecode) {
         ClassNode node;
         try {
@@ -5601,138 +5601,6 @@ public final class MixinJarPatcher {
                     java.util.Set.of("redirectSleepDirection")));
 
     /**
-     * Guards the client gametest API.s framebuffer-blit wrap against the early-display handoff.
-     *
-     * <p>The wrap copies frames for the API.s screenshot assertions, and it runs during the loading-screen
-     * handoff too - where { Minecraft.gameRenderer} does not exist yet, so the handler dereferences
-     * null, throws, and aborts the handoff: the window never finishes coming up and a game test that then
-     * asks for a world waits on a screen that never closes. The handler cannot be dropped (the screenshot
-     * tests need it), so a null-check of { Minecraft.getInstance().gameRenderer} is prepended: without
-     * a renderer there is nothing to copy, and the call returns.
-     */
-    private static byte[] guardGametestBlitHandler(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        if (!"net/fabricmc/fabric/mixin/client/gametest/input/GlCommandEncoderMixin".equals(internalName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var patched = 0;
-        for (var method : node.methods) {
-            if (!"blitFrameBuffer".equals(method.name) || method.instructions == null) {
-                continue;
-            }
-            var first = method.instructions.getFirst();
-            if (first == null) {
-                continue;
-            }
-            var start = new org.objectweb.asm.tree.LabelNode();
-            var guard = new org.objectweb.asm.tree.InsnList();
-            guard.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/client/Minecraft", "getInstance",
-                    "()Lnet/minecraft/client/Minecraft;", false));
-            guard.add(new org.objectweb.asm.tree.FieldInsnNode(Opcodes.GETFIELD, "net/minecraft/client/Minecraft",
-                    "gameRenderer", "Lnet/minecraft/client/renderer/GameRenderer;"));
-            guard.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFNONNULL, start));
-            guard.add(new InsnNode(Opcodes.RETURN));
-            guard.add(start);
-            // The IFNONNULL target is inside the method, not at offset 0: class file version >= 50
-            // requires a stack map frame at every branch target. The guard changes no locals.
-            guard.add(new org.objectweb.asm.tree.FrameNode(Opcodes.F_SAME, 0, null, 0, null));
-            method.instructions.insertBefore(first, guard);
-            patched++;
-            break;
-        }
-        if (patched == 0) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Guarded the client gametest blit against the early-display handoff");
-        return writeClass(node);
-    }
-
-    /**
-     * Turns fabric-networking's "Unknown addon" throw into an early return.
-     *
-     * <p>The base listener's custom-payload router expects the play-phase listener to answer for its own
-     * payloads and throws {@code IllegalStateException("Unknown addon")} when it is not a configuration
-     * listener. NeoForge's own patch adds a {@code super.handleCustomPayload(packet)} call to the play
-     * listener, so the router runs for play traffic and killed the connection with the first Fabric payload
-     * after login. Removing the whole handler would also stop the configuration-phase router that every
-     * join goes through (the client then sat on the loading screen and never entered the world), so only the
-     * throw is replaced: the configuration path keeps answering, and a play payload falls through to the
-     * play-phase handler and then to NeoForge's own handling.
-     */
-    private static byte[] neutraliseUnknownAddonThrow(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        if (!"net/fabricmc/fabric/mixin/networking/ServerCommonPacketListenerImplMixin".equals(internalName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var patched = 0;
-        for (var method : node.methods) {
-            if (method.instructions == null) {
-                continue;
-            }
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (!(insn instanceof org.objectweb.asm.tree.LdcInsnNode ldc) || !"Unknown addon".equals(ldc.cst)) {
-                    continue;
-                }
-                // walk back to the exception construction and forward to its ATHROW
-                var start = insn;
-                for (int i = 0; i < 4 && start != null; i++) {
-                    start = start.getPrevious();
-                    if (start instanceof org.objectweb.asm.tree.TypeInsnNode) {
-                        break;
-                    }
-                }
-                var end = insn;
-                while (end != null && end.getOpcode() != Opcodes.ATHROW) {
-                    end = end.getNext();
-                }
-                if (start == null || end == null) {
-                    continue;
-                }
-                // Every instruction from the exception construction up to the throw becomes a no-op, and the
-                // throw itself becomes the method's return. Keeping the instruction nodes in place (instead
-                // of deleting them) leaves labels and line numbers where the debug table expects them.
-                for (var victim = start; victim != null; ) {
-                    var after = victim.getNext();
-                    if (victim.getOpcode() >= 0) {
-                        method.instructions.set(victim, victim == end ? new InsnNode(Opcodes.RETURN) : new InsnNode(Opcodes.NOP));
-                    }
-                    if (victim == end) {
-                        break;
-                    }
-                    victim = after;
-                }
-                patched++;
-                break;
-            }
-        }
-        if (patched == 0) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Let a play-phase Fabric payload fall through instead of failing the connection");
-        return writeClass(node);
-    }
-
-    /**
      * Removes the injector handlers named by {@link #STRIP_HANDLER_METHODS} from an allowlisted mixin
      * class. Handlers are registrations Mixin scans for, never code the target calls, so removing one
      * only means that injection does not happen.
@@ -7239,7 +7107,7 @@ public final class MixinJarPatcher {
                 }
                 allClasses.add(versionMoved);
                 collectFrameTypes(versionMoved, frameStubCandidates);
-                var blitGuarded = guardGametestBlitHandler(versionMoved, entry.getName());
+                var blitGuarded = net.neoforged.fabricbridge.patch.GuardGametestBlitPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (blitGuarded != null) {
                     versionMoved = blitGuarded;
                     patched.put(entry.getName(), versionMoved);
@@ -7252,7 +7120,7 @@ public final class MixinJarPatcher {
                     versionMoved = fabricVersionChannelRenamed;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var addonGuardRemoved = neutraliseUnknownAddonThrow(versionMoved, entry.getName());
+                var addonGuardRemoved = net.neoforged.fabricbridge.patch.NeutraliseUnknownAddonThrowPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (addonGuardRemoved != null) {
                     versionMoved = addonGuardRemoved;
                     patched.put(entry.getName(), versionMoved);
