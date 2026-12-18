@@ -21,6 +21,13 @@ public final class MixinAsmSupport {
     /** Internal name of Mixin's non-returnable callback. */
     public static final String CALLBACK_INFO = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
 
+    public static final java.util.Set<String> HOST_FRAME_SUGAR = java.util.Set.of(
+            "Lcom/llamalad7/mixinextras/sugar/Local;",
+            "Lcom/llamalad7/mixinextras/sugar/Share;",
+            "Lcom/llamalad7/mixinextras/sugar/Definition;",
+            "Lcom/llamalad7/mixinextras/sugar/Expression;");
+
+
     private MixinAsmSupport() {}
 
 
@@ -256,5 +263,123 @@ public final class MixinAsmSupport {
                 return "java/lang/Object";
             }
         };
+    }
+
+    public static String readStringValue(AnnotationNode annotation, String name) {
+        if (annotation.values == null) {
+            return null;
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (!name.equals(annotation.values.get(i))) {
+                continue;
+            }
+            if (annotation.values.get(i + 1) instanceof String value) {
+                return value;
+            }
+            if (annotation.values.get(i + 1) instanceof java.util.List<?> list && list.size() == 1 && list.get(0) instanceof String value) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    public static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] shiftParameterAnnotations(
+            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int fromIndex, int inserted) {
+        if (annotations == null || inserted == 0) {
+            return annotations;
+        }
+        @SuppressWarnings("unchecked")
+        java.util.List<org.objectweb.asm.tree.AnnotationNode>[] shifted =
+                new java.util.List[annotations.length + inserted];
+        for (var i = 0; i < annotations.length; i++) {
+            shifted[i < fromIndex ? i : i + inserted] = annotations[i];
+        }
+        return shifted;
+    }
+
+    public static boolean hasGenericTrailingSugar(MethodNode handler, int cirIndex) {
+        var args = org.objectweb.asm.Type.getArgumentTypes(handler.desc);
+        for (var i = cirIndex + 1; i < args.length; i++) {
+            if (hasSugar(handler, i) && hasTypeArguments(handler, i)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasTypeArguments(MethodNode handler, int index) {
+        if (handler.signature == null) {
+            // No signature at all: the erased types are the whole story, so sugar reads them fine.
+            return false;
+        }
+        var found = new boolean[1];
+        try {
+            new org.objectweb.asm.signature.SignatureReader(handler.signature).accept(
+                    new org.objectweb.asm.signature.SignatureVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                        private int seen = -1;
+
+                        @Override
+                        public org.objectweb.asm.signature.SignatureVisitor visitParameterType() {
+                            seen++;
+                            return this;
+                        }
+
+                        @Override
+                        public org.objectweb.asm.signature.SignatureVisitor visitTypeArgument(char wildcard) {
+                            if (this.seen == index) {
+                                found[0] = true;
+                            }
+                            return this;
+                        }
+                    });
+        } catch (Throwable t) {
+            // Unreadable signature: be conservative and leave the handler alone.
+            return true;
+        }
+        return found[0];
+    }
+
+    public static boolean hasTrailingSugar(MethodNode handler, int cirIndex) {
+        var sugarPrefix = "Lcom/llamalad7/mixinextras/sugar/";
+        for (var lists : java.util.Arrays.asList(handler.visibleParameterAnnotations, handler.invisibleParameterAnnotations)) {
+            if (lists == null) {
+                continue;
+            }
+            for (var i = cirIndex + 1; i < lists.length; i++) {
+                var list = lists[i];
+                if (list == null) {
+                    continue;
+                }
+                for (var annotation : list) {
+                    if (annotation.desc.startsWith(sugarPrefix)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasSugar(org.objectweb.asm.tree.MethodNode handler, int index) {
+        // Collected rather than List.of(...): a handler may carry only one of the two annotation lists, and
+        // List.of rejects a null element.
+        var lists = new java.util.ArrayList<java.util.List<AnnotationNode>[]>();
+        if (handler.visibleParameterAnnotations != null) {
+            lists.add(handler.visibleParameterAnnotations);
+        }
+        if (handler.invisibleParameterAnnotations != null) {
+            lists.add(handler.invisibleParameterAnnotations);
+        }
+        for (var parameters : lists) {
+            if (index >= parameters.length || parameters[index] == null) {
+                continue;
+            }
+            for (var annotation : parameters[index]) {
+                if (HOST_FRAME_SUGAR.contains(annotation.desc)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }
