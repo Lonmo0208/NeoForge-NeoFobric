@@ -143,7 +143,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     continue;
                 }
                 if (inMixins) {
-                    var value = tomlValue(line.substring(line.indexOf('=') + 1).strip());
+                    var value = BridgeTomlSupport.tomlValue(line.substring(line.indexOf('=') + 1).strip());
                     if (!value.isEmpty()) {
                         configs.add(value);
                     }
@@ -170,7 +170,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                         continue;
                     }
                     if (inMixins && line.contains("=")) {
-                        var value = tomlValue(line.substring(line.indexOf('=') + 1).strip());
+                        var value = BridgeTomlSupport.tomlValue(line.substring(line.indexOf('=') + 1).strip());
                         if (!value.isEmpty()) {
                             configs.add(value);
                         }
@@ -239,7 +239,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             for (var jarPath : (Iterable<Path>) jars::iterator) {
                 if (Files.isRegularFile(jarPath)
                         && jarPath.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-                    for (var mod : readForgeModsDotToml(jarPath)) {
+                    for (var mod : BridgeTomlSupport.readForgeModsDotToml(jarPath)) {
                         if (!mod[0].isEmpty()) {
                             ids.add(normalizeModId(mod[0]));
                         }
@@ -260,7 +260,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      * NeoForge build under {@code META-INF/jars/} while declaring it in the JarJar metadata. Following
      * the declared paths (not the folder) is what tells the bridge that FML itself provides this id.
      */
-    private static void collectJarJarModIds(Path jarPath, java.util.Set<String> ids) {
+    static void collectJarJarModIds(Path jarPath, java.util.Set<String> ids) {
         try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
             for (var path : fmlJarjarPaths(zip)) {
                 var entry = zip.getEntry(path);
@@ -275,7 +275,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 if (toml == null) {
                     continue;
                 }
-                for (var mod : parseForgeModsDotToml(toml)) {
+                for (var mod : BridgeTomlSupport.parseForgeModsDotToml(toml)) {
                     if (!mod[0].isEmpty()) {
                         ids.add(normalizeModId(mod[0]));
                     }
@@ -395,7 +395,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // mod - its id and version, no code - so the lookup finds a container with an event bus, and
         // Architectury's direct registration path then runs inside the registry window the bridge keeps
         // open for the Fabric entrypoints.
-        registerArchitecturyShellMods(pipeline, modsDir, fabricJars);
+        BridgeShellModWriter.registerArchitecturyShellMods(pipeline, modsDir, fabricJars);
 
         // Packages the platform (Minecraft, NeoForge, FML and the libraries they bring) already
         // provides must not be merged into the composite module: a JPMS module may not claim a
@@ -612,7 +612,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         // which the composite game library deliberately is not part of (single-module JPMS merge), so
         // the display metadata travels through this file instead of through FML structures. Written
         // on every launch, so a mod removed from mods/ cannot leave a ghost row behind.
-        writeModsMenuFile(fabricJars, realignedJars);
+        BridgeModsMenuWriter.writeModsMenuFile(fabricJars, realignedJars);
 
         // Fabric-loader's own discovery walks the mods folder and takes every jar that carries a
         // fabric.mod.json as a Fabric mod. A multi-loader NeoForge jar sitting there (the NeoForge
@@ -695,119 +695,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             LOGGER.error("[NeoFobric] Failed to prepare the Fabric-only mods folder {} - NeoForge jars that ship a fabric.mod.json may be read as Fabric mods",
                     view, e);
         }
-    }
-
-    /**
-     * Writes the display metadata of every discovered Fabric mod to
-     * {@code .neofobric/mods-menu.json}, which NeoForge's mod list screen reads back
-     * (see {@code ModListContributions}). Also raises the {@code neofobric.active} flag the screen
-     * gates the file read on, so a launch with the bridge disabled never shows a stale list.
-     */
-    private static void writeModsMenuFile(Map<Path, FabricModInfo> fabricJars, Map<Path, Path> realignedJars) {
-        System.setProperty("neofobric.active", "true");
-        if (!fabricJars.isEmpty()) {
-            // Fabric mods routinely add synced data to vanilla entities through a mixin; NeoForge's
-            // verifyEntityDataAccessorRegistration rejects that outright. The bridge sets this flag so
-            // the platform logs a warning instead, keeping those mods loadable when both peers run the
-            // same Fabric mod set.
-            System.setProperty("neofobric.allowForeignEntityData", "true");
-        }
-        var file = FMLPaths.GAMEDIR.get()
-                .resolve(".neofobric").resolve("mods-menu.json");
-        try {
-            Files.createDirectories(file.getParent());
-            var out = new StringBuilder(4096);
-            out.append("{\"mods\":[");
-            var first = true;
-            var written = 0;
-            var seenIds = new java.util.HashSet<String>();
-            for (var entry : fabricJars.entrySet()) {
-                var info = entry.getValue();
-                // Two mods can carry the same nested jar (fabric-api bundles its modules, and sodium
-                // bundles the same ones again), which would list the module twice. The first occurrence
-                // is the one whose classes win in the composite module, so it is the one shown.
-                if (!seenIds.add(info.modId())) {
-                    continue;
-                }
-                if (!first) {
-                    out.append(',');
-                }
-                first = false;
-                written++;
-                var effective = realignedJars.getOrDefault(entry.getKey(), entry.getKey());
-                out.append("{\"id\":").append(jsonString(info.modId()))
-                        .append(",\"name\":").append(jsonString(info.displayName()))
-                        .append(",\"version\":").append(jsonString(info.version()))
-                        .append(",\"description\":").append(jsonString(info.description()))
-                        .append(",\"authors\":").append(jsonString(String.join(", ", info.authors())))
-                        .append(",\"license\":").append(jsonString(info.license()))
-                        .append(",\"website\":").append(jsonString(info.websiteUrl()))
-                        .append(",\"issues\":").append(jsonString(info.issuesUrl()))
-                        .append(",\"icon\":").append(jsonString(iconInJar(effective, info.iconPath())))
-                        .append(",\"root\":").append(jsonString(effective.toString()))
-                        .append(",\"bundledBy\":").append(jsonString(info.bundledBy()))
-                        .append('}');
-            }
-            out.append("]}");
-            Files.writeString(file, out.toString(), java.nio.charset.StandardCharsets.UTF_8);
-            // The main menu's branding line reads this to show both loaders' mods in one count:
-            // NeoForge counts its own through ModList, and this is the number of Fabric mods the
-            // bridge loaded (one per mod id - nested jars that ship the same module twice collapse,
-            // matching what the mod list screen shows).
-            System.setProperty("neofobric.fabricModCount", Integer.toString(written));
-            LOGGER.info("[NeoFobric] Published {} Fabric mod(s) to the mod list screen manifest", written);
-        } catch (IOException e) {
-            // Display only: a missing manifest means the mod list simply does not show Fabric mods.
-            LOGGER.warn("[NeoFobric] Failed to write the mod list screen manifest {}", file, e);
-        }
-    }
-
-    /**
-     * {@return the icon path when the jar actually carries that entry, else null}
-     *
-     * <p>The mod list screen resolves a contributed icon against the jar and logs a warning per missing
-     * one; the wover modules, for example, declare per-module icons their jars never ship, which would be
-     * sixteen warnings on every open of the screen. An icon that is not there is simply not advertised,
-     * and the screen draws its placeholder instead.
-     */
-    private static String iconInJar(Path jarPath, String iconPath) {
-        if (iconPath == null || iconPath.isEmpty()) {
-            return null;
-        }
-        try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
-            return zip.getEntry(iconPath) != null ? iconPath : null;
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Could not check the icon {} of {}", iconPath, jarPath, e);
-            return null;
-        }
-    }
-
-    /** JSON string literal with the control characters the metadata can realistically carry. */
-    private static String jsonString(String value) {
-        if (value == null) {
-            return "null";
-        }
-        var out = new StringBuilder(value.length() + 8);
-        out.append('"');
-        for (var i = 0; i < value.length(); i++) {
-            var c = value.charAt(i);
-            switch (c) {
-                case '"' -> out.append("\\\"");
-                case '\\' -> out.append("\\\\");
-                case '\n' -> out.append("\\n");
-                case '\r' -> out.append("\\r");
-                case '\t' -> out.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        out.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        out.append(c);
-                    }
-                }
-            }
-        }
-        out.append('"');
-        return out.toString();
     }
 
     /**
@@ -1046,7 +933,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // Fabric-named class fails the caller's cast), so the flavour that matches the loader the
                 // jar actually runs under is the only one that composes.
                 var customInner = readTopLevelCustomInner(jarPath);
-                var platformMods = readForgeModsDotToml(jarPath);
+                var platformMods = BridgeTomlSupport.readForgeModsDotToml(jarPath);
                 for (var mod : platformMods) {
                     var id = mod[0];
                     if (id.isEmpty() || blocked.contains(id) || claimed.contains(id)) {
@@ -1066,7 +953,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
                         var entry = zip.getEntry("META-INF/neoforge.mods.toml");
                         if (entry != null) {
-                            var propsInner = extractModPropertiesJson(new String(
+                            var propsInner = BridgeTomlSupport.extractModPropertiesJson(new String(
                                     readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8), id);
                             if (propsInner != null) {
                                 effectiveCustom = propsInner;
@@ -1145,7 +1032,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                             displayName, customInner, null, exposed);
                     continue;
                 }
-                for (var mod : parseForgeModsDotToml(toml)) {
+                for (var mod : BridgeTomlSupport.parseForgeModsDotToml(toml)) {
                     var id = mod[0];
                     // No "claimed" test here: the bridge's own discovery claims the nested Fabric jars of a
                     // platform mod (they have to join the composite module), but fabric-loader never sees
@@ -1158,7 +1045,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                     }
                     // Same flavour rule as the top-level jars: the toml's [modproperties] name the
                     // NeoForge implementations, which is the platform the code reading them runs on here.
-                    var effectiveCustom = extractModPropertiesJson(toml, id);
+                    var effectiveCustom = BridgeTomlSupport.extractModPropertiesJson(toml, id);
                     if (effectiveCustom == null) {
                         effectiveCustom = customInner;
                     }
@@ -1189,7 +1076,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // fabric.mod.json that already parsed, so it needs no re-encoding.
                 : "{\"neofobric\":\"platform-mod\"," + customInner + "}";
         var metadata = ("{\"schemaVersion\":1,\"id\":\"" + id + "\",\"version\":\"" + version
-                + "\",\"name\":\"" + escapeJson(name)
+                + "\",\"name\":\"" + BridgeTomlSupport.escapeJson(name)
                 + "\",\"environment\":\"*\",\"custom\":" + customJson + "}")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (sourceJar == null) {
@@ -1369,257 +1256,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         return null;
     }
 
-    /**
-     * {@return {id, version, displayName} of every {@code [[mods]]} entry in the jar's
-     *         {@code neoforge.mods.toml}, or an empty list when the jar has none}
-     *
-     * <p>Deliberately a section-aware line scan rather than a TOML parser: only {@code modId} /
-     * {@code version} / {@code displayName} lines inside {@code [[mods]]} are read, so the
-     * {@code modId = ...} lines of {@code [[dependencies.x]]} blocks (which name other mods, not this
-     * jar's) are never mistaken for a mod.
-     */
-    private static java.util.List<String[]> readForgeModsDotToml(Path jarPath) {
-        var mods = new ArrayList<String[]>();
-        try (var zip = new java.util.zip.ZipFile(jarPath.toFile())) {
-            var entry = zip.getEntry("META-INF/neoforge.mods.toml");
-            if (entry == null) {
-                return mods;
-            }
-            var text = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
-            mods.addAll(parseForgeModsDotToml(text));
-        } catch (Exception e) {
-            LOGGER.debug("[NeoFobric] Could not read neoforge.mods.toml of {}", jarPath, e);
-        }
-        return mods;
-    }
-
-    /** The text-level half of {@link #readForgeModsDotToml(Path)}, reusable for nested-jar bytes. */
-    private static java.util.List<String[]> parseForgeModsDotToml(String text) {        var mods = new ArrayList<String[]>();
-        String id = null;
-        String version = "";
-        String displayName = "";
-        var inModsSection = false;
-        for (var rawLine : text.split("\n")) {
-            var line = rawLine.strip();
-            if (line.isEmpty() || line.startsWith("#")) {
-                continue;
-            }
-            if (line.startsWith("[")) {
-                if (inModsSection && id != null) {
-                    mods.add(new String[] { id, version, displayName });
-                }
-                // A section header may carry a trailing comment ("[[mods]] #mandatory" - FancyMenu does
-                // exactly that); the comment must not make the header unrecognizable.
-                var headerEnd = line.indexOf('#');
-                var header = headerEnd >= 0 ? line.substring(0, headerEnd).strip() : line;
-                inModsSection = header.startsWith("[[mods]]") && header.endsWith("]]");
-                if (!inModsSection) {
-                    id = null;
-                    version = "";
-                    displayName = "";
-                }
-                continue;
-            }
-            if (!inModsSection) {
-                continue;
-            }
-            var eq = line.indexOf('=');
-            if (eq < 0) {
-                continue;
-            }
-            var key = line.substring(0, eq).strip();
-            var value = tomlValue(line.substring(eq + 1).strip());
-            switch (key) {
-                case "modId" -> id = value;
-                case "version" -> version = value;
-                case "displayName" -> displayName = value;
-                default -> { }
-            }
-        }
-        if (inModsSection && id != null) {
-            mods.add(new String[] { id, version, displayName });
-        }
-        return mods;
-    }
-
-    /**
-     * {@return the JSON members for the synthetic Fabric {@code custom} block built from the mod's
-     * {@code [modproperties.<id>...]} tables, without the outer braces, or {@code null} when there
-     * are none}
-     *
-     * <p>Mod properties are how a multi-loader mod hands loader-specific data to code on the NeoForge
-     * side (Tapestry declares its platform implementations there), and they mirror the Fabric
-     * {@code custom} block's shape - so the tables are re-encoded as JSON and offered under the same
-     * key. Only the subset these tables actually use is understood: nested table paths, quoted
-     * strings, string arrays, numbers and booleans; anything else stops the conversion for that
-     * value (and a value that fails to convert makes the whole block back off to the Fabric copy).
-     */
-    private static String extractModPropertiesJson(String toml, String modId) {
-        // The bracket is already stripped from the header at this point, so the prefix matches on
-        // the plain dotted path.
-        var prefix = "modproperties." + modId;
-        var root = new LinkedHashMap<String, Object>();
-        java.util.List<String> path = null;
-        for (var rawLine : toml.split("\n")) {
-            var line = rawLine.strip();
-            if (line.isEmpty() || line.startsWith("#")) {
-                continue;
-            }
-            if (line.startsWith("[")) {
-                var end = line.indexOf(']');
-                if (end < 0) {
-                    path = null;
-                    continue;
-                }
-                var header = line.substring(1, end).strip();
-                if (!header.startsWith(prefix + ".") || header.length() <= prefix.length() + 1) {
-                    path = null;
-                    continue;
-                }
-                var parts = new ArrayList<>(java.util.List.of(header.substring(prefix.length() + 1).split("\\.")));
-                for (int i = 0; i < parts.size(); i++) {
-                    // Segments are bare identifiers in practice, but a quoted one keeps its quotes off.
-                    var segment = parts.get(i).strip();
-                    var unquoted = unquote(segment);
-                    parts.set(i, unquoted != null ? unquoted : segment);
-                }
-                path = parts;
-                continue;
-            }
-            if (path == null) {
-                continue;
-            }
-            var eq = line.indexOf('=');
-            if (eq < 0) {
-                continue;
-            }
-            var rawKey = line.substring(0, eq).strip();
-            var unquotedKey = unquote(rawKey);
-            var key = unquotedKey != null ? unquotedKey : rawKey;
-            var value = convertTomlValue(line.substring(eq + 1).strip());
-            if (key == null || value == null) {
-                // One unreadable entry would corrupt the whole block, so the conversion gives up
-                // and the caller falls back to the Fabric copy of the data.
-                return null;
-            }
-            Map<String, Object> dir = root;
-            for (int i = 0; i < path.size(); i++) {
-                var segment = path.get(i);
-                @SuppressWarnings("unchecked")
-                var next = (Map<String, Object>) dir.computeIfAbsent(segment,
-                        k -> new LinkedHashMap<String, Object>());
-                if (i == path.size() - 1) {
-                    next.put(key, value);
-                }
-                dir = next;
-            }
-        }
-        if (root.isEmpty()) {
-            return null;
-        }
-        var json = new StringBuilder();
-        writeJsonMembers(root, json);
-        return json.toString();
-    }
-
-    /** One member list of a JSON object; values are the maps/lists/strings produced above. */
-    private static void writeJsonMembers(Map<String, Object> map, StringBuilder json) {
-        var first = true;
-        for (var entry : map.entrySet()) {
-            if (!first) {
-                json.append(',');
-            }
-            first = false;
-            json.append('"').append(escapeJson(entry.getKey())).append("\":");
-            var value = entry.getValue();
-            if (value instanceof String s) {
-                json.append('"').append(escapeJson(s)).append('"');
-            } else if (value instanceof RawJson raw) {
-                json.append(raw.text());
-            } else if (value instanceof java.util.List<?> list) {
-                json.append('[');
-                var firstItem = true;
-                for (var item : list) {
-                    if (!firstItem) {
-                        json.append(',');
-                    }
-                    firstItem = false;
-                    json.append('"').append(escapeJson(String.valueOf(item))).append('"');
-                }
-                json.append(']');
-            } else {
-                @SuppressWarnings("unchecked")
-                var nested = (Map<String, Object>) value;
-                json.append('{');
-                writeJsonMembers(nested, json);
-                json.append('}');
-            }
-        }
-    }
-
-    /** A toml value of the shapes these tables use, or {@code null} for anything richer. */
-    private static Object convertTomlValue(String value) {
-        if (value.startsWith("[")) {
-            if (!value.endsWith("]")) {
-                return null;
-            }
-            var items = new ArrayList<String>();
-            for (var part : splitTopLevel(value.substring(1, value.length() - 1))) {
-                var item = unquote(part.strip());
-                if (item == null) {
-                    return null;
-                }
-                items.add(item);
-            }
-            return items;
-        }
-        var unquoted = unquote(value);
-        if (unquoted != null) {
-            return unquoted;
-        }
-        // Numbers and booleans pass through: their toml and JSON spellings are the same.
-        if (value.matches("-?\\d+(\\.\\d+)?|true|false")) {
-            return new RawJson(value);
-        }
-        return null;
-    }
-
-    /** A toml scalar kept in its JSON spelling, so numbers and booleans stay unquoted. */
-    private record RawJson(String text) {}
-
-    /** Splits on commas that are not inside a quoted string. */
-    private static java.util.List<String> splitTopLevel(String text) {
-        var parts = new ArrayList<String>();
-        var current = new StringBuilder();
-        var inString = false;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '"' && (i == 0 || text.charAt(i - 1) != '\\')) {
-                inString = !inString;
-                current.append(c);
-            } else if (c == ',' && !inString) {
-                parts.add(current.toString());
-                current.setLength(0);
-            } else {
-                current.append(c);
-            }
-        }
-        if (!current.toString().strip().isEmpty()) {
-            parts.add(current.toString());
-        }
-        return parts;
-    }
-
-    /** The content of a quoted toml string, or {@code null} when the value is not one. */
-    private static String unquote(String value) {
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            return value.substring(1, value.length() - 1)
-                    .replace("\\\\", "\\")
-                    .replace("\\\"", "\"");
-        }
-        return null;
-    }
-
     /** Suffix of Sodium's emitter-gated copy (see {@link #writeSodiumEmitterGateCopy}). */
     private static final String SODIUM_GATE_SUFFIX = ".neofobric-emittergate.jar";
 
@@ -1653,7 +1289,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 }
                 if (inModsBlock && stripped.startsWith("modId")) {
                     var eq = stripped.indexOf('=');
-                    if (eq >= 0 && "sodium".equals(tomlValue(stripped.substring(eq + 1).strip()))) {
+                    if (eq >= 0 && "sodium".equals(BridgeTomlSupport.tomlValue(stripped.substring(eq + 1).strip()))) {
                         return true;
                     }
                 }
@@ -1802,161 +1438,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 && (upper.endsWith(".SF") || upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"));
     }
 
-    private static final String SHELL_SUFFIX = ".neofobric-shell.jar";
-
-    /**
-     * NeoFobric: writes the shell FML mod for every Fabric mod that ships Architectury classes, so
-     * Architectury's NeoForge build can resolve an event bus for it (see the call site). The shell
-     * carries nothing but the mod metadata: same id and version as the Fabric mod, no classes, so it
-     * cannot conflict with the Fabric side's copy of the mod.
-     */
-    private static void registerArchitecturyShellMods(IDiscoveryPipeline pipeline, Path modsDir,
-            Map<Path, FabricModInfo> fabricJars) {
-        if (fabricJars.isEmpty()) {
-            return;
-        }
-        // A real FML mod that FML's JarJar loads from a nested jar already answers Architectury's
-        // event-bus lookup, and it brings the classes. Writing a class-less shell with the same id and
-        // version competed with that jar in JarJar's selection ("Attempted to select a dependency jar
-        // for JarJar which was passed in as source: tiny_config. Using jar(...neofobric-shell.jar)")
-        // and the real jar was never loaded: spell_power then died with
-        // NoClassDefFoundError: net/tiny_config/ConfigManager while bootstrap registered Attributes.
-        var jarJarProvidedIds = new java.util.HashSet<String>();
-        try (var jars = Files.list(modsDir)) {
-            for (var jarPath : (Iterable<Path>) jars::iterator) {
-                if (Files.isRegularFile(jarPath)
-                        && jarPath.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-                    collectJarJarModIds(jarPath, jarJarProvidedIds);
-                }
-            }
-        } catch (IOException e) {
-            LOGGER.debug("[NeoFobric] Could not list the mods folder to check the JarJar-provided mod ids", e);
-        }
-        var cacheDir = modsDir.resolve(MixinJarPatcher.CACHE_DIR_NAME);
-        var shellIds = new ArrayList<String>();
-        var writtenShellIds = new java.util.HashSet<String>();
-        // A shell is what makes FML answer `ModList.getModContainerById(<fabric id>)` with a container
-        // that has an event bus; Architectury's NeoForge hooks need exactly that lookup while the
-        // Fabric entrypoints run. `-Dneofobric.shellAllFabricMods=true` shells every bridged mod for
-        // diagnosis.
-        var allFabricMods = BridgeOptions.system().enabled(BridgeOptions.Option.SHELL_ALL_FABRIC_MODS);
-        // Which loader the shell jars name. The bridge's loader hands out a bus that replays
-        // registrations arriving after the platform's window closed.
-        var shellLoader = BridgeOptions.system().string(BridgeOptions.Option.SHELL_LANGUAGE_LOADER, net.neoforged.fabricbridge.shell.BridgeShellLanguageLoader.NAME);
-        for (var entry : fabricJars.entrySet()) {
-            var jarPath = entry.getKey();
-            var info = entry.getValue();
-            var displayName = info.displayName() == null || info.displayName().isBlank()
-                    ? info.modId() : info.displayName();
-            if (!allFabricMods
-                    && !net.neoforged.fabricbridge.compbridlnk.ArchitecturyCompat.usesArchitectury(jarPath)) {
-                continue;
-            }
-            if (jarJarProvidedIds.contains(normalizeModId(info.modId()))) {
-                continue;
-            }
-            // Fabric allows hyphens in mod ids; FML does not. The shell only exists so FML can hand the
-            // Fabric mod an event bus, so its FML id can differ from the Fabric id (nothing depends on it).
-            var shellId = fmlShellModId(info.modId());
-            if (!writtenShellIds.add(shellId)) {
-                continue;
-            }
-            var shell = cacheDir.resolve(jarPath.getFileName().toString() + SHELL_SUFFIX);
-            try {
-                Files.createDirectories(cacheDir);
-                var toml = ("modLoader=\"" + shellLoader + "\"\n"
-                        + "loaderVersion=\"[1,)\"\n"
-                        + "license=\"See the Fabric build of this mod\"\n"
-                        + "\n"
-                        + "[[mods]]\n"
-                        + "modId=\"" + shellId + "\"\n"
-                        + "version=\"" + fmlShellVersion(info.version()) + "\"\n"
-                        + "displayName=\"" + displayName.replace("\"", "'") + " (Fabric, bridged)\"\n")
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(shell,
-                        java.nio.file.StandardOpenOption.CREATE,
-                        java.nio.file.StandardOpenOption.TRUNCATE_EXISTING))) {
-                    out.putNextEntry(new java.util.zip.ZipEntry("META-INF/neoforge.mods.toml"));
-                    out.write(toml);
-                    out.closeEntry();
-                }
-            } catch (IOException e) {
-                LOGGER.error("[NeoFobric] Could not write the shell mod copy for {}", jarPath, e);
-                continue;
-            }
-            pipeline.addPath(shell, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
-            shellIds.add(shellId);
-            LOGGER.info("[NeoFobric] Registered the shell FML mod {} ({}) {} through {} so the Fabric build's "
-                    + "NeoForge-side lookups resolve it", shellId, info.modId(), info.version(), shellLoader);
-        }
-        if (!shellIds.isEmpty()) {
-            // The platform re-posts the RegisterEvent pass for these buses right behind the Fabric
-            // entrypoints (Architectury's listeners arrive too late for the first pass): see
-            // GameData.postRegisterEventsForShellMods.
-            System.setProperty("neofobric.shellMods", String.join(",", shellIds));
-        }
-    }
-
-    /** {@return a mod id that passes FML's {@code ^[a-z][a-z0-9_]*$} check} */
-    private static String fmlShellModId(String modId) {
-        var id = modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
-        if (id.isEmpty() || id.charAt(0) < 'a' || id.charAt(0) > 'z') {
-            id = "fabric_" + id;
-        }
-        return id;
-    }
-
-    /**
-     * {@return a version FML can parse for the shell} A Fabric mod may declare no version at all
-     * ({@code fabric.mod.json} without a version, or one built from a manifest placeholder that never
-     * got substituted - fabric-loader then reports {@code unspecified}), and FML refuses a mod whose
-     * version does not parse: "Illegal version number specified unspecified". The shell only carries
-     * the version so mod lists and dependency ranges see something sensible, so the first numeric
-     * group is used and {@code 1.0.0} stands in when there is none.
-     */
-    private static String fmlShellVersion(String fabricVersion) {
-        if (fabricVersion == null) {
-            return "1.0.0";
-        }
-        var matcher = java.util.regex.Pattern.compile("\\d+(?:\\.\\d+)*").matcher(fabricVersion);
-        if (!matcher.find()) {
-            return "1.0.0";
-        }
-        return matcher.group();
-    }
-
-    /**
-     * {@return the value of one TOML assignment in a mods.toml, comment and all}
-     *
-     * <p>NeoForge's MDK template writes its entries with a trailing annotation - {@code modId = "bagus_lib"
-     * #mandatory} - and a plain unquote hands back {@code "bagus_lib" #mandatory} (quotes and comment included),
-     * which then went on to become a file name. The comment is cut first, then the quotes.
-     */
-    static String tomlValue(String value) {
-        var inSingle = false;
-        var inDouble = false;
-        for (var i = 0; i < value.length(); i++) {
-            var c = value.charAt(i);
-            if (c == '\'' && !inDouble) {
-                inSingle = !inSingle;
-            } else if (c == '"' && !inSingle) {
-                inDouble = !inDouble;
-            } else if (c == '#' && !inSingle && !inDouble) {
-                value = value.substring(0, i);
-                break;
-            }
-        }
-        return unquoteToml(value.strip());
-    }
-
-    private static String unquoteToml(String value) {
-        if (value.length() >= 2
-                && ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'")))) {
-            return value.substring(1, value.length() - 1);
-        }
-        return value;
-    }
-
     /**
      * {@return the version as fabric-loader's version parser accepts it} FML versions are often
      * placeholders or loose strings ({@code ${file.jarVersion}); fabric-loader rejects anything that
@@ -1968,10 +1449,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
         }
         var cleaned = version.replaceAll("[^0-9A-Za-z.+_-]", "-");
         return cleaned.isEmpty() ? "0.0.0" : cleaned;
-    }
-
-    private static String escapeJson(String text) {
-        return text.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /**
@@ -2200,7 +1677,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
      */
     private static boolean declaresFmlModId(byte[] toml, String modId) {
         var normalized = normalizeModId(modId);
-        for (var mod : parseForgeModsDotToml(new String(toml, java.nio.charset.StandardCharsets.UTF_8))) {
+        for (var mod : BridgeTomlSupport.parseForgeModsDotToml(new String(toml, java.nio.charset.StandardCharsets.UTF_8))) {
             if (!mod[0].isEmpty() && normalizeModId(mod[0]).equals(normalized)) {
                 return true;
             }

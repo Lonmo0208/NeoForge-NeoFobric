@@ -95,6 +95,26 @@ class BridgeOptionsTest {
     }
 
     @Test
+    void scopesSeparateCompatibilityBehaviourAndDiagnostics() {
+        assertEquals(BridgeOptions.Scope.PRODUCTION, BridgeOptions.Option.INITIALISER_INJECTION_SAFE.scope());
+        assertEquals(BridgeOptions.Scope.BEHAVIOUR, BridgeOptions.Option.NO_JAR_PATCHER.scope());
+        assertEquals(BridgeOptions.Scope.BEHAVIOUR, BridgeOptions.Option.NO_PATCH_CACHE.scope());
+        assertEquals(BridgeOptions.Scope.COMPAT, BridgeOptions.Option.SHADE_PLATFORM_COPIES.scope());
+        assertEquals(BridgeOptions.Scope.COMPAT, BridgeOptions.Option.INJECT_INTERFACES.scope());
+        assertEquals(BridgeOptions.Scope.COMPAT, BridgeOptions.Option.CODEC_REDIRECT.scope());
+        assertEquals(BridgeOptions.Scope.DIAGNOSTIC, BridgeOptions.Option.TRACE_TAGS.scope());
+
+        var values = new HashMap<String, String>();
+        values.put("neofobric.noJarPatcher", "true");
+        values.put("neofobric.shadePlatformCopies", "true");
+        values.put("neofobric.traceTags", "true");
+        var summary = options(values).summary();
+        assertTrue(summary.contains("neofobric.noJarPatcher=true [BEHAVIOUR]"), summary);
+        assertTrue(summary.contains("neofobric.shadePlatformCopies=true [COMPAT]"), summary);
+        assertTrue(summary.contains("neofobric.traceTags=true [DIAG]"), summary);
+    }
+
+    @Test
     void temporaryBisectionSwitchesHaveBeenRemoved() {
         var keys = new HashSet<String>();
         for (var option : BridgeOptions.Option.values()) {

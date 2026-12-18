@@ -44,8 +44,11 @@ public final class MixinAnnotationRealignPass implements BytecodePass {
      * written and the entries could be dropped.
      */
     private static final Map<String, String> ANNOTATION_TARGET_REALIGNMENTS = Map.of(
-            "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)",
-            "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/resources/ResourceKey;)");
+            "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;"
+                    + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)",
+            "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;"
+                    + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;"
+                    + "Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/resources/ResourceKey;)");
 
     /**
      * Members the platform <em>renamed</em> rather than merely reshaped, keyed by the old member
@@ -69,8 +72,13 @@ public final class MixinAnnotationRealignPass implements BytecodePass {
      * <p>Add an entry only after checking both sides against the versions actually installed.
      */
     private static final Map<String, String> ANNOTATION_MEMBER_RENAMES = Map.of(
-            "placeEntities(Lnet/minecraft/world/level/ServerLevelAccessor;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Mirror;Lnet/minecraft/world/level/block/Rotation;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/levelgen/structure/BoundingBox;ZLnet/minecraft/util/ProblemReporter;)V",
-            "addEntitiesToWorld(Lnet/minecraft/world/level/ServerLevelAccessor;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings;Lnet/minecraft/util/ProblemReporter;)V");
+            "placeEntities(Lnet/minecraft/world/level/ServerLevelAccessor;Lnet/minecraft/core/BlockPos;"
+                    + "Lnet/minecraft/world/level/block/Mirror;Lnet/minecraft/world/level/block/Rotation;"
+                    + "Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/levelgen/structure/BoundingBox;"
+                    + "ZLnet/minecraft/util/ProblemReporter;)V",
+            "addEntitiesToWorld(Lnet/minecraft/world/level/ServerLevelAccessor;Lnet/minecraft/core/BlockPos;"
+                    + "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings;"
+                    + "Lnet/minecraft/util/ProblemReporter;)V");
 
     /**
      * The same realignment, scoped to one mixin class.
@@ -233,13 +241,13 @@ public final class MixinAnnotationRealignPass implements BytecodePass {
                             // Array-valued members hold nested annotations too: MixinExtras declares
                             // slice()/@Slice's from as arrays, so @WrapOperation(slice = @Slice(from =
                             // @At(target = ...))) reaches the target through a list, not a direct node.
-                            changed |= realignAnnotations(java.util.List.of(nested), scoped);
+                            changed |= realignAnnotations(List.of(nested), scoped);
                         }
                     }
                 } else if (value instanceof AnnotationNode nested) {
                     // Targets also live in nested annotations - @Inject(at = @At(target = ...)), and
                     // @WrapOperation(..., slice = @Slice(from = @At(target = ...))) two levels down.
-                    changed |= realignAnnotations(java.util.List.of(nested), scoped);
+                    changed |= realignAnnotations(List.of(nested), scoped);
                 }
             }
         }

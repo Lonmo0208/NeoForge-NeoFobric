@@ -812,17 +812,4 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         return 1;
     }
 
-    /**
-     * Makes methods that implement an injected interface public.
-     *
-     * <p>A class-level method hides an interface's default method of the same signature even when the
-     * class-level one is private, and the JVM then refuses to use it because it is not accessible. The
-     * interface cannot supply its default either, so the call site dies with {@code AbstractMethodError}
-     * naming a method the class appears to have. {@code LivingEntity} arrived with a private
-     * {@code self()} shadowing {@code ILivingEntityExtension.self()}.
-     *
-     * <p>Only methods whose name and parameter types match a method the interface declares are touched,
-     * and only to raise their visibility.
-     */
-
 }

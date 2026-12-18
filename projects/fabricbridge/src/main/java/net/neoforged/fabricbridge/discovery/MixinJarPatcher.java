@@ -71,9 +71,6 @@ public final class MixinJarPatcher {
 
     private MixinJarPatcher() {}
 
-
-
-
     /**
      * Moves Fabric's common-version channel off {@code c:version}.
      *
@@ -88,17 +85,6 @@ public final class MixinJarPatcher {
      * pure Fabric server is unaffected because retransforming only happens here.
      *
      * @return the class bytes with the literal replaced, or the original when it does not contain it
-     */
-    /**
-     * Fabric channels that collide with NeoForge's own configuration-phase protocol.
-     *
-     * <p>Both loaders run a handshake before play begins and resolve a payload purely by id, so when
-     * NeoForge's payload reaches Fabric's registered codec the cast fails with
-     * {@code ClassCastException: neoforged...X cannot be cast to fabric...X} - which aborts the
-     * connection in the configuration phase, so no world can load, singleplayer included. NeoForge also
-     * means to own this handshake, so moving Fabric's channels aside keeps both intact and makes the
-     * protocols disjoint. Both endpoints here are bridged, so the new ids stay consistent with each
-     * other.
      */
 
     /** Where a shaded platform-namespace class of a Fabric jar is moved to. */
@@ -206,234 +192,7 @@ public final class MixinJarPatcher {
         return false;
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    /**
-     * {@return whether the constructor-selector repair runs on this class}
-     *
-     * <p>Fabric's model loading mixin is the only class whose constructor selector the bridge repairs.
-     * Handlers whose arguments pin their constructor are skipped by the pass itself, so the repair cannot
-     * orphan a live injection.
-     */
-    static boolean retargetCtorSelectorEnabled(String entryName) {
-        return entryName.contains("client/model/loading");
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   
-
-
-
-
-
-    /**
-
-    /** {@return the internal names the mixin's {@code @Mixin} annotation targets} */
-    /**
-     * Notes the game enums a Fabric jar extends through Mixin's enum extension, so the class tweaker processor can
-     * take the platform's {@code IExtensibleEnum} marker off them before Mixin prepares their config - FML refuses
-     * an enum extension on a class carrying that marker, and it refuses it while preparing configs, which takes the
-     * game down before the main menu.
-     *
-     * <p>Nothing is rewritten here. A mixin that is itself an enum is the feature's shape, and the target has to be
-     * part of the game for the platform marker to be there in the first place.
-     */
-    static void noteFabricEnumExtensions(byte[] classBytes, String entryName,
-            net.neoforged.fabricbridge.patch.TargetSession resolver) {
-        if (!entryName.endsWith(".class")) {
-            return;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return;
-        }
-        if (!"java/lang/Enum".equals(node.superName)) {
-            return;
-        }
-        for (var target : mixinTargets(node)) {
-            var targetClass = resolver.apply(target);
-            if (targetClass != null && targetClass.length > 0) {
-                NeoFobricClassTweakerProcessor.registerEnumExtensionTarget(target);
-            }
-        }
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    /** Fabric API's tooltip-order scraper: it reads {@code ItemStack} bytecode to learn the vanilla order. */
-
-
-
-
-
-
-
-
-
-
-    /**
-     * The menu API's {@code openMenu} hook is <em>not</em> in the table above on purpose.
-     *
-     * <p>NeoForge added a two-argument {@code openMenu} for its extra screen data and the one-argument overload
-     * only delegates to it, so Fabric's two hooks anchor on a body that is no longer there - and pointing the
-     * annotation at the new overload is not enough: the handler would also need the extra parameter, and Mixin
-     * then synthesises a handler whose captured local is uninitialised, which fails verification and takes the
-     * server down. ForgifiedFabricAPI rewrote this mixin by hand instead. Leaving the annotation alone keeps the
-     * failure benign, which is what Fabric already sees on this tree: the menu API's newer extended-menu helpers
-     * stay dead, everything else in the class keeps working.
-     */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    /**
-     * Points Fabric API's tooltip-order scan at the method NeoForge moved the list into.
-     *
-     * <p>{@code VanillaTooltipProviderOrder} reads the {@code DataComponents} field references out of
-     * {@code ItemStack#addDetailsToTooltip}'s bytecode to learn the order of the vanilla tooltip components -
-     * that order is what its {@code ItemComponentTooltipProviderRegistry} puts Fabric's own providers
-     * around. NeoForge split the vanilla body up: the list now lives in the private
-     * {@code addDetailsToTooltipComponents} (which NeoForge's own {@code ComponentTooltipOrderTest} scans by
-     * name), while the public method only runs NeoForge's hooks and its registry appenders. The scan
-     * therefore found nothing and every mod touching that registry died in its static initialiser with
-     * "Found no component types in appendTooltip method". The component method still carries the exact
-     * vanilla order - its list is the same one the registry appends - so the scan is pointed at it.
-     */
-
-
-
-
-
-
-
-
-
-
-
-
-    /**
-     * {@return the first resolvable class the mixin targets, or {@code null}}
-     */
-
-    /**
-     * Injector handlers that must never register, named per allowlisted mixin class.
-     *
-     * <p>{@code ModelManagerMixin} (fabric-model-loading-api-v1) implements Fabric's custom JSON model
-     * formats as a <em>pair</em> of handlers: a {@code @Redirect} that cancels vanilla's model
-     * deserialization and a {@code @ModifyArg} that substitutes Fabric's own deserializer. NeoForge
-     * replaced the vanilla call with its own {@code UnbakedModelParser.parse}, so the cancel half
-     * misses (silently, requires being relaxed) while the substitute half still applies - and then
-     * Fabric's deserializer handles every vanilla model and fails on all of them: every block and item
-     * draws black-and-magenta. NeoForge's parser covers the same ground its own way, so both handlers
-     * go; the rest of the mixin keeps driving the plugin machinery Fabric mods need.
-     *
-     * <p>{@code ItemStackMixin} (fabric-events-interaction-v0) fires {@code ItemEvents.USE_ON} by wrapping
-     * the {@code Item#useOn} call inside {@code ItemStack#useOn}. NeoForge moved that call out of reach: the
-     * logical client now reaches it through a lambda and the logical server through
-     * {@code CommonHooks#onPlaceItemIntoWorld}. The wrap therefore never applies, and a mixin class that
-     * fails takes its siblings with it - which here would also kill {@code ItemEvents.USE}. The platform
-     * fires the same event from both of its call sites instead
-     * ({@link FabricBridgeHooks#fireFabricItemUseOn(Object)}), so only this one handler goes.
-     *
-     * <p>The rest are the set ForgifiedFabricAPI also drops, for the same reasons: each one anchors on a
-     * vanilla fluid, furnace, hopper or bed body that NeoForge rewrote. Fabric's fluid <em>physics</em> still
-     * reaches the game - the bridge builds NeoForge fluid types out of the same registry
-     * ({@link FabricBridgeHooks#fabricFluidBehavior(Object)}) - but the per-tag enter/exit callbacks those
-     * handlers drive, Fabric's stack-aware furnace remainder (which NeoForge now asks for itself) and the
-     * hopper hooks onto {@code ItemStorage} (NeoForge's own hopper consults item handlers) do not. The
-     * sleeping-direction one is replaced by a hook, since NeoForge's bed support now runs through
-     * {@code BlockState#getBedDirection} instead of {@code BedBlock#getBedOrientation}:
-     * {@link FabricBridgeHooks#fireFabricModifySleepingDirection(Object, Object, Object)}.
-     */
-
-
-
-
-
-
-
 
     /** Suffix of the realigned copy that the game layer is pointed at instead of the original. */
     public static final String PATCHED_SUFFIX = ".neofobric-realigned.jar";
@@ -468,136 +227,6 @@ public final class MixinJarPatcher {
             return modsDir.resolve(CACHE_DIR_NAME).resolve(fileName + PATCHED_SUFFIX);
         }
         return jarPath.resolveSibling(fileName + PATCHED_SUFFIX);
-    }
-
-    /**
-     * {@return a key describing everything that decides the patched copy of a jar}
-     *
-     * <p>Used by {@link #patchJar} to keep a patched copy across runs: the mod jar itself, the game content
-     * (a platform update changes which classes have to be patched) and the bridge (a bridge update changes
-     * how). {@code null} means "cannot tell", and nothing is cached then.
-     */
-    private static String patchCacheStamp(Path jarPath, TargetResolver resolver) {
-        try {
-            // The environment is part of the stamp: the patched copy has the other side's members stripped
-            // (stripForeignEnvironmentMembers), so a client-patched jar must never be served to a server,
-            // and a shared mods directory would otherwise hand out whichever side patched first.
-            return "v1/" + Files.size(jarPath) + ":" + Files.getLastModifiedTime(jarPath).toMillis()
-                    + "/" + resolver.stamp() + "/" + bridgeStamp() + "/" + resolver.modSetStamp() + "/" + currentEnvironmentName()
-                    + "/" + diagnosticSwitchStamp();
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /**
-     * {@return the values of the diagnostic switches that change the patched bytes}
-     *
-     * <p>They belong in the patch cache key for the same reason the environment does: a run with probes
-     * injected, an extra constructor selector repaired, or the transfer bridge skipped writes different
-     * bytes, and without this a later launch of the same bridge would be served that debug artifact - probe
-     * spam in the log, a per-class experiment leaking into normal play. A key of an unset switch reads as
-     * empty, so normal runs share one cache as before.
-     */
-    private static String diagnosticSwitchStamp() {
-        // Every switch that changes the patched bytes has to be in the key. A run with one of them set
-        // writes a different jar; leaving it out let the next normal launch reuse that debug artifact
-        // (and the reverse: a normal cache hid the switch's effect).
-        var stamp = new StringBuilder();
-        for (var name : new String[] {
-                "neofobric.noTransferBridge",
-                "neofobric.noHandlerFix",
-                "neofobric.noHandlerExtension",
-                "neofobric.noAccessorRenames",
-                "neofobric.neutralizeAccessors",
-                "neofobric.shadePlatformCopies",
-                "neofobric.keepFabricDefaultFont",
-                "neofobric.keepCreateWorldOpenFlowsMixin",
-                "neofobric.keepOwoCompoundTagMixin",
-                "neofobric.keepOwoFreezeHooks",
-                "neofobric.keepRegistrySyncBlocksMixin",
-                "neofobric.keepReglassCreativeMixin",
-                "neofobric.noIrisModPipelineFallback"}) {
-            stamp.append(name).append('=').append(System.getProperty(name, "")).append(';');
-        }
-        return stamp.toString();
-    }
-
-    private static String bridgeStamp() {
-        try {
-            var source = MixinJarPatcher.class.getProtectionDomain().getCodeSource();
-            var path = source == null || source.getLocation() == null ? null : Path.of(source.getLocation().toURI());
-            if (path == null) {
-                return "unknown";
-            }
-            if (Files.isRegularFile(path)) {
-                return Files.size(path) + ":" + Files.getLastModifiedTime(path).toMillis();
-            }
-            // Development runs load the bridge from its class directory, and a directory's mtime does not
-            // move when a class is recompiled in place: without folding the files in, a rebuilt bridge keeps
-            // being served the previous run's patched jars (a new pass silently never runs).
-            if (Files.isDirectory(path)) {
-                long total = 0;
-                long latest = 0;
-                try (var files = Files.walk(path)) {
-                    for (var file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
-                        total += Files.size(file);
-                        latest = Math.max(latest, Files.getLastModifiedTime(file).toMillis());
-                    }
-                }
-                return "exploded:" + total + ":" + latest;
-            }
-            return "unknown";
-        } catch (Throwable t) {
-            return "unknown";
-        }
-    }
-
-    /** Forgets the cached patched copy of this jar, so the next launch patches it again. */
-    public static void invalidatePatchCache(Path jarPath) {
-        deleteQuietly(patchCacheFile(jarPath));
-    }
-
-    private static Path patchCacheFile(Path jarPath) {
-        var patched = realignedPath(jarPath);
-        return patched.resolveSibling(patched.getFileName() + ".neofobric-stamp");
-    }
-
-    /** {@return the patched copy to use, or {@code null} when this jar has to be patched again} */
-    private static Path readPatchCache(Path jarPath, String stamp) {
-        if (stamp == null || BridgeOptions.system().enabled(BridgeOptions.Option.NO_PATCH_CACHE)) {
-            return null;
-        }
-        try {
-            var file = patchCacheFile(jarPath);
-            if (!Files.isRegularFile(file)) {
-                return null;
-            }
-            var text = Files.readString(file).trim();
-            if (!text.endsWith(stamp)) {
-                return null;
-            }
-            if (text.startsWith("patched:")) {
-                var copy = realignedPath(jarPath);
-                return Files.isRegularFile(copy) ? copy : null;
-            }
-            return jarPath;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static void writePatchCache(Path jarPath, String stamp, boolean patched) {
-        if (stamp == null || BridgeOptions.system().enabled(BridgeOptions.Option.NO_PATCH_CACHE)) {
-            return;
-        }
-        try {
-            var file = patchCacheFile(jarPath);
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, (patched ? "patched:" : "unchanged:") + stamp);
-        } catch (Throwable t) {
-            LOGGER.debug("[NeoFobric] Could not write the patch cache entry for {}", jarPath, t);
-        }
     }
 
     /**
@@ -907,15 +536,6 @@ public final class MixinJarPatcher {
         return patchJar(jarPath, resolver, Map.of());
     }
 
-    /** Prefix of the names colliding accessor members are moved to. */
-
-
-
-
-
-
-
-
     /**
      * @param jarPath the mod jar to inspect
      * @param resolver the shared target resolver of this discovery pass
@@ -994,23 +614,6 @@ public final class MixinJarPatcher {
         return result;
     }
 
-    /** {@return whether the entry is a jar signature file, which a patched copy cannot satisfy any more} */
-    private static boolean isSignatureEntry(String name) {
-        var upper = name.toUpperCase(java.util.Locale.ROOT);
-        return upper.startsWith("META-INF/")
-                && (upper.endsWith(".SF") || upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"));
-    }
-
-    /** {@return whether the manifest line is a per-entry digest, which a patched class invalidates} */
-    private static boolean isDigestLine(String line) {
-        var colon = line.indexOf(':');
-        if (colon < 0) {
-            return false;
-        }
-        var key = line.substring(0, colon).trim().toLowerCase(java.util.Locale.ROOT);
-        return key.endsWith("-digest") || key.equals("signature-version") || key.equals("signature-algorithm");
-    }
-
     public static Path patchJar(Path jarPath, TargetResolver resolver,
             Map<String, Map<String, String>> accessorRenames) {
         if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_JAR_PATCHER)) {
@@ -1023,8 +626,8 @@ public final class MixinJarPatcher {
         // as fast as the platform's own start. The stamp covers the jar itself, the game content (a
         // platform update changes what has to be patched) and the bridge (a bridge update changes how).
         // Delete the cache directory or pass -Dneofobric.noPatchCache=true to force a rebuild.
-        var stamp = patchCacheStamp(jarPath, resolver);
-        var cached = readPatchCache(jarPath, stamp);
+        var stamp = PatchCache.patchCacheStamp(jarPath, resolver);
+        var cached = PatchCache.readPatchCache(jarPath, stamp);
         if (cached != null) {
             return cached;
         }
@@ -1099,46 +702,12 @@ public final class MixinJarPatcher {
                 if (entry.isDirectory()) {
                     continue;
                 }
-                // NeoFobric: a Fabric mod's partial assets/minecraft/font/default.json replaces the
-                // vanilla font when Fabric API's resource loader registers the mod pack, dropping
-                // unifont and turning every CJK glyph into a box (YACL 3.9.7 ships one that only
-                // adds a reset icon). Keep files that still reference unifont (a full font
-                // replacement); drop the partial ones from the patched copy.
-                if (entry.getName().equals("assets/minecraft/font/default.json")
-                        && !BridgeOptions.system().enabled(BridgeOptions.Option.KEEP_FABRIC_DEFAULT_FONT)) {
-                    var fontJson = new String(readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
-                    if (!fontJson.contains("unifont")) {
-                        LOGGER.info("[NeoFobric] Dropped {} from {} so it cannot replace the vanilla font",
-                                entry.getName(), jarPath.getFileName());
-                        continue;
-                    }
+                if (JarEntryPolicy.shouldDropPartialDefaultFont(jarPath, zip, entry)) {
+                    continue;
                 }
                 entries.add(entry.getName());
-                var resourceCompat = net.neoforged.fabricbridge.compbridlnk.MixinConfigCompat.patch(
-                        jarPath.getFileName().toString(), entry.getName(), () -> readEntry(zip, entry));
-                if (resourceCompat.changed()) {
-                    patched.put(entry.getName(), resourceCompat.replacement());
-                }
-                for (var generated : resourceCompat.generated()) {
-                    entries.add(generated.path());
-                    patched.put(generated.path(), generated.bytes());
-                }
-                if (!platformShading.isEmpty() && !entry.getName().endsWith(".class")) {
-                    // Text entries name the shaded classes too: a Fabric class tweaker injects the missing
-                    // interface into the game's own lookup class by name, and it is read after this pass, so
-                    // it has to move with them or the tweaker asks for a class that is gone.
-                    var textBytes = readEntry(zip, entry);
-                    var text = new String(textBytes, java.nio.charset.StandardCharsets.UTF_8);
-                    var rewritten = text;
-                    for (var moved : platformShading.entrySet()) {
-                        rewritten = rewritten.replace(moved.getKey(), moved.getValue())
-                                .replace(moved.getKey().replace('/', '.'), moved.getValue().replace('/', '.'));
-                    }
-                    if (!rewritten.equals(text)) {
-                        patched.put(entry.getName(), rewritten.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        LOGGER.info("[NeoFobric] Moved the shaded classes in {}", entry.getName());
-                    }
-                }
+                JarEntryPolicy.applyResourceCompat(jarPath, zip, entry, entries, patched);
+                JarEntryPolicy.applyShadedTextRewrite(zip, entry, platformShading, patched);
                 if (!entry.getName().endsWith(".class")) {
                     continue;
                 }
@@ -1204,7 +773,7 @@ public final class MixinJarPatcher {
             // Nothing to realign: drop a stale copy from an earlier run so the game layer goes back
             // to the untouched jar.
             deleteQuietly(patchedPath);
-            writePatchCache(jarPath, stamp, false);
+            PatchCache.writePatchCache(jarPath, stamp, false);
             return jarPath;
         }
 
@@ -1237,35 +806,13 @@ public final class MixinJarPatcher {
             // the unpatched jar as well, so they go too - a patched copy cannot be verified either way.
             var signaturesStale = !patched.isEmpty();
             for (var name : entries) {
-                if (signaturesStale && isSignatureEntry(name)) {
+                if (signaturesStale && JarEntryPolicy.isSignatureEntry(name)) {
                     continue;
                 }
                 var entry = zip.getEntry(name);
                 var replacement = patched.get(name);
                 if (signaturesStale && replacement == null && "META-INF/MANIFEST.MF".equals(name) && entry != null) {
-                    var stripped = new java.io.ByteArrayOutputStream();
-                    try (var in = zip.getInputStream(entry);
-                            var reader = new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
-                        String line;
-                        var droppingDigest = false;
-                        while ((line = reader.readLine()) != null) {
-                            if (isDigestLine(line)) {
-                                // The value wraps at 72 bytes; its continuation lines start with a space
-                                // and have to go too, or they attach to the preceding attribute.
-                                droppingDigest = true;
-                                continue;
-                            }
-                            if (droppingDigest && line.startsWith(" ")) {
-                                continue;
-                            }
-                            droppingDigest = false;
-                            stripped.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                            stripped.write('\r');
-                            stripped.write('\n');
-                        }
-                    }
-                    replacement = stripped.toByteArray();
+                    replacement = JarEntryPolicy.stripManifestDigests(zip, entry);
                 }
                 var outEntry = new ZipEntry(name);
                 if (entry != null && entry.getMethod() == ZipEntry.STORED && replacement == null) {
@@ -1315,49 +862,19 @@ public final class MixinJarPatcher {
             LOGGER.info("[NeoFobric] Realigned Mixin handler(s) in {} of {}", name, jarPath.getFileName());
         }
         if (patchedPath.equals(realignedPath(jarPath))) {
-            writePatchCache(jarPath, stamp, true);
+            PatchCache.writePatchCache(jarPath, stamp, true);
         } else {
             // The copy landed beside the canonical path because the previous one is open in this
             // process. Claiming the canonical path is patched would hand the next launch the stale,
             // locked file - the one without this pass output - so no stamp is written and the next
             // launch patches again, when the file is no longer open.
-            deleteQuietly(patchCacheFile(jarPath));
+            deleteQuietly(PatchCache.patchCacheFile(jarPath));
         }
         return patchedPath;
     }
 
-
-
-    /**
-     * Removes {@code @Accessor}/{@code @Invoker} members from an accessor mixin when the target class
-     * already provides them.
-     *
-     * <p>NeoForge adds members that pure Fabric Minecraft does not have, so a Fabric accessor mixin
-     * can end up requesting one of them. The bridge used to drop such a mixin from its config
-     * entirely, which makes Mixin refuse to load the accessor interface at all
-     * ({@code IllegalClassLoadError: Illegal classload request for accessor mixin ... the mixin is
-     * missing from <config> and the mixin has not been applied}). That error fires the moment any
-     * Fabric code touches the interface - in practice during a multiplayer login - and disconnects
-     * the player, while singleplayer never touches it.
-     *
-     * <p>Trimming only the clashing member keeps the mixin registered, so Mixin still applies it and
-     * still generates the interface with its remaining accessors. The removed accessor is harmless:
-     * the member it exposed already exists on the target class.
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing had to be trimmed
-     */
-
-
-
-
-
-
-
-
-
-
     /** The Fabric environment name for this run, or {@code null} when it cannot be told. */
-    private static String currentEnvironmentName() {
+    static String currentEnvironmentName() {
         try {
             return net.neoforged.fabricbridge.FabricBridge.toEnvType(net.neoforged.fml.loading.FMLEnvironment.getDist()).name();
         } catch (Throwable t) {
@@ -1365,14 +882,7 @@ public final class MixinJarPatcher {
         }
     }
 
-
-
-
-
-
-
-
-    private static void deleteQuietly(Path path) {
+    static void deleteQuietly(Path path) {
         try {
             Files.deleteIfExists(path);
         } catch (IOException e) {
@@ -1400,4 +910,8 @@ public final class MixinJarPatcher {
                 target.getFileName(), alternative.getFileName());
         return alternative;
     }
+    public static void invalidatePatchCache(Path jarPath) {
+        PatchCache.invalidatePatchCache(jarPath);
+    }
+
 }

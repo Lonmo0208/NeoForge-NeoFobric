@@ -27,7 +27,6 @@ public final class PassContext {
     private final BiConsumer<String, byte[]> generatedEntrySink;
     private String entryName;
     private boolean entryMoved;
-    private boolean entryAborted;
 
     public PassContext(Path jarPath, TargetSession targets, Set<String> jarInterfaces,
             Map<String, Map<String, String>> accessorRenames, Map<String, String> platformShading,
@@ -94,24 +93,16 @@ public final class PassContext {
         return environmentName;
     }
 
-    /** Moves the entry to a new jar path and aborts the remaining passes for it. */
+    /** Moves the entry to a new jar path and stops the remaining passes for it. */
     public void moveEntry(String newEntryName) {
         this.entryName = newEntryName;
         this.entryMoved = true;
-        this.entryAborted = true;
     }
 
     public boolean entryMoved() {
         return entryMoved;
     }
 
-    public void abortEntry() {
-        this.entryAborted = true;
-    }
-
-    public boolean entryAborted() {
-        return entryAborted;
-    }
 
     public void recordAccessClass(byte[] classBytes) {
         accessClassSink.accept(classBytes);
