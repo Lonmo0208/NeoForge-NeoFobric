@@ -67,6 +67,34 @@ class FabricModScannerTest {
     }
 
     @Test
+    void leavesFabricJarsWithNeoForgeLoaderServicesToFml() throws IOException {
+        assertTrue(FabricModScanner.isNeoForgeLoaderServiceEntry(
+                "META-INF/services/net.neoforged.neoforgespi.transformation.ClassProcessorProvider"));
+        assertTrue(FabricModScanner.isNeoForgeLoaderServiceEntry(
+                "META-INF/services/cpw.mods.modlauncher.api.ITransformationService"));
+        assertFalse(FabricModScanner.isNeoForgeLoaderServiceEntry(
+                "META-INF/services/customskinloader.bootstrap.transformer.TransformationRuleProvider"));
+        assertFalse(FabricModScanner.isNeoForgeLoaderServiceEntry(
+                "META-INF/services/java.nio.file.spi.FileSystemProvider"));
+
+        var entries = new LinkedHashMap<String, byte[]>();
+        entries.put("fabric.mod.json",
+                "{\"schemaVersion\":1,\"id\":\"demo_bootstrap\",\"version\":\"1.0.0\"}"
+                        .getBytes(StandardCharsets.UTF_8));
+        entries.put("META-INF/services/net.neoforged.neoforgespi.transformation.ClassProcessorProvider",
+                "demo.Processor\n".getBytes(StandardCharsets.UTF_8));
+        entries.put("demo/Processor.class", new byte[] {1});
+        var jar = tempDir.resolve("universal.jar");
+        writeJar(jar, entries);
+
+        var fabricJars = new LinkedHashMap<Path, FabricModInfo>();
+        FabricModScanner.examineJar(jar, fabricJars, 0);
+
+        assertTrue(fabricJars.isEmpty());
+        assertTrue(FabricJarRegistry.isForeignModPath(jar));
+    }
+
+    @Test
     void readsJarJarPathsAndFmlModTypeManifest() throws IOException {
         var jar = tempDir.resolve("mod.jar");
         try (var out = new ZipOutputStream(Files.newOutputStream(jar))) {

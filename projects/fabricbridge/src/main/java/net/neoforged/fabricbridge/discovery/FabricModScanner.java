@@ -194,6 +194,37 @@ final class FabricModScanner {
      * {@code Illegal version number specified}, and that exception aborts discovery - not one mod, the
      * whole launch. The same jar usually carries a complete fabric.mod.json, so its Fabric build can run.
      */
+    /**
+     * {@return whether the jar registers an implementation of a NeoForge/Forge loader SPI through
+     * {@code META-INF/services}} Such a jar is already loaded and used by FML on its own; loading its
+     * {@code fabric.mod.json} side as well would run the same mod twice.
+     */
+    static boolean declaresNeoForgeLoaderService(JarContents contents) {
+        var found = new boolean[1];
+        try {
+            contents.visitContent((name, resource) -> {
+                if (!found[0] && isNeoForgeLoaderServiceEntry(name)) {
+                    found[0] = true;
+                }
+            });
+        } catch (RuntimeException e) {
+            LOGGER.debug("[NeoFobric] Could not scan the service entries of a jar", e);
+        }
+        return found[0];
+    }
+
+    static boolean isNeoForgeLoaderServiceEntry(String name) {
+        if (!name.startsWith("META-INF/services/")) {
+            return false;
+        }
+        var service = name.substring("META-INF/services/".length());
+        return service.startsWith("net.neoforged.neoforgespi.")
+                || service.startsWith("net.neoforged.fml.")
+                || service.startsWith("cpw.mods.modlauncher.api.")
+                || service.startsWith("net.minecraftforge.forgespi.")
+                || service.startsWith("net.minecraftforge.fml.");
+    }
+
     static boolean hasUnresolvedFmlVersion(byte[] toml) {
         var text = new String(toml, java.nio.charset.StandardCharsets.UTF_8);
         var matcher = java.util.regex.Pattern.compile("(?m)^\\s*version\\s*=\\s*\"([^\"]*)\"").matcher(text);
@@ -306,6 +337,18 @@ final class FabricModScanner {
                 // Torchflower declares the Maven range "[26.1,26.2)", which Fabric's predicate parser does
                 // not understand). Nested Fabric-only jars of an FML mod stay FML's business; the view mods
                 // written for fabric-loader still expose the parent's metadata for isModLoaded probes.
+                return;
+            } else if (metadata != null && bundledBy.isEmpty() && declaresNeoForgeLoaderService(jar)) {
+                // A multi-loader jar can register a NeoForge class processor/locator through the loader's
+                // SPI without declaring neoforge.mods.toml (CustomSkinLoader's universal jar does). FML
+                // already runs that side; claiming the same jar as a Fabric mod as well loads its Fabric
+                // classes a second time and lets its Fabric mixin-plugin transformations run over classes
+                // the NeoForge processor already transformed, where a required rule no longer matches.
+                LOGGER.info("[NeoFobric] Leaving {} to FML - it provides NeoForge loader services and its NeoForge"
+                        + " side is the one running", path.getFileName());
+                FabricJarRegistry.markForeignModPath(path);
+                noteFmlSidePackages(path);
+                BridgeFabricModLocator.fmlSideJarCount++;
                 return;
             }
             // Below NeoForge sits Fabric. A Fabric build that also ships a stray legacy mods.toml is still a
