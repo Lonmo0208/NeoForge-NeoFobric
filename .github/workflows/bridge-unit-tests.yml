@@ -49,4 +49,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run bridge unit tests
-        run: ./gradlew :fabricbridge:test --no-configuration-cache
+        run: |
+          # Maven Central occasionally answers 429 when the full matrix starts with cold caches;
+          # retry a few times before treating the run as a real failure.
+          for attempt in 1 2 3; do
+            if ./gradlew :fabricbridge:test --no-configuration-cache; then
+              exit 0
+            fi
+            if [ "$attempt" = "3" ]; then
+              exit 1
+            fi
+            echo "Bridge unit tests failed on attempt ${attempt}; retrying after a short backoff"
+            sleep $((attempt * 15))
+          done
