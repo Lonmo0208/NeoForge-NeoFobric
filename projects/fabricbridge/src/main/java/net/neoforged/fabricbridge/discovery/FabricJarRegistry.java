@@ -129,7 +129,7 @@ public final class FabricJarRegistry {
     }
 
     /**
-     * { all registered Fabric mods as an unmodifiable snapshot of path to metadata}
+     * {@return all registered Fabric mods as an unmodifiable snapshot of path to metadata}
      */
     public static java.util.SequencedMap<Path, FabricModInfo> getEntries() {
         // A ConcurrentHashMap has no order, but the composite module resolves duplicate entries by the order

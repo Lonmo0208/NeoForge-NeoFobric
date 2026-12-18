@@ -1,7 +1,7 @@
 package net.neoforged.fabricbridge.patch;
 
 import java.util.Set;
-import net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor;
+import net.neoforged.fabricbridge.transform.FabricEnumExtensionTargets;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
 
@@ -44,7 +44,7 @@ public final class NoteFabricEnumExtensionsPass implements ClassPass {
         for (var target : Set.copyOf(MixinAsmSupport.mixinTargets(node))) {
             var targetClass = resolver.apply(target);
             if (targetClass != null && targetClass.length > 0) {
-                NeoFobricClassTweakerProcessor.registerEnumExtensionTarget(target);
+                FabricEnumExtensionTargets.register(target);
             }
         }
         return null;

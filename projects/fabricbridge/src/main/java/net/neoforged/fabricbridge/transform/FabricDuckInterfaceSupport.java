@@ -1,7 +1,5 @@
 package net.neoforged.fabricbridge.transform;
 
-import net.neoforged.fabricbridge.reflect.Reflect;
-import net.neoforged.fabricbridge.config.BridgeOptions;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -16,15 +14,8 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import net.fabricmc.loader.impl.FabricLoaderImpl;
-import net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker;
 import net.neoforged.fml.jarcontents.JarContents;
-import net.neoforged.fabricbridge.FabricBridge;
-import net.neoforged.fabricbridge.compbridlnk.PolymerCompat;
-import net.neoforged.fabricbridge.compbridlnk.SodiumCompat;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
-import net.neoforged.neoforgespi.transformation.ClassProcessor;
-import net.neoforged.neoforgespi.transformation.ProcessorName;
 
 /** Synthesises Fabric duck-interface and accessor members onto transformed classes. */
 final class FabricDuckInterfaceSupport {

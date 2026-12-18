@@ -5,8 +5,6 @@
 
 package net.neoforged.fabricbridge.transform;
 
-import net.neoforged.fabricbridge.reflect.Reflect;
-
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import java.io.IOException;
@@ -17,21 +15,12 @@ import java.util.Set;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import net.fabricmc.loader.impl.FabricLoaderImpl;
-import net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker;
-import net.neoforged.fml.jarcontents.JarContents;
 import net.neoforged.fabricbridge.FabricBridge;
 import net.neoforged.fabricbridge.compbridlnk.PolymerCompat;
-import net.neoforged.fabricbridge.compbridlnk.SodiumCompat;
-import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
 import net.neoforged.neoforgespi.transformation.ClassProcessor;
 import net.neoforged.neoforgespi.transformation.ProcessorName;
 
@@ -59,16 +48,11 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
      * therefore drops the marker from exactly the classes a Fabric enum extension targets, detected from the
      * mixin itself rather than from a list of mods, and Mixin's own extension then applies as it does on Fabric.
      */
-    private static final Set<String> ENUM_EXTENSION_TARGETS = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
     private static final String I_EXTENSIBLE_ENUM = "net/neoforged/fml/common/asm/enumextension/IExtensibleEnum";
 
     /** Marks a game enum that some Fabric mixin extends, so the marker interface can step aside. */
     public static void registerEnumExtensionTarget(String targetInternalName) {
-        if (ENUM_EXTENSION_TARGETS.add(targetInternalName)) {
-            LOGGER.info("[NeoFobric] {} is enum-extended by a Fabric mixin; the platform's IExtensibleEnum marker will be dropped from it",
-                    targetInternalName.replace('/', '.'));
-        }
+        FabricEnumExtensionTargets.register(targetInternalName);
     }
 
     private static final String FABRIC_CHANNELED_ADDON =
@@ -440,7 +424,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
                 && !FABRIC_ITEM_STACK.equals(context.node().name)
                 && !WIDEN_PRIVATE_MEMBERS.containsKey(context.node().name)
                 && !InjectedInterfaceSource.get().containsKey(context.node().name)
-                && !ENUM_EXTENSION_TARGETS.contains(context.node().name)
+                && !FabricEnumExtensionTargets.contains(context.node().name)
                 && !net.neoforged.fabricbridge.compbridlnk.OwoCompat.handlesClass(context.node().name)
                 && !FabricClassTweakerRules.isFabricClassTweakerTarget(context.node().name)
                 && !FabricClassTweakerRules.fabricAccessRules().touches(context.node().name)) {
@@ -462,7 +446,7 @@ public final class NeoFobricClassTweakerProcessor implements ClassProcessor {
         }
         // A Fabric enum extension cannot apply while the platform's marker sits on the class - FML rejects the
         // mixin for it - and a Fabric mod has no way to know about the platform API that marker stands for.
-        if (ENUM_EXTENSION_TARGETS.contains(node.name) && node.interfaces.remove(I_EXTENSIBLE_ENUM)) {
+        if (FabricEnumExtensionTargets.contains(node.name) && node.interfaces.remove(I_EXTENSIBLE_ENUM)) {
             changed = true;
             LOGGER.info("[NeoFobric] Dropped the IExtensibleEnum marker from {} so the Fabric enum extension applies",
                     node.name.replace('/', '.'));
