@@ -30,18 +30,18 @@ class MixinJarPatcherTest {
 
     @Test
     void countsEveryParameterKind() {
-        assertEquals(0, MixinJarPatcher.countParameters("()V"));
-        assertEquals(1, MixinJarPatcher.countParameters("(I)V"));
-        assertEquals(2, MixinJarPatcher.countParameters("(Ljava/lang/String;I)Z"));
+        assertEquals(0, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("()V"));
+        assertEquals(1, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("(I)V"));
+        assertEquals(2, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("(Ljava/lang/String;I)Z"));
         // Primitives are parameters too - dropping them was the bug that shifted every later index.
-        assertEquals(3, MixinJarPatcher.countParameters("(JDF)V"));
-        assertEquals(1, MixinJarPatcher.countParameters("(Z)Ljava/lang/Object;"));
+        assertEquals(3, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("(JDF)V"));
+        assertEquals(1, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("(Z)Ljava/lang/Object;"));
         // Arrays count once, whatever their depth.
-        assertEquals(2, MixinJarPatcher.countParameters("([I[[Ljava/lang/String;)V"));
-        assertEquals(1, MixinJarPatcher.countParameters("(Lnet/minecraft/core/BlockPos;)V"));
+        assertEquals(2, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("([I[[Ljava/lang/String;)V"));
+        assertEquals(1, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("(Lnet/minecraft/core/BlockPos;)V"));
         // A bare name (no parameter list) reads as none instead of running off the string.
-        assertEquals(0, MixinJarPatcher.countParameters("tick"));
-        assertEquals(0, MixinJarPatcher.countParameters(""));
+        assertEquals(0, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters("tick"));
+        assertEquals(0, net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.countParameters(""));
     }
 
     @Test
@@ -79,35 +79,35 @@ class MixinJarPatcherTest {
 
     @Test
     void parsesEveryAnchorSpellingMixinAccepts() {
-        var owned = MixinJarPatcher.parseAnchorMember(
+        var owned = net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parseAnchorMember(
                 "Lnet/minecraft/world/level/block/Block;getBlock()Lnet/minecraft/world/level/block/Block;");
         assertEquals("net/minecraft/world/level/block/Block", owned.owner());
         assertEquals("getBlock", owned.name());
         assertEquals("()Lnet/minecraft/world/level/block/Block;", owned.desc());
 
-        var bare = MixinJarPatcher.parseAnchorMember("getBlock()Lnet/minecraft/world/level/block/Block;");
+        var bare = net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parseAnchorMember("getBlock()Lnet/minecraft/world/level/block/Block;");
         assertNull(bare.owner());
         assertEquals("getBlock", bare.name());
 
         // The dotted spelling was invisible before: the whole prefix became the member name.
-        var dotted = MixinJarPatcher.parseAnchorMember(
+        var dotted = net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parseAnchorMember(
                 "net/minecraft/client/renderer/block/ModelBlockRenderer.<init>(ZZLnet/minecraft/client/color/block/BlockColors;)V");
         assertEquals("net/minecraft/client/renderer/block/ModelBlockRenderer", dotted.owner());
         assertEquals("<init>", dotted.name());
         assertEquals("(ZZLnet/minecraft/client/color/block/BlockColors;)V", dotted.desc());
 
-        var field = MixinJarPatcher.parseAnchorMember("Lnet/minecraft/world/item/ItemStack;trustedNormals:Z");
+        var field = net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parseAnchorMember("Lnet/minecraft/world/item/ItemStack;trustedNormals:Z");
         assertEquals("net/minecraft/world/item/ItemStack", field.owner());
         assertEquals("trustedNormals", field.name());
         assertEquals("Z", field.desc());
 
-        assertNull(MixinJarPatcher.parseAnchorMember(""));
+        assertNull(net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parseAnchorMember(""));
     }
 
     @Test
     void readsHandlerParametersWithoutLosingThePrimitives() {
         var handler = new MethodNode(Opcodes.ACC_PRIVATE, "handler", "(IDLjava/lang/String;)V", null, null);
-        assertEquals(List.of("I", "D", "Ljava/lang/String;"), MixinJarPatcher.parametersFor(handler));
+        assertEquals(List.of("I", "D", "Ljava/lang/String;"), net.neoforged.fabricbridge.patch.RetargetMovedAnchorsPass.parametersFor(handler));
         // A handler with no parameter annotations carries no sugar, so no index is skipped.
         assertFalse(net.neoforged.fabricbridge.patch.MixinAsmSupport.hasSugar(handler, 0));
         assertFalse(net.neoforged.fabricbridge.patch.MixinAsmSupport.declaresSugar(null));
