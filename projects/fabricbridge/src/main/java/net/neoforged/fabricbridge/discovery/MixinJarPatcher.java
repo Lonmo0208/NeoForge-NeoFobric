@@ -1847,155 +1847,9 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-    /**
-     * Points Fabric's item damage hook at the call NeoForge redirected it through.
-     *
-     * <p>Fabric's {@code CustomDamageHandler} hook wraps the call from
-     * {@code ItemStack#hurtAndBreak(int, LivingEntity, EquipmentSlot)} into the vanilla
-     * {@code hurtAndBreak(int, ServerLevel, ServerPlayer, Consumer)}. NeoForge added a
-     * {@code LivingEntity} overload - so a non-player owner can be carried through to its own damage hooks -
-     * and sends the entry point through that one instead, which leaves the wrap without an invocation.
-     * ForgifiedFabricAPI retargets the annotation and widens the handler's {@code ServerPlayer} parameter to
-     * {@code LivingEntity}; this does the same to the compiled mixin. Both types are references, so the
-     * parameter's local slot and the body (which only hands the value back to {@code original.call}) are
-     * unaffected.
-     *
-     * @return the class bytes with the hook retargeted, or the original when nothing needed to change
-     */
-    private static byte[] retargetItemStackDamageHook(byte[] classBytes, String entryName) {
-        if (!"net/fabricmc/fabric/mixin/item/ItemStackMixin".equals(entryName.replace(".class", ""))) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
 
-        var playerOverload = "hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;Lnet/minecraft/server/level/ServerPlayer;";
-        var entityOverload = "hurtAndBreak(ILnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;";
-        var changed = false;
-        for (var method : node.methods) {
-            for (var annotation : allAnnotationsOf(method)) {
-                var at = readAnnotationValue(annotation, "at");
-                var target = at == null ? null : readStringValue(at, "target");
-                if (target == null || !target.contains(playerOverload)) {
-                    continue;
-                }
-                writeStringValue(at, "target", target.replace(playerOverload, entityOverload));
-                changed |= retypeParameter(method, "net/minecraft/server/level/ServerPlayer", "net/minecraft/world/entity/LivingEntity");
-            }
-        }
 
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed Fabric's item damage hook at the overload NeoForge routes damage through");
-        // The parameter type changed; existing StackMapTable frames still name the old type.
-        var writer = frameWriter();
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
-    /** Rewrites one reference parameter type of a mixin handler, descriptor and debug info together. */
-    private static boolean retypeParameter(org.objectweb.asm.tree.MethodNode method, String fromInternal, String toInternal) {
-        var from = "L" + fromInternal + ";";
-        var to = "L" + toInternal + ";";
-        if (!method.desc.contains(from)) {
-            return false;
-        }
-        method.desc = method.desc.replace(from, to);
-        if (method.localVariables != null) {
-            for (var local : method.localVariables) {
-                if (from.equals(local.desc)) {
-                    local.desc = to;
-                }
-            }
-        }
-        for (var instruction : method.instructions) {
-            if (instruction instanceof org.objectweb.asm.tree.TypeInsnNode type && from.equals(type.desc)) {
-                type.desc = to;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Re-bounds Fabric's block-entity unload hook inside {@code LevelChunk#getBlockEntity}.
-     *
-     * <p>Fabric fires {@code ServerBlockEntityEvents.BLOCK_ENTITY_UNLOAD} there by redirecting the pending
-     * block-entity map's {@code remove}, bounded by a slice that starts at {@code createBlockEntity} - a call
-     * NeoForge's {@code getBlockEntity} no longer makes, so the slice matches nothing and the mixin class
-     * fails as a whole. That also silences the load and unload events next to it, which is why block entities
-     * were still being tracked as loaded when a world closed
-     * ({@code Mismatch in tracked blockentities, expected 0} in Fabric's own lifecycle test). ForgifiedFabricAPI
-     * bounds the same redirect with the {@code pendingBlockEntities} field read instead; this drops that
-     * slice in the same shape.
-     *
-     * @return the class bytes with the slice swapped, or the original when nothing needed to change
-     */
-    private static byte[] retargetLevelChunkBlockEntityRemoval(byte[] classBytes, String entryName) {
-        // Both sides carry the same redirect: the server module keeps the load/unload pair in its event package,
-        // while the client module has a module of its own for the same trick, and each needs the same re-bounding.
-        var internal = entryName.replace(".class", "");
-        if (!"net/fabricmc/fabric/mixin/event/lifecycle/server/LevelChunkMixin".equals(internal)
-                && !"net/fabricmc/fabric/mixin/event/lifecycle/client/LevelChunkMixin".equals(internal)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        // The redirect on the pending map, as Fabric compiles it: (Map, Object)Object.
-        var removed = false;
-        for (var method : node.methods) {
-            if (!"(Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;".equals(method.desc)) {
-                continue;
-            }
-            for (var annotation : allAnnotationsOf(method)) {
-                var at = readAnnotationValue(annotation, "at");
-                var target = at == null ? null : readStringValue(at, "target");
-                if (target == null || !target.startsWith("Ljava/util/Map;remove(")) {
-                    continue;
-                }
-                var slice = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Slice;");
-                var to = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/At;");
-                to.visit("value", "FIELD");
-                to.visit("target", "Lnet/minecraft/world/level/chunk/LevelChunk;pendingBlockEntities:Ljava/util/Map;");
-                to.visit("opcode", org.objectweb.asm.Opcodes.GETFIELD);
-                slice.visit("to", to);
-                writeAnnotationValue(annotation, "slice", slice);
-                removed = true;
-            }
-        }
-
-        if (!removed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Re-bounded Fabric's block-entity unload hook to the pending block entity map");
-        return writeClass(node);
-    }
-
-    /** Replaces (or adds) a nested-annotation element. */
-    private static void writeAnnotationValue(AnnotationNode annotation, String name, AnnotationNode value) {
-        if (annotation.values == null) {
-            annotation.values = new java.util.ArrayList<>();
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (name.equals(annotation.values.get(i))) {
-                annotation.values.set(i + 1, value);
-                return;
-            }
-        }
-        annotation.values.add(name);
-        annotation.values.add(value);
-    }
 
     /**
      * Injection targets whose method NeoForge moved the body of, named per allowlisted mixin class.
@@ -3319,58 +3173,9 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    private static java.util.List<AnnotationNode> allAnnotationsOf(org.objectweb.asm.tree.MethodNode method) {        var all = new java.util.ArrayList<AnnotationNode>();
-        if (method.visibleAnnotations != null) {
-            all.addAll(method.visibleAnnotations);
-        }
-        if (method.invisibleAnnotations != null) {
-            all.addAll(method.invisibleAnnotations);
-        }
-        return all;
-    }
 
 
-    /**
-     * {@return the nested annotation a named annotation element holds, or null}
-     *
-     * <p>Also reads the single-element array form: a handler's {@code at = @At(...)} reaches the class file as a
-     * one-element array, so a reader that only knows the plain form silently sees no anchor at all.
-     */
-    private static AnnotationNode readAnnotationValue(AnnotationNode annotation, String name) {
-        if (annotation.values == null) {
-            return null;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (!name.equals(annotation.values.get(i))) {
-                continue;
-            }
-            if (annotation.values.get(i + 1) instanceof AnnotationNode nested) {
-                return nested;
-            }
-            if (annotation.values.get(i + 1) instanceof java.util.List<?> list && list.size() == 1
-                    && list.get(0) instanceof AnnotationNode nested) {
-                return nested;
-            }
-        }
-        return null;
-    }
 
-    /** Replaces the string a named annotation element holds, in both the plain and the single-element list form. */
-    private static void writeStringValue(AnnotationNode annotation, String name, String replacement) {
-        if (annotation.values == null) {
-            return;
-        }
-        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
-            if (!name.equals(annotation.values.get(i))) {
-                continue;
-            }
-            if (annotation.values.get(i + 1) instanceof String) {
-                annotation.values.set(i + 1, replacement);
-            } else if (annotation.values.get(i + 1) instanceof java.util.List<?> list && list.size() == 1 && list.get(0) instanceof String) {
-                annotation.values.set(i + 1, java.util.List.of(replacement));
-            }
-        }
-    }
 
     /**
      * Makes a Fabric mod's resource lookups see the jar it was loaded from.
@@ -4805,12 +4610,12 @@ public final class MixinJarPatcher {
                 if (anvilInjectionsRetargeted != null) {
                     versionMoved = anvilInjectionsRetargeted;
                     patched.put(entry.getName(), versionMoved);                }
-                var damageHookRetargeted = retargetItemStackDamageHook(versionMoved, entry.getName());
+                var damageHookRetargeted = net.neoforged.fabricbridge.patch.RetargetItemStackDamageHookPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (damageHookRetargeted != null) {
                     versionMoved = damageHookRetargeted;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var chunkRemovalRetargeted = retargetLevelChunkBlockEntityRemoval(versionMoved, entry.getName());
+                var chunkRemovalRetargeted = net.neoforged.fabricbridge.patch.RetargetLevelChunkBlockEntityRemovalPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (chunkRemovalRetargeted != null) {
                     versionMoved = chunkRemovalRetargeted;
                     patched.put(entry.getName(), versionMoved);
@@ -4837,7 +4642,7 @@ public final class MixinJarPatcher {
                     versionMoved = flowerPotAnchorRetargeted;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var lambdaOverwritesPublicised = publiciseLambdaOverwrites(versionMoved, entry.getName());
+                var lambdaOverwritesPublicised = net.neoforged.fabricbridge.patch.PubliciseLambdaOverwritesPass.INSTANCE.apply(versionMoved, entry.getName());
                 if (lambdaOverwritesPublicised != null) {
                     versionMoved = lambdaOverwritesPublicised;
                     patched.put(entry.getName(), versionMoved);
@@ -5509,49 +5314,6 @@ public final class MixinJarPatcher {
         return findAnnotation(method, descriptor) != null;
     }
 
-    /**
-     * Raises a private {@code @Overwrite} of a synthetic lambda to public.
-     *
-     * <p>A lambda handler compiled private fails Mixin's visibility conformance the moment the runtime
-     * target method is anything but private - ViaFabricPlus's 1.12.2 useItemOn packet-lambda overwrite
-     * died with "cannot reduce visibility of PUBLIC target method" even though the platform's own widen
-     * scan had deliberately left the lambda private for it (measured: the exclusion worked, the public
-     * target came from the merged context, and the mixin was refused wholesale). A {@code lambda$}
-     * member is a compilation detail with no external callers, so the merged method being public costs
-     * nothing and is immune to whoever widens the target.
-     */
-    private static byte[] publiciseLambdaOverwrites(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class") || !entryName.contains("mixin")) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            if ((method.access & Opcodes.ACC_PRIVATE) == 0
-                    || !method.name.startsWith("lambda$")
-                    || findAnnotation(method, "Lorg/spongepowered/asm/mixin/Overwrite;") == null) {
-                continue;
-            }
-            method.access = (method.access & ~Opcodes.ACC_PRIVATE) | Opcodes.ACC_PUBLIC;
-            changed = true;
-            LOGGER.info("[NeoFobric] Raised the private lambda overwrite {}#{} to public so the visibility conformance cannot refuse it",
-                    node.name.replace('/', '.'), method.name);
-        }
-
-        if (!changed) {
-            return null;
-        }
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
 
 
@@ -5914,11 +5676,6 @@ public final class MixinJarPatcher {
         return writeClass(node);
     }
 
-    private static byte[] writeClass(ClassNode node) {
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
 
     /** Reads one zip entry, closing the inflater stream; {@code readAllBytes} alone leaks it. */
