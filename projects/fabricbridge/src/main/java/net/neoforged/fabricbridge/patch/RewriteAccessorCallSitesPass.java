@@ -3,8 +3,6 @@ package net.neoforged.fabricbridge.patch;
 import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
 
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.Map;

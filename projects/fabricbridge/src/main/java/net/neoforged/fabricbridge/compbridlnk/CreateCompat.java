@@ -10,7 +10,6 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
@@ -61,7 +60,8 @@ public final class CreateCompat {
         var changed = false;
         for (var method : node.methods) {
             if (!"getBehaviour".equals(method.name)
-                    || !"(Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;)Lcom/zurrtum/create/api/behaviour/BlockEntityBehaviour;".equals(method.desc)) {
+                    || !("(Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;)"
+                            + "Lcom/zurrtum/create/api/behaviour/BlockEntityBehaviour;").equals(method.desc)) {
                 continue;
             }
             // An unconditional call, so no branch and no new stack map frames are needed; the guard lives in
@@ -156,7 +156,8 @@ public final class CreateCompat {
             }
         } catch (Throwable t) {
             if (PROBED.add("failed" + simpleName)) {
-                LOGGER.warn("[NeoFobric] Behaviour-lookup initialisation of {} failed - the block entity stays uninitialised and the next lookup will retry", simpleName, t);
+                LOGGER.warn("[NeoFobric] Behaviour-lookup initialisation of {} failed - the block entity stays"
+                                + " uninitialised and the next lookup will retry", simpleName, t);
             }
         }
     }

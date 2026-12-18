@@ -1,21 +1,10 @@
 package net.neoforged.fabricbridge.patch;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.function.Function;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
-import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.IincInsnNode;
-import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.ParameterNode;
-import org.objectweb.asm.tree.VarInsnNode;
 
 /** Reads and rewrites Mixin annotation values on ASM nodes. */
 final class MixinAnnotationSupport {
@@ -74,7 +63,8 @@ final class MixinAnnotationSupport {
         return null;
     }
 
-    static List<AnnotationNode> allAnnotationsOf(MethodNode method) {        var all = new ArrayList<AnnotationNode>();
+    static List<AnnotationNode> allAnnotationsOf(MethodNode method) {
+        var all = new ArrayList<AnnotationNode>();
         if (method.visibleAnnotations != null) {
             all.addAll(method.visibleAnnotations);
         }

@@ -3,20 +3,6 @@ package net.neoforged.fabricbridge.transform;
 import net.neoforged.fabricbridge.reflect.Reflect;
 import net.neoforged.fabricbridge.config.BridgeOptions;
 import java.io.IOException;
-import java.util.List;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.AbstractInsnNode;
-import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.FrameNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
-import org.objectweb.asm.tree.LdcInsnNode;
-import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.TypeInsnNode;
-import org.objectweb.asm.tree.VarInsnNode;
 import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.Mixins;
 import org.spongepowered.asm.service.IMixinService;
@@ -27,8 +13,6 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.mixin.FMLMixinService;
 import net.neoforged.fabricbridge.FabricBridge;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
-import net.neoforged.neoforgespi.transformation.ClassProcessor;
-import net.neoforged.neoforgespi.transformation.ProcessorName;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -495,7 +479,9 @@ final class FabricMixinConfigRegistrar {
 
         // Validate that the rewritten text is still valid JSON; fall back to the original otherwise.
         try (var reader = new net.fabricmc.loader.impl.lib.gson.JsonReader(
-                new java.io.InputStreamReader(new java.io.ByteArrayInputStream(relaxed.getBytes(java.nio.charset.StandardCharsets.UTF_8)), java.nio.charset.StandardCharsets.UTF_8))) {
+                new java.io.InputStreamReader(
+                        new java.io.ByteArrayInputStream(relaxed.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                        java.nio.charset.StandardCharsets.UTF_8))) {
             reader.setLenient(true);
             skipFully(reader);
         } catch (IOException e) {

@@ -5,8 +5,6 @@
 
 package net.neoforged.fabricbridge.discovery;
 
-import net.neoforged.fabricbridge.reflect.Reflect;
-
 import net.neoforged.fabricbridge.config.BridgeOptions;
 import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
 
@@ -17,36 +15,17 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import java.util.zip.ZipOutputStream;
 
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.AbstractInsnNode;
-import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.FrameNode;
-import org.objectweb.asm.tree.IincInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
-import org.objectweb.asm.tree.LabelNode;
-import org.objectweb.asm.tree.LocalVariableNode;
-import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.TypeInsnNode;
-import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import net.neoforged.fml.jarcontents.CompositeJarContents;
 import net.neoforged.fml.jarcontents.JarContents;
 import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.fabricbridge.transform.MixinHandlerDescriptorFixer;
 import net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor;
 
 /**
@@ -70,22 +49,6 @@ public final class MixinJarPatcher {
     private static final Logger LOGGER = LoggerFactory.getLogger(MixinJarPatcher.class);
 
     private MixinJarPatcher() {}
-
-    /**
-     * Moves Fabric's common-version channel off {@code c:version}.
-     *
-     * <p>Fabric and NeoForge both run a configuration-phase version handshake. NeoForge uses
-     * {@code minecraft:version} while Fabric uses {@code c:version}, and both sides resolve a payload
-     * purely by id - so when NeoForge's {@code CommonVersionPayload} reaches Fabric's registered codec
-     * the cast fails with {@code ClassCastException: neoforged...CommonVersionPayload cannot be cast to
-     * fabric...CommonVersionPayload}, which aborts the connection before a world can load.
-     *
-     * <p>Renaming the literal keeps Fabric's handshake working and makes the two protocols disjoint:
-     * both endpoints of this game are bridged, so the new id is consistent, and a mod that talks to a
-     * pure Fabric server is unaffected because retransforming only happens here.
-     *
-     * @return the class bytes with the literal replaced, or the original when it does not contain it
-     */
 
     /** Where a shaded platform-namespace class of a Fabric jar is moved to. */
     private static final String SHADED_PREFIX = "neofobric/shaded/";
@@ -787,85 +750,8 @@ public final class MixinJarPatcher {
         }
 
         // The realigned copy is never written over the original: on Windows the mod jar may still be
-        // held open, and replacing a file the game layer is about to read is not worth the risk. The
-        // original stays byte-identical for the user, and the copy lives in the bridge's own cache
-        // directory (see realignedPath).
-        try {
-            Files.createDirectories(patchedPath.getParent());
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(
-                    "NeoFobric failed to create the realigned-copy directory for " + jarPath, e);
-        }
-        // Write to a temporary file and move it into place only once it is complete. Writing the cache
-        // copy in place left a truncated jar behind when the process died mid-write, and the stamp from
-        // the previous successful run could still name it - the next launch then loaded a broken jar.
-        Path temporary;
-        try {
-            temporary = Files.createTempFile(patchedPath.getParent(), patchedPath.getFileName().toString(), ".tmp");
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(
-                    "NeoFobric failed to create a temporary realigned copy for " + jarPath, e);
-        }
-        try {
-            try (var zip = new ZipFile(jarPath.toFile());
-                    var out = new ZipOutputStream(Files.newOutputStream(temporary))) {
-            // A patched class no longer matches the digests its manifest carries, and Mixin refuses to apply
-            // a mixin whose digest does not check out ("SHA-384 digest error for ...", measured with
-            // ferritecore's Fabric build, whose jar lists one for every entry). The signature files describe
-            // the unpatched jar as well, so they go too - a patched copy cannot be verified either way.
-            var signaturesStale = !patched.isEmpty();
-            for (var name : entries) {
-                if (signaturesStale && JarEntryPolicy.isSignatureEntry(name)) {
-                    continue;
-                }
-                var entry = zip.getEntry(name);
-                var replacement = patched.get(name);
-                if (signaturesStale && replacement == null && "META-INF/MANIFEST.MF".equals(name) && entry != null) {
-                    replacement = JarEntryPolicy.stripManifestDigests(zip, entry);
-                }
-                var outEntry = new ZipEntry(name);
-                if (entry != null && entry.getMethod() == ZipEntry.STORED && replacement == null) {
-                    // Keep stored entries exactly as they are (size and CRC are mandatory then).
-                    outEntry.setMethod(ZipEntry.STORED);
-                    outEntry.setSize(entry.getSize());
-                    outEntry.setCompressedSize(entry.getSize());
-                    outEntry.setCrc(entry.getCrc());
-                }
-                out.putNextEntry(outEntry);
-                if (replacement != null) {
-                    out.write(replacement);
-                } else if (entry != null) {
-                    try (var in = zip.getInputStream(entry)) {
-                        in.transferTo(out);
-                    }
-                }
-                out.closeEntry();
-            }
-            }
-            try {
-                Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException
-                    | java.nio.file.FileAlreadyExistsException e) {
-                // Some Windows filesystems reject ATOMIC_MOVE when the target exists; a plain replace
-                // still completes before the cache stamp is written.
-                try {
-                    Files.move(temporary, patchedPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (java.nio.file.AccessDeniedException denied) {
-                    patchedPath = moveAside(temporary, patchedPath);
-                }
-            } catch (java.nio.file.AccessDeniedException denied) {
-                // The previous realigned copy is still open somewhere in this process (Windows then
-                // refuses to replace it). Writing the fully patched copy next to it keeps the launch
-                // going; this is the normal state after a bridge update, when every cache entry is
-                // rebuilt at once.
-                patchedPath = moveAside(temporary, patchedPath);
-            }
-        } catch (IOException e) {
-            deleteQuietly(temporary);
-            throw new java.io.UncheckedIOException(
-                    "NeoFobric failed to write the realigned copy of " + jarPath, e);
-        }
+        // held open, and replacing a file the game layer is about to read is not worth the risk.
+        patchedPath = PatchedJarWriter.writeRealignedCopy(jarPath, patchedPath, entries, patched);
 
         for (var name : patched.keySet()) {
             LOGGER.info("[NeoFobric] Realigned Mixin handler(s) in {} of {}", name, jarPath.getFileName());

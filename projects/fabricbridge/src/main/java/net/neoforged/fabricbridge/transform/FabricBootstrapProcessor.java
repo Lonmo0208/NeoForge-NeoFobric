@@ -5,11 +5,8 @@
 
 package net.neoforged.fabricbridge.transform;
 
-import net.neoforged.fabricbridge.reflect.Reflect;
-
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
-import java.io.IOException;
 import java.util.List;
 
 import org.objectweb.asm.Opcodes;
@@ -25,17 +22,8 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
-import org.spongepowered.asm.mixin.FabricUtil;
-import org.spongepowered.asm.mixin.Mixins;
-import org.spongepowered.asm.service.IMixinService;
-import org.spongepowered.asm.service.MixinService;
 
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.loading.FMLLoader;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.fml.loading.mixin.FMLMixinService;
 import net.neoforged.fabricbridge.FabricBridge;
-import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
 import net.neoforged.neoforgespi.transformation.ClassProcessor;
 import net.neoforged.neoforgespi.transformation.ProcessorName;
 import org.slf4j.Logger;
@@ -285,8 +273,8 @@ public final class FabricBootstrapProcessor implements ClassProcessor {
      *
      * <p>Closing it at the front of { BuiltInRegistries.bootStrap}'s freeze was one step too early for
      * Create's Fabric build: its { HoneycombItem} mixin loads { AllBlocks} while
-     * { Bootstrap.validate} builds the datapack registries, and that registration then dies with
-     * { Registry is already frozen}. The close point only ever mattered for how long the window stays
+     * {@code Bootstrap.validate} builds the datapack registries, and that registration then dies with
+     * {@code Registry is already frozen}. The close point only ever mattered for how long the window stays
      * open, and every write it must let through happens before this method returns.
      */
     private static boolean injectFreezeAtBootstrapTail(ClassNode node) {

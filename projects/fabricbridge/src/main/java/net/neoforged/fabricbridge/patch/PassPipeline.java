@@ -46,7 +46,7 @@ public final class PassPipeline {
 
     /**
      * Runs every pass in order until one moves the entry. A pass reports no change by returning
-     * { null} or the exact input array; such passes are skipped and not listed in { Result#applied()}.
+     * {@code null} or the exact input array; such passes are skipped and not listed in {@link Result#applied()}.
      */
     public Result apply(byte[] classBytes, PassContext context) {
         Objects.requireNonNull(context, "context");

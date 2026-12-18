@@ -8,7 +8,6 @@ package net.neoforged.fabricbridge;
 import net.neoforged.fabricbridge.reflect.Reflect;
 
 import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
