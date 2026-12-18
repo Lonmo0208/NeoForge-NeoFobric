@@ -508,4 +508,178 @@ public final class MixinAsmSupport {
         }
         return java.util.List.of();
     }
+
+    public static String rebuildMethodSignature(String signature, Type[] newArgs, int[] sigSource, Type[] oldArgs) {
+        var rest = signature;
+        var typeParams = "";
+        if (rest.startsWith("<")) {
+            var depth = 0;
+            var i = 0;
+            while (i < rest.length()) {
+                var c = rest.charAt(i);
+                if (c == '<') {
+                    depth++;
+                } else if (c == '>') {
+                    depth--;
+                    if (depth == 0) {
+                        i++;
+                        break;
+                    }
+                }
+                i++;
+            }
+            typeParams = rest.substring(0, i);
+            rest = rest.substring(i);
+        }
+        if (rest.isEmpty() || rest.charAt(0) != '(') {
+            return null;
+        }
+        var open = 0;
+        var close = rest.indexOf(')');
+        if (close < 0) {
+            return null;
+        }
+        var oldTokens = new ArrayList<String>();
+        var cursor = open + 1;
+        while (cursor < close) {
+            var end = signatureTokenEnd(rest, cursor);
+            if (end < 0 || end > close) {
+                return null;
+            }
+            oldTokens.add(rest.substring(cursor, end));
+            cursor = end;
+        }
+        if (oldTokens.size() != oldArgs.length) {
+            return null;
+        }
+        var rebuilt = new StringBuilder(typeParams).append('(');
+        for (var i = 0; i < newArgs.length; i++) {
+            var source = sigSource[i];
+            rebuilt.append(source >= 0 ? oldTokens.get(source) : newArgs[i].getDescriptor());
+        }
+        rebuilt.append(rest.substring(close));
+        return rebuilt.toString();
+    }
+
+    public static boolean declaresSugar(java.util.List<AnnotationNode>[] parameters) {
+        if (parameters == null) {
+            return false;
+        }
+        for (var annotations : parameters) {
+            if (annotations == null) {
+                continue;
+            }
+            for (var annotation : annotations) {
+                if (HOST_FRAME_SUGAR.contains(annotation.desc)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static void remapParameterAnnotations(MethodNode method, int[] source, int count) {
+        method.visibleParameterAnnotations =
+                remapParameterAnnotations(method.visibleParameterAnnotations, source, count);
+        method.invisibleParameterAnnotations =
+                remapParameterAnnotations(method.invisibleParameterAnnotations, source, count);
+        // Same num_parameters problem as in extendInjectorHandlerParams: the rewritten tables are
+        // longer than the old count, and a stale count truncates them when the class is written.
+        if (method.visibleAnnotableParameterCount > 0 && method.visibleParameterAnnotations != null) {
+            method.visibleAnnotableParameterCount = method.visibleParameterAnnotations.length;
+        }
+        if (method.invisibleAnnotableParameterCount > 0 && method.invisibleParameterAnnotations != null) {
+            method.invisibleAnnotableParameterCount = method.invisibleParameterAnnotations.length;
+        }
+        if (method.parameters != null) {
+            var remapped = new java.util.ArrayList<org.objectweb.asm.tree.ParameterNode>(count);
+            for (var i = 0; i < count; i++) {
+                var old = i < source.length ? source[i] : -1;
+                remapped.add(old >= 0 && old < method.parameters.size()
+                        ? method.parameters.get(old)
+                        : new org.objectweb.asm.tree.ParameterNode(null, 0));
+            }
+            method.parameters = remapped;
+        }
+    }
+
+    public static java.util.List<org.objectweb.asm.tree.AnnotationNode>[] remapParameterAnnotations(
+            java.util.List<org.objectweb.asm.tree.AnnotationNode>[] annotations, int[] source, int count) {
+        if (annotations == null) {
+            return null;
+        }
+        @SuppressWarnings("unchecked")
+        var remapped = (java.util.List<org.objectweb.asm.tree.AnnotationNode>[]) new java.util.List<?>[count];
+        for (var i = 0; i < count; i++) {
+            var old = i < source.length ? source[i] : -1;
+            if (old >= 0 && old < annotations.length) {
+                remapped[i] = annotations[old];
+            }
+        }
+        return remapped;
+    }
+
+    public static int signatureTokenEnd(String s, int start) {
+        var i = start;
+        while (i < s.length() && s.charAt(i) == '[') {
+            i++;
+        }
+        if (i >= s.length()) {
+            return -1;
+        }
+        var c = s.charAt(i);
+        if (c == 'T') {
+            var end = s.indexOf(';', i);
+            return end < 0 ? -1 : end + 1;
+        }
+        if (c == 'L') {
+            var depth = 0;
+            i++;
+            while (i < s.length()) {
+                var d = s.charAt(i);
+                if (d == '<') {
+                    depth++;
+                } else if (d == '>') {
+                    depth--;
+                } else if (d == ';' && depth == 0) {
+                    return i + 1;
+                }
+                i++;
+            }
+            return -1;
+        }
+        return i + 1; // primitive
+    }
+
+    public static AnnotationNode singleInvokeAt(AnnotationNode injector) {
+        var ats = atAnnotationsOf(injector);
+        if (ats.size() != 1) {
+            return null;
+        }
+        var at = ats.get(0);
+        var kind = readStringValue(at, "value");
+        if (!"INVOKE".equals(kind) && !"INVOKE_ASSIGN".equals(kind)) {
+            return null;
+        }
+        return at;
+    }
+
+    public static CallTarget parseCallTarget(String target) {
+        // "Lowner;name(desc)Ret" - the owner ends at the first ';' following the leading 'L'.
+        if (!target.startsWith("L") || !target.contains("(")) {
+            return null;
+        }
+        var ownerEnd = target.indexOf(';');
+        if (ownerEnd < 0) {
+            return null;
+        }
+        var owner = target.substring(1, ownerEnd);
+        var rest = target.substring(ownerEnd + 1);
+        var open = rest.indexOf('(');
+        if (open < 0) {
+            return null;
+        }
+        return new CallTarget(owner, rest.substring(0, open), rest.substring(open));
+    }    /** Parsed call target. */
+    public record CallTarget(String owner, String name, String desc) {}
 }
