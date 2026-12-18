@@ -1,0 +1,56 @@
+name: Bridge unit tests
+
+on:
+  push:
+    paths:
+      - 'projects/fabricbridge/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - '.github/workflows/bridge-unit-tests.yml'
+  pull_request:
+    paths:
+      - 'projects/fabricbridge/**'
+      - '.github/workflows/bridge-unit-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge-unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch:
+          - '26.4.1-Neoforbic'
+          - '26.3-NeoFobric'
+          - '26.2-NeoFobric'
+          - '26.1.2-NeoFobric'
+          - '26w14aCp26-Neofobric'
+    steps:
+      - name: Checkout ${{ matrix.branch }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+          submodules: recursive
+
+      - name: Ensure fabric-loader checkout
+        run: |
+          if [ ! -f fabric-loader/gradlew ]; then
+            rm -rf fabric-loader
+            git clone https://github.com/Lonmo0208/fabric-loader.git fabric-loader
+            git -C fabric-loader checkout 1695d0755722e867938e7f9670ad4b054567f4e5
+          fi
+
+      - name: Setup JDK 25
+        uses: neoforged/actions/setup-java@main
+        with:
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run bridge unit tests
+        run: ./gradlew :fabricbridge:test --no-configuration-cache
