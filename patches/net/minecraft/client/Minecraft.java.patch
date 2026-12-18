@@ -31,13 +31,12 @@
  
          for (GpuBackend backendToTry : backendsToTry) {
              boolean libraryLoaded = false;
-@@ -489,10 +_,12 @@
+@@ -489,10 +_,11 @@
                      SharedConstants.getCurrentVersion().dataVersion().version(),
                      new GpuDebugOptions(
                          this.options.glDebugVerbosity,
 -                        SharedConstants.DEBUG_SYNCHRONOUS_GL_LOGS,
 +                        SharedConstants.DEBUG_SYNCHRONOUS_GL_LOGS || enableGlDebug,
-+                        //gameConfig.game.renderDebugLabels || enableGlDebug,
                          gameConfig.game.vulkanValidation,
                          SharedConstants.IS_RENDERDOC_ATTACHED,
 -                        DevUtil.IS_RUNNING_IN_IDE
