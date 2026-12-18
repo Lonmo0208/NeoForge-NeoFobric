@@ -487,4 +487,29 @@ public final class MixinAsmSupport {
         }
         return false;
     }
+
+    public static java.util.List<AnnotationNode> atAnnotationsOf(AnnotationNode annotation) {
+        if (annotation.values == null) {
+            return java.util.List.of();
+        }
+        for (var i = 0; i + 1 < annotation.values.size(); i += 2) {
+            if (!"at".equals(annotation.values.get(i))) {
+                continue;
+            }
+            var value = annotation.values.get(i + 1);
+            if (value instanceof java.util.List<?> list) {
+                var nodes = new java.util.ArrayList<AnnotationNode>();
+                for (var entry : list) {
+                    if (entry instanceof AnnotationNode at) {
+                        nodes.add(at);
+                    }
+                }
+                return nodes;
+            }
+            if (value instanceof AnnotationNode single) {
+                return java.util.List.of(single);
+            }
+        }
+        return java.util.List.of();
+    }
 }
