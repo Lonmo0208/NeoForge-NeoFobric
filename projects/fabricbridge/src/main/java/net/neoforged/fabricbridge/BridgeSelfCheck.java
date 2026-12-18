@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 
 import java.lang.reflect.InvocationHandler;
@@ -146,7 +148,7 @@ public final class BridgeSelfCheck {
         // and a missing field here (a fabric-api release that renames it) must not break anything.
         for (var field : new String[] { "SERVERBOUND_PLAY", "CLIENTBOUND_PLAY", "SERVERBOUND_CONFIGURATION", "CLIENTBOUND_CONFIGURATION" }) {
             try {
-                var registryClass = Class.forName("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", false, gameLoader);
+                var registryClass = Reflect.load("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", gameLoader);
                 var registry = registryClass.getField(field).get(null);
                 var packetTypes = registryClass.getDeclaredField("packetTypes");
                 packetTypes.setAccessible(true);
@@ -161,7 +163,7 @@ public final class BridgeSelfCheck {
                     ? "net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking"
                     : "net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking";
             try {
-                var holder = Class.forName(holderName, false, gameLoader);
+                var holder = Reflect.load(holderName, gameLoader);
                 var receivers = (java.util.Set<?>) holder.getMethod("getGlobalReceivers").invoke(null);
                 parts.add(side + " receivers=" + receivers.size());
             } catch (Throwable t) {
@@ -197,11 +199,11 @@ public final class BridgeSelfCheck {
 
         // Client half: `player` exists once the client is in a world.
         try {
-            var minecraft = Class.forName("net.minecraft.client.Minecraft", false, gameLoader);
+            var minecraft = Reflect.load("net.minecraft.client.Minecraft", gameLoader);
             var instance = minecraft.getMethod("getInstance").invoke(null);
             var player = instance == null ? null : minecraft.getField("player").get(instance);
             if (player != null) {
-                var holder = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", false, gameLoader);
+                var holder = Reflect.load("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", gameLoader);
                 var received = (java.util.Set<?>) holder.getMethod("getReceived").invoke(null);
                 var sendable = (java.util.Set<?>) holder.getMethod("getSendable").invoke(null);
                 var receivers = (java.util.Set<?>) holder.getMethod("getGlobalReceivers").invoke(null);
@@ -218,7 +220,7 @@ public final class BridgeSelfCheck {
         var player = lastJoinedPlayer;
         if (player != null) {
             try {
-                var holder = Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking", false, gameLoader);
+                var holder = Reflect.load("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking", gameLoader);
                 var received = (java.util.Set<?>) invokePerPlayer(holder, "getReceived", player);
                 var sendable = (java.util.Set<?>) invokePerPlayer(holder, "getSendable", player);
                 var receivers = (java.util.Set<?>) holder.getMethod("getGlobalReceivers").invoke(null);
@@ -334,7 +336,7 @@ public final class BridgeSelfCheck {
      */
     private static void register(String label, String holderClassName, String fieldName) {
         try {
-            var holder = Class.forName(holderClassName, false, gameLoader);
+            var holder = Reflect.load(holderClassName, gameLoader);
             var field = holder.getField(fieldName);
             var event = field.get(null);
             var listenerType = (Class<?>) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0];
@@ -371,7 +373,7 @@ public final class BridgeSelfCheck {
             };
 
             var proxy = Proxy.newProxyInstance(gameLoader, new Class<?>[] { listenerType }, handler);
-            var eventInterface = Class.forName("net.fabricmc.fabric.api.event.Event", false, gameLoader);
+            var eventInterface = Reflect.load("net.fabricmc.fabric.api.event.Event", gameLoader);
             eventInterface.getMethod("register", Object.class).invoke(event, proxy);
             fired.put(label, Boolean.FALSE);
         } catch (ClassNotFoundException | NoSuchFieldException e) {
@@ -456,7 +458,7 @@ public final class BridgeSelfCheck {
             return;
         }
         try {
-            var minecraft = Class.forName("net.minecraft.client.Minecraft", false, gameLoader);
+            var minecraft = Reflect.load("net.minecraft.client.Minecraft", gameLoader);
             var instance = minecraft.getMethod("getInstance").invoke(null);
             if (instance == null) {
                 return;
@@ -508,17 +510,17 @@ public final class BridgeSelfCheck {
      */
     private static void sendCanary(Object minecraft) {
         try {
-            var packetClass = Class.forName("net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket", false, gameLoader);
-            var brandClass = Class.forName("net.minecraft.network.protocol.common.custom.BrandPayload", false, gameLoader);
+            var packetClass = Reflect.load("net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket", gameLoader);
+            var brandClass = Reflect.load("net.minecraft.network.protocol.common.custom.BrandPayload", gameLoader);
             var brand = brandClass.getConstructor(String.class).newInstance("neofobric/self-check");
-            var packet = packetClass.getConstructor(Class.forName("net.minecraft.network.protocol.common.custom.CustomPacketPayload", false, gameLoader)).newInstance(brand);
+            var packet = packetClass.getConstructor(Reflect.load("net.minecraft.network.protocol.common.custom.CustomPacketPayload", gameLoader)).newInstance(brand);
 
             var connection = minecraft.getClass().getMethod("getConnection").invoke(minecraft);
             if (connection == null) {
                 canarySent = false;
                 return;
             }
-            connection.getClass().getMethod("send", Class.forName("net.minecraft.network.protocol.Packet", false, gameLoader)).invoke(connection, packet);
+            connection.getClass().getMethod("send", Reflect.load("net.minecraft.network.protocol.Packet", gameLoader)).invoke(connection, packet);
             LOGGER.debug("[NeoFobric] Self-check canary payload sent");
         } catch (Throwable t) {
             canarySent = false;
@@ -536,9 +538,9 @@ public final class BridgeSelfCheck {
             return;
         }
         try {
-            var registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader);
+            var registries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader);
             var registry = registries.getField("ENTITY_SUB_PREDICATE_TYPE").get(null);
-            var id = Class.forName("net.minecraft.resources.Identifier", false, gameLoader)
+            var id = Reflect.load("net.minecraft.resources.Identifier", gameLoader)
                     .getMethod("parse", String.class).invoke(null, "minecraft:type_specific");
             var size = (int) registry.getClass().getMethod("size").invoke(registry);
             var found = registry.getClass().getMethod("getOptional", id.getClass()).invoke(registry, id);
@@ -550,7 +552,7 @@ public final class BridgeSelfCheck {
             // registry ... configured_carver", so this asks whether the code that registers a carver landed
             // at all.
             var carvers = registries.getField("CARVER").get(null);
-            var carverId = Class.forName("net.minecraft.resources.Identifier", false, gameLoader)
+            var carverId = Reflect.load("net.minecraft.resources.Identifier", gameLoader)
                     .getMethod("parse", String.class).invoke(null, "betterend:end_round_cave");
             var carverSize = (int) carvers.getClass().getMethod("size").invoke(carvers);
             var carverFound = carvers.getClass().getMethod("getOptional", carverId.getClass()).invoke(carvers, carverId);
@@ -588,12 +590,12 @@ public final class BridgeSelfCheck {
             // received - the count is 0 when the bridge's forced preparation did its job.
             LOGGER.info("[NeoFobric] component probe at {}: Mixin has {} config(s) still unvisited", where,
                     org.spongepowered.asm.mixin.Mixins.getUnvisitedCount());
-            var codec = Class.forName("net.minecraft.network.chat.ComponentSerialization", false, gameLoader)
+            var codec = Reflect.load("net.minecraft.network.chat.ComponentSerialization", gameLoader)
                     .getField("CODEC").get(null);
-            var ops = Class.forName("com.mojang.serialization.JsonOps", false, gameLoader).getField("INSTANCE").get(null);
-            var parse = Class.forName("com.mojang.serialization.Codec", false, gameLoader)
-                    .getMethod("parse", Class.forName("com.mojang.serialization.DynamicOps", false, gameLoader), Object.class);
-            var jsonParser = Class.forName("com.google.gson.JsonParser", false, gameLoader)
+            var ops = Reflect.load("com.mojang.serialization.JsonOps", gameLoader).getField("INSTANCE").get(null);
+            var parse = Reflect.load("com.mojang.serialization.Codec", gameLoader)
+                    .getMethod("parse", Reflect.load("com.mojang.serialization.DynamicOps", gameLoader), Object.class);
+            var jsonParser = Reflect.load("com.google.gson.JsonParser", gameLoader)
                     .getMethod("parseString", String.class);
             for (var text : new String[] { "{}", "{\"text\":\"probe\"}", "{\"ingredient\":\"#create:track_nuggets\"}" }) {
                 var json = jsonParser.invoke(null, text);
@@ -707,7 +709,7 @@ public final class BridgeSelfCheck {
             return;
         }
         try {
-            var minecraft = Class.forName("net.minecraft.client.Minecraft", false, gameLoader)
+            var minecraft = Reflect.load("net.minecraft.client.Minecraft", gameLoader)
                     .getMethod("getInstance").invoke(null);
             var server = member(minecraft, "singleplayerServer");
             if (server == null) {
@@ -770,17 +772,15 @@ public final class BridgeSelfCheck {
 
             // The registry state: the type list is what the fan iterates, and it is rebuilt from a
             // registry the Fabric entrypoints fill.
-            var registries = Class.forName("com.zurrtum.create.api.registry.CreateRegistries", false, gameLoader);
+            var registries = Reflect.load("com.zurrtum.create.api.registry.CreateRegistries", gameLoader);
             LOGGER.info("[NeoFobric] create probe: FAN_PROCESSING_TYPE holds {}",
                     invoke(registries.getField("FAN_PROCESSING_TYPE").get(null), "keySet"));
 
-            var typeRegistry = Class.forName(
-                    "com.zurrtum.create.content.kinetics.fan.processing.FanProcessingTypeRegistry", false, gameLoader);
+            var typeRegistry = Reflect.load("com.zurrtum.create.content.kinetics.fan.processing.FanProcessingTypeRegistry", gameLoader);
             LOGGER.info("[NeoFobric] create probe: the rebuilt fan list has {} entry/entries",
                     size(typeRegistry.getField("SORTED_TYPES_VIEW").get(null)));
 
-            var armTypes = Class.forName(
-                    "com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPointType", false, gameLoader);
+            var armTypes = Reflect.load("com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPointType", gameLoader);
             LOGGER.info("[NeoFobric] create probe: the rebuilt arm list has {} entry/entries",
                     size(armTypes.getField("SORTED_TYPES_VIEW").get(null)));
         } catch (Throwable t) {
@@ -798,7 +798,7 @@ public final class BridgeSelfCheck {
             if (recipes instanceof Iterable<?> iterable) {
                 // Recipe types mostly do not override toString, so the registry's own id is what identifies
                 // them - "create:splashing" and friends.
-                var recipeTypes = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader)
+                var recipeTypes = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader)
                         .getField("RECIPE_TYPE").get(null);
                 for (var recipe : iterable) {
                     var type = invoke(invoke(recipe, "value"), "getType");
@@ -817,26 +817,22 @@ public final class BridgeSelfCheck {
             // The catalyst: water has to carry the tag Create gives its splashing catalyst, or no fan
             // in front of water will ever pick the washing type. The vanilla water tag is checked next to
             // it, so a miss can be told apart from "no fluid tags resolved at all".
-            var fluidTags = Class.forName("com.zurrtum.create.AllFluidTags", false, gameLoader);
+            var fluidTags = Reflect.load("com.zurrtum.create.AllFluidTags", gameLoader);
             var splashTag = fluidTags.getField("FAN_PROCESSING_CATALYSTS_SPLASHING").get(null);
-            var water = Class.forName("net.minecraft.world.level.material.Fluids", false, gameLoader)
+            var water = Reflect.load("net.minecraft.world.level.material.Fluids", gameLoader)
                     .getField("WATER").get(null);
             var waterState = invoke(water, "defaultFluidState");
             LOGGER.info("[NeoFobric] create probe: water carries the splashing catalyst tag = {} (vanilla water tag = {})",
                     carries(waterState, splashTag),
-                    carries(waterState, Class.forName("net.minecraft.tags.FluidTags", false, gameLoader)
+                    carries(waterState, Reflect.load("net.minecraft.tags.FluidTags", gameLoader)
                             .getField("WATER").get(null)));
 
             // What a fan in front of a water block would pick, resolved the way the fan resolves it. Real
             // water near the player is preferred; in a world that has none the probe places a source block
             // itself (this only ever runs in the throwaway world the probe is pointed at).
-            var splashing = Class.forName(
-                            "com.zurrtum.create.content.kinetics.fan.processing.AllFanProcessingTypes",
-                            false,
-                            gameLoader)
+            var splashing = Reflect.load("com.zurrtum.create.content.kinetics.fan.processing.AllFanProcessingTypes", gameLoader)
                     .getField("SPLASHING").get(null);
-            var fanType = Class.forName(
-                    "com.zurrtum.create.content.kinetics.fan.processing.FanProcessingType", false, gameLoader);
+            var fanType = Reflect.load("com.zurrtum.create.content.kinetics.fan.processing.FanProcessingType", gameLoader);
             var waterPos = waterNear(server, level, splashTag);
             if (waterPos == null) {
                 waterPos = placeWater(server, level);
@@ -869,8 +865,7 @@ public final class BridgeSelfCheck {
             LOGGER.info("[NeoFobric] create probe: process(black_concrete_powder) = {}",
                     invoke(splashing, "process", stack, level));
 
-            var fanProcessing = Class.forName(
-                    "com.zurrtum.create.content.kinetics.fan.processing.FanProcessing", false, gameLoader);
+            var fanProcessing = Reflect.load("com.zurrtum.create.content.kinetics.fan.processing.FanProcessing", gameLoader);
             var entity = newItemEntity(server, level, stack);
             var processed = false;
             var tick = 0;
@@ -894,7 +889,7 @@ public final class BridgeSelfCheck {
                 return null;
             }
             var pos = invoke(list.get(0), "blockPosition");
-            var posClass = Class.forName("net.minecraft.core.BlockPos", false, gameLoader);
+            var posClass = Reflect.load("net.minecraft.core.BlockPos", gameLoader);
             var constructor = posClass.getConstructor(int.class, int.class, int.class);
             var x = (int) invoke(pos, "getX");
             var y = (int) invoke(pos, "getY");
@@ -926,7 +921,7 @@ public final class BridgeSelfCheck {
      */
     private static boolean carries(Object state, Object tag) throws ReflectiveOperationException {
         return Boolean.TRUE.equals(invokeExact(state, "is",
-                new Class<?>[] {Class.forName("net.minecraft.tags.TagKey", false, gameLoader)}, tag));
+                new Class<?>[] {Reflect.load("net.minecraft.tags.TagKey", gameLoader)}, tag));
     }
 
     /** Calls a method by its exact parameter types, for names that erasure collapses into one overload. */
@@ -946,16 +941,16 @@ public final class BridgeSelfCheck {
                 return null;
             }
             var pos = invoke(list.get(0), "blockPosition");
-            var constructor = Class.forName("net.minecraft.core.BlockPos", false, gameLoader)
+            var constructor = Reflect.load("net.minecraft.core.BlockPos", gameLoader)
                     .getConstructor(int.class, int.class, int.class);
             var x = (int) invoke(pos, "getX");
             var y = (int) invoke(pos, "getY");
             var z = (int) invoke(pos, "getZ");
             var water = invoke(
-                    Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader)
+                    Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader)
                             .getField("BLOCK").get(null),
                     "getValue",
-                    Class.forName("net.minecraft.resources.Identifier", false, gameLoader)
+                    Reflect.load("net.minecraft.resources.Identifier", gameLoader)
                             .getMethod("parse", String.class).invoke(null, "minecraft:water"));
             if (water == null) {
                 LOGGER.info("[NeoFobric] create probe: no block registered as minecraft:water");
@@ -981,9 +976,9 @@ public final class BridgeSelfCheck {
 
     /** {@return a default instance of the item registered under {@code id}, or null} */    private static Object itemStack(String id) {
         try {
-            var items = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader)
+            var items = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader)
                     .getField("ITEM").get(null);
-            var identifier = Class.forName("net.minecraft.resources.Identifier", false, gameLoader)
+            var identifier = Reflect.load("net.minecraft.resources.Identifier", gameLoader)
                     .getMethod("parse", String.class).invoke(null, id);
             var item = invoke(items, "getValue", identifier);
             return item == null ? null : invoke(item, "getDefaultInstance");
@@ -1001,13 +996,13 @@ public final class BridgeSelfCheck {
         var x = player == null ? 0.0 : (double) invoke(player, "getX");
         var y = player == null ? 64.0 : (double) invoke(player, "getY");
         var z = player == null ? 0.0 : (double) invoke(player, "getZ");
-        var entityClass = Class.forName("net.minecraft.world.entity.item.ItemEntity", false, gameLoader);
+        var entityClass = Reflect.load("net.minecraft.world.entity.item.ItemEntity", gameLoader);
         var constructor = entityClass.getConstructor(
-                Class.forName("net.minecraft.world.level.Level", false, gameLoader),
+                Reflect.load("net.minecraft.world.level.Level", gameLoader),
                 double.class,
                 double.class,
                 double.class,
-                Class.forName("net.minecraft.world.item.ItemStack", false, gameLoader));
+                Reflect.load("net.minecraft.world.item.ItemStack", gameLoader));
         return constructor.newInstance(level, x, y, z, stack);
     }
 
@@ -1087,7 +1082,7 @@ public final class BridgeSelfCheck {
                         return;
                     }
                     var pos = invoke(player, "blockPosition");
-                    var posClass = Class.forName("net.minecraft.core.BlockPos", false, gameLoader);
+                    var posClass = Reflect.load("net.minecraft.core.BlockPos", gameLoader);
                     var tablePos = posClass
                             .getConstructor(int.class, int.class, int.class)
                             .newInstance((int) invoke(pos, "getX") + 1, (int) invoke(pos, "getY"),
@@ -1096,9 +1091,9 @@ public final class BridgeSelfCheck {
                     // comes from the registry by name, so no mod class is named anywhere in this driver.
                     var be = findSchematicTable(level, pos, posClass);
                     if (be == null) {
-                        var block = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader)
+                        var block = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader)
                                 .getField("BLOCK").get(null);
-                        var id = Class.forName("net.minecraft.resources.Identifier", false, gameLoader)
+                        var id = Reflect.load("net.minecraft.resources.Identifier", gameLoader)
                                 .getMethod("parse", String.class).invoke(null, "create:schematic_table");
                         var value = invoke(block, "getValue", id);
                         var valueName = String.valueOf(value);
@@ -1119,13 +1114,13 @@ public final class BridgeSelfCheck {
                     schematicTestBytes = java.nio.file.Files.readAllBytes(file);
                     LOGGER.info("[NeoFobric] schematic test: sending {} bytes of {} as {}", schematicTestBytes.length,
                             file.getFileName(), schematicTestName);
-                    var loader = Class.forName("com.zurrtum.create.Create", false, gameLoader)
+                    var loader = Reflect.load("com.zurrtum.create.Create", gameLoader)
                             .getField("SCHEMATIC_RECEIVER").get(null);
                     invoke(loader, "handleNewUpload", player, schematicTestName, (long) schematicTestBytes.length, tablePos);
                     schematicTestStep = 1;
                 }
                 case 1 -> {
-                    var loader = Class.forName("com.zurrtum.create.Create", false, gameLoader)
+                    var loader = Reflect.load("com.zurrtum.create.Create", gameLoader)
                             .getField("SCHEMATIC_RECEIVER").get(null);
                     var chunkSize = 1024;
                     while (schematicTestOffset < schematicTestBytes.length) {
@@ -1221,7 +1216,7 @@ public final class BridgeSelfCheck {
      */
     private static String clientBlockEntitySummary() {
         try {
-            var minecraft = Class.forName("net.minecraft.client.Minecraft", false, gameLoader)
+            var minecraft = Reflect.load("net.minecraft.client.Minecraft", gameLoader)
                     .getMethod("getInstance").invoke(null);
             var level = member(minecraft, "level");
             var pos = schematicProbePos;

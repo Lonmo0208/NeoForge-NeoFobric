@@ -1,5 +1,7 @@
 package net.neoforged.fabricbridge.compbridlnk;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -109,7 +111,7 @@ public final class ModMenuConfigLink {
     private static Class<?> loadFirst(java.util.List<ClassLoader> loaders, String className) {
         for (var loader : loaders) {
             try {
-                return Class.forName(className, false, loader);
+                return Reflect.load(className, loader);
             } catch (Throwable absent) {
                 // Try the next loader.
             }

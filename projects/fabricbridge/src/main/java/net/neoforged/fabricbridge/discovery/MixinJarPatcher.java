@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.discovery;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import net.neoforged.fabricbridge.config.BridgeOptions;
 import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
 
@@ -560,7 +562,7 @@ public final class MixinJarPatcher {
             try {
                 // Anything the running JVM already answers for (the JDK and the loader's own classes)
                 // needs no stub either.
-                Class.forName(name.replace('/', '.'), false, Thread.currentThread().getContextClassLoader());
+                Reflect.load(name.replace('/', '.'), Thread.currentThread().getContextClassLoader());
                 continue;
             } catch (Throwable absent) {
                 // Falls through: nothing provides this name.

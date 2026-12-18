@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge.compbridlnk;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -207,7 +209,7 @@ public final class ModMenuUpdateLink {
         }
         try {
             // The game ships Gson; going through it keeps the bridge free of compile-time dependencies.
-            var gsonClass = Class.forName("com.google.gson.Gson");
+            var gsonClass = Reflect.loadInitialized("com.google.gson.Gson");
             var gson = gsonClass.getConstructor().newInstance();
             var toJson = gsonClass.getMethod("toJson", Object.class);
             var fromJson = gsonClass.getMethod("fromJson", String.class, Class.class);
@@ -317,7 +319,7 @@ public final class ModMenuUpdateLink {
             // Fall through to the game class; this class may run on a loader that cannot see FML.
         }
         try {
-            var sharedConstants = Class.forName("net.minecraft.SharedConstants");
+            var sharedConstants = Reflect.loadInitialized("net.minecraft.SharedConstants");
             var version = sharedConstants.getMethod("getCurrentVersion").invoke(null);
             return String.valueOf(version.getClass().getMethod("name").invoke(version));
         } catch (Throwable t) {
@@ -333,7 +335,7 @@ public final class ModMenuUpdateLink {
     private static Class<?> loadFirst(java.util.List<ClassLoader> loaders, String className) {
         for (var loader : loaders) {
             try {
-                return Class.forName(className, false, loader);
+                return Reflect.load(className, loader);
             } catch (Throwable absent) {
                 // Try the next loader.
             }
