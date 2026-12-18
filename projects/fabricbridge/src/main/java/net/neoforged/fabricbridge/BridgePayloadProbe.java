@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -87,7 +89,7 @@ public final class BridgePayloadProbe {
                 var codecClass = Class.forName(CODEC_CLASS, true, generatedClassLoader);
                 // Match by name and arity: the type class the codec was generated against and the one a
                 // lookup through the fabric loader returns need not be the same Class object.
-                var codecCtor = findConstructor(codecClass, 1);
+                var codecCtor = Reflect.findConstructorByArity(codecClass, 1);
                 var probeCodec = codecCtor.newInstance(probeType);
                 replyCodec = codecCtor.newInstance(replyType);
 
@@ -103,8 +105,8 @@ public final class BridgePayloadProbe {
                 var serverHandler = Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$PlayPayloadHandler", false, loader);
                 // Resolve the player through the public context interface: the implementation the context
                 // arrives as is not public, and reflecting on it fails with IllegalAccessException.
-                var serverContext = findMethod(Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$Context", false, loader), "player", 0);
-                findMethod(serverPlay, "registerGlobalReceiver", 2)
+                var serverContext = Reflect.findMethodByArity(Class.forName("net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking$Context", false, loader), "player", 0);
+                Reflect.findMethodByArity(serverPlay, "registerGlobalReceiver", 2)
                         .invoke(null, probeType, java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { serverHandler },
                                 (proxy, method, args) -> {
                                     if (method.getName().equals("receive")) {
@@ -112,9 +114,9 @@ public final class BridgePayloadProbe {
                                         try {
                                             var player = serverContext.invoke(args[1]);
                                             var message = payloadClass.getMethod("message").invoke(args[0]);
-                                            var reply = findConstructor(payloadClass, 2)
+                                            var reply = Reflect.findConstructorByArity(payloadClass, 2)
                                                     .newInstance("reply:" + message, replyType);
-                                            findMethod(serverPlay, "send", 2).invoke(null, player, reply);
+                                            Reflect.findMethodByArity(serverPlay, "send", 2).invoke(null, player, reply);
                                         } catch (Throwable t) {
                                             failure = "could not answer: " + t;
                                             LOGGER.warn("[NeoFobric] Payload probe could not answer", t);
@@ -149,7 +151,7 @@ public final class BridgePayloadProbe {
                 var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
                 var clientPlay = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", false, loader);
                 var clientHandler = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking$PlayPayloadHandler", false, loader);
-                findMethod(clientPlay, "registerGlobalReceiver", 2)
+                Reflect.findMethodByArity(clientPlay, "registerGlobalReceiver", 2)
                         .invoke(null, replyType, java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { clientHandler },
                                 (proxy, method, args) -> {
                                     if (method.getName().equals("receive")) {
@@ -176,9 +178,9 @@ public final class BridgePayloadProbe {
         try {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
             var message = "probe-" + System.currentTimeMillis() % 100000;
-            var payload = findConstructor(payloadClass, 2).newInstance(message, probeType);
+            var payload = Reflect.findConstructorByArity(payloadClass, 2).newInstance(message, probeType);
             var clientPlay = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", false, loader);
-            findMethod(clientPlay, "send", 1).invoke(null, payload);
+            Reflect.findMethodByArity(clientPlay, "send", 1).invoke(null, payload);
             sentMessage = message;
             LOGGER.info("[NeoFobric] Payload probe sent ({})", message);
         } catch (Throwable t) {
@@ -228,7 +230,7 @@ public final class BridgePayloadProbe {
     }
 
     private static void registerType(ClassLoader loader, Object registry, Object type, Object codec) throws Exception {
-        var register = findMethod(registry.getClass(), "register", 2);
+        var register = Reflect.findMethodByArity(registry.getClass(), "register", 2);
         var params = register.getParameterTypes();
         LOGGER.debug("[NeoFobric] Payload probe register view: registry={} params={} (loaders {} / {}) type={} (loader {}), codec={} (loader {})",
                 registry.getClass().getClassLoader(),
@@ -239,25 +241,7 @@ public final class BridgePayloadProbe {
         register.invoke(registry, type, codec);
     }
 
-    /** {@return the one-parameter constructor, wherever the parameter class came from} */
-    private static java.lang.reflect.Constructor<?> findConstructor(Class<?> owner, int arity) throws NoSuchMethodException {
-        for (var ctor : owner.getDeclaredConstructors()) {
-            if (ctor.getParameterCount() == arity) {
-                return ctor;
-            }
-        }
-        throw new NoSuchMethodException(owner + ".<init> with " + arity + " parameter(s)");
-    }
 
-    /** {@return the public method of this name and arity, whatever the parameter classes are} */
-    private static java.lang.reflect.Method findMethod(Class<?> owner, String name, int arity) throws NoSuchMethodException {
-        for (var method : owner.getMethods()) {
-            if (method.getName().equals(name) && method.getParameterCount() == arity) {
-                return method;
-            }
-        }
-        throw new NoSuchMethodException(owner + "." + name + " with " + arity + " parameter(s)");
-    }
 
     /** Loads the generated classes next to the game layer's own, so their vanilla views are the ones the
      *  payload registries compare against. */
