@@ -469,4 +469,18 @@ public final class MixinAsmSupport {
             }
         }
     }
+
+    public static boolean containsAscii(byte[] haystack, String needle) {
+        var target = needle.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        outer:
+        for (int i = 0; i <= haystack.length - target.length; i++) {
+            for (int j = 0; j < target.length; j++) {
+                if (haystack[i + j] != target[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
 }
