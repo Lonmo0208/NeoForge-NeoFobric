@@ -691,4 +691,22 @@ public final class MixinAsmSupport {
         }
         return i + 1; // primitive
     }
+
+    public static boolean targetDeclaresMethod(ClassNode targetNode, MethodNode accessor) {
+        for (var method : targetNode.methods) {
+            if (method.name.equals(accessor.name) && method.desc.equals(accessor.desc)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isAccessorMember(MethodNode method) {
+        return hasAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Accessor;")
+                || hasAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Invoker;");
+    }
+
+    public static boolean hasAnnotation(MethodNode method, String descriptor) {
+        return findAnnotation(method, descriptor) != null;
+    }
 }

@@ -2981,7 +2981,7 @@ public final class MixinJarPatcher {
                     source = redirectsWidened;
                 }
                 // Off by default; the method itself carries the reasoning.
-                var trimmed = neutralizeProvidedAccessors(source, entry.getName(), resolver);
+                var trimmed = net.neoforged.fabricbridge.patch.NeutralizeProvidedAccessorsPass.INSTANCE.apply(source, entry.getName(), resolver);
                 if (trimmed != null) {
                     source = trimmed;
                 }
@@ -3296,150 +3296,9 @@ public final class MixinJarPatcher {
      *
      * @return the rewritten class bytes, or {@code null} when nothing had to be trimmed
      */
-    /**
-     * Strips the {@code @Accessor}/{@code @Invoker} annotation from every accessor whose target
-     * <em>method</em> already exists.
-     *
-     * <p>Mixin's accessor handling generates the annotated member in the target class and refuses the
-     * merge when the target already declares the same name and descriptor. NeoForge adds methods that
-     * pure Fabric Minecraft does not have - {@code ServerCommonPacketListenerImpl#getConnection()},
-     * {@code ClientCommonPacketListenerImpl#getConnection()} - so fabric-networking-api-v1's and
-     * fabric-recipe-api-v1's accessors failed to apply with "getConnection() ... cannot overwrite
-     * method ... because @Overwrite is required", and the interface Fabric casts to was never added.
-     *
-     * <p>Without the annotation the method is an ordinary abstract method of the (interface) mixin:
-     * Mixin adds the interface to the target class, the target's own method satisfies it, and Fabric's
-     * casts and calls work. Removing the method instead was tried before and made things worse - Mixin
-     * rebuilds accessor members while applying the mixin, so callers were left with
-     * {@code NoSuchMethodError}. Stripping the annotation is what actually stops the generation.
-     *
-     * <p>Only a method with the exact name and descriptor counts as "provided": an accessor exposing a
-     * field that has no getter must keep its annotation, because nothing else could satisfy the
-     * interface method.
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing had to change
-     */
-    private static byte[] neutralizeProvidedAccessors(byte[] classBytes, String classPath, TargetResolver resolver) {
-        // Disabled on purpose, and the reason is subtle: Mixin only lets a mixin class be loaded
-        // directly while its SubType is ACCESSOR (MixinInfo.isLoadable() is true only there). Fabric's
-        // API code casts to these accessor interfaces, so the class has to stay loadable. Stripping the
-        // annotation turns the mixin into a plain interface mixin; Mixin then refuses the load with
-        // "IllegalClassLoadError: ... is in a defined mixin package ... and cannot be referenced
-        // directly", and the client can no longer connect to a server - a worse failure than the
-        // "cannot overwrite method" warning this would fix. Leaving the accessor alone keeps everything
-        // else working, and only the Fabric feature that uses that accessor degrades.
-        //
-        // A real fix has to keep the ACCESSOR subtype: remove the colliding method from the target
-        // class instead and let the accessor regenerate it (NeoForge's method is a plain field getter
-        // there, so the regenerated one is equivalent) - with the caveat that two accessors targeting
-        // the same member (fabric-networking-api-v1 and fabric-recipe-api-v1 both expose
-        // ServerCommonPacketListenerImpl#getConnection) would then race to generate it.
-        if (!BridgeOptions.system().enabled(BridgeOptions.Option.NEUTRALIZE_ACCESSORS)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
 
-        // Interface mixins only: their abstract methods are satisfied by the target class, whereas a
-        // class mixin's method would be merged into the target and collide either way.
-        if ((node.access & org.objectweb.asm.Opcodes.ACC_INTERFACE) == 0) {
-            return null;
-        }
 
-        var accessors = new java.util.ArrayList<MethodNode>();
-        for (var method : node.methods) {
-            if (isAccessorMember(method)) {
-                accessors.add(method);
-            }
-        }
-        if (accessors.isEmpty()) {
-            return null;
-        }
-        var targets = readMixinTargets(node);
-        if (targets.isEmpty()) {
-            return null;
-        }
 
-        var neutralized = new java.util.ArrayList<String>();
-        for (var target : targets) {
-            var targetBytes = resolver.apply(target);
-            if (targetBytes == null) {
-                continue;
-            }
-            ClassNode targetNode;
-            try {
-                targetNode = new ClassNode();
-                new ClassReader(targetBytes).accept(targetNode, ClassReader.SKIP_CODE | ClassReader.SKIP_FRAMES);
-            } catch (Throwable t) {
-                continue;
-            }
-            for (var accessor : new java.util.ArrayList<>(accessors)) {
-                if (!targetDeclaresMethod(targetNode, accessor)) {
-                    continue;
-                }
-                if (stripAnnotation(accessor, "Lorg/spongepowered/asm/mixin/gen/Accessor;",
-                        "Lorg/spongepowered/asm/mixin/gen/Invoker;")) {
-                    accessors.remove(accessor);
-                    neutralized.add(accessor.name);
-                }
-            }
-        }
-
-        if (neutralized.isEmpty()) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Turned accessor(s) {} in {} into plain interface methods - the target already declares them",
-                neutralized, classPath);
-        return writeClass(node);
-    }
-
-    /**
-     * {@return whether the target class declares a method with the accessor's exact name and descriptor}
-     */
-    private static boolean targetDeclaresMethod(ClassNode targetNode, MethodNode accessor) {
-        for (var method : targetNode.methods) {
-            if (method.name.equals(accessor.name) && method.desc.equals(accessor.desc)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * {@return whether the method carries any of the given annotations} Removes them when it does.
-     */
-    private static boolean stripAnnotation(MethodNode method, String... descriptors) {
-        var changed = false;
-        for (var list : java.util.Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
-            if (list == null) {
-                continue;
-            }
-            for (var it = list.iterator(); it.hasNext();) {
-                var annotation = it.next();
-                for (var descriptor : descriptors) {
-                    if (descriptor.equals(annotation.desc)) {
-                        it.remove();
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return changed;
-    }
-
-    /**
-     * {@return whether the method is an {@code @Accessor}/{@code @Invoker} member}
-     */
-    private static boolean isAccessorMember(MethodNode method) {
-        return hasAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Accessor;")
-                || hasAnnotation(method, "Lorg/spongepowered/asm/mixin/gen/Invoker;");
-    }
 
     /**
      * {@return the field an accessor exposes}
@@ -3472,9 +3331,6 @@ public final class MixinJarPatcher {
         return null;
     }
 
-    private static boolean hasAnnotation(MethodNode method, String descriptor) {
-        return findAnnotation(method, descriptor) != null;
-    }
 
 
 
