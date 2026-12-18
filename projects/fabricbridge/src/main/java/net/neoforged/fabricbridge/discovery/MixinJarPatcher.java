@@ -205,77 +205,8 @@ public final class MixinJarPatcher {
     }
 
 
-    /**
-     * @param bytes the class bytes
-     * @param entryName the jar entry path
-     * @return the class bytes with the channel literal replaced, or the original when it is not one of
-     *         the affected classes
-     */
 
-    private static final String MOVED_ENTITY_TYPE_OWNER = "net/minecraft/world/entity/EntityType";
-    private static final String ENTITY_TYPES_OWNER = "net/minecraft/world/entity/EntityTypes";
 
-    /**
-     * 26.2 moved the entity type constants out of {@code net.minecraft.world.entity.EntityType} into
-     * {@code net.minecraft.world.entity.EntityTypes}, and a Fabric mod built against the older layout
-     * still references the old owner. polymer's add-entity packet mixin dies on it with
-     * {@code NoSuchFieldError: ... EntityType ... FALLING_BLOCK} while the server writes a packet, which
-     * takes the connection down seconds after joining. A field reference moves when the new owner
-     * declares the same name and descriptor; everything else on the old class stays untouched.
-     */
-    private static byte[] retargetMovedEntityTypeConstants(byte[] classBytes, String entryName, TargetResolver resolver) {
-        if (classBytes == null || !containsAscii(classBytes, MOVED_ENTITY_TYPE_OWNER)) {
-            return null;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            var changed = false;
-            for (var method : node.methods) {
-                for (var insn : method.instructions) {
-                    if (insn instanceof org.objectweb.asm.tree.FieldInsnNode field
-                            && MOVED_ENTITY_TYPE_OWNER.equals(field.owner)
-                            && movedEntityTypeConstant(field.name, field.desc, resolver)) {
-                        field.owner = ENTITY_TYPES_OWNER;
-                        changed = true;
-                    }
-                }
-            }
-            if (!changed) {
-                return null;
-            }
-            var writer = new ClassWriter(0);
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Retargeted the moved entity type constants in {}", entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not retarget the moved entity type constants in {}", entryName, t);
-            return null;
-        }
-    }
-
-    /** {@code name -> descriptor} of the constants the new owner declares, resolved once. */
-    private static boolean movedEntityTypeConstant(String name, String desc, TargetResolver resolver) {
-        var constants = resolver.entityTypeConstants;
-        if (constants == null) {
-            var map = new java.util.HashMap<String, String>();
-            var bytes = resolver.apply(ENTITY_TYPES_OWNER);
-            if (bytes != null) {
-                try {
-                    var node = new ClassNode();
-                    new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE);
-                    for (var field : node.fields) {
-                        map.put(field.name, field.desc);
-                    }
-                } catch (Throwable t) {
-                    LOGGER.warn("[NeoFobric] Could not read the entity type constants from the game classes", t);
-                }
-            }
-            resolver.entityTypeConstants = map;
-            constants = map;
-        }
-        return desc.equals(constants.get(name));
-    }
 
 
 
@@ -964,7 +895,7 @@ public final class MixinJarPatcher {
      * <p>Not thread-safe by itself in the sense of coordinate work, but every mutable field is a
      * concurrent collection, so it is safe to share if patching is ever parallelized.
      */
-    public static final class TargetResolver implements java.util.function.Function<String, byte[]>, AutoCloseable {
+    public static final class TargetResolver implements net.neoforged.fabricbridge.patch.TargetSession, AutoCloseable {
         /** Sentinel for a memoized miss. */
         private static final byte[] MISS = new byte[0];
         private static final int MEMO_ENTRY_LIMIT = 512 * 1024;
@@ -976,9 +907,19 @@ public final class MixinJarPatcher {
         private final java.util.Map<String, byte[]> memo = new java.util.concurrent.ConcurrentHashMap<>();
         private final java.util.concurrent.atomic.AtomicLong memoBytes = new java.util.concurrent.atomic.AtomicLong();
         private volatile java.util.Map<String, Path> extraIndex;
-        /** {@code name -> descriptor} of EntityTypes constants, cached for this pass. */
-        private volatile java.util.Map<String, String> entityTypeConstants;
-        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> modJarClassNames =
+        private final java.util.Map<String, Object> sessionMemo = new java.util.concurrent.ConcurrentHashMap<>();
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T memo(String key, java.util.function.Supplier<T> loader) {
+            var cached = sessionMemo.get(key);
+            if (cached != null) {
+                return (T) cached;
+            }
+            var value = java.util.Objects.requireNonNull(loader.get());
+            var raced = sessionMemo.putIfAbsent(key, value);
+            return (T) (raced != null ? raced : value);
+        }        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> modJarClassNames =
                 new java.util.concurrent.atomic.AtomicReference<>();
         private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> fmlLayerClassNames =
                 new java.util.concurrent.atomic.AtomicReference<>();
@@ -1799,7 +1740,7 @@ public final class MixinJarPatcher {
                 // 26.2 moved the entity type constants out of EntityType into EntityTypes, and a Fabric mod
                 // built against the older layout keeps referencing the old owner (see the method). Runs for
                 // every class: an ordinary class breaks the same way the polymer mixin here does.
-                var entityTypeConstantsMoved = retargetMovedEntityTypeConstants(versionMoved, entry.getName(), resolver);
+                var entityTypeConstantsMoved = net.neoforged.fabricbridge.patch.RetargetMovedEntityTypeConstantsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
                 if (entityTypeConstantsMoved != null) {
                     versionMoved = entityTypeConstantsMoved;
                     patched.put(entry.getName(), entityTypeConstantsMoved);
