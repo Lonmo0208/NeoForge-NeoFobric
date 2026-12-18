@@ -18,13 +18,13 @@
          };
          if (navigationEvent != null) {
 -            ComponentPath focusPath = super.nextFocusPath(navigationEvent);
-+            // Neo: Allow subclasses to override nextFocusPath (vanilla doesn't have any screens that override the default implementation so the super call is unnecessary)
-+            ComponentPath focusPath = this.nextFocusPath(navigationEvent);
++            // Neo: Allow subclasses to override nextFocusPath; call through the supertype so the invokevirtual owner stays AbstractContainerEventHandler (Mixin targets)
++            ComponentPath focusPath = ((net.minecraft.client.gui.components.events.AbstractContainerEventHandler) this).nextFocusPath(navigationEvent);
              if (focusPath == null && navigationEvent instanceof FocusNavigationEvent.TabNavigation) {
                  this.clearFocus();
 -                focusPath = super.nextFocusPath(navigationEvent);
-+                // Neo: Allow subclasses to override nextFocusPath (vanilla doesn't have any screens that override the default implementation so the super call is unnecessary)
-+                focusPath = this.nextFocusPath(navigationEvent);
++                // Neo: Allow subclasses to override nextFocusPath; call through the supertype so the invokevirtual owner stays AbstractContainerEventHandler (Mixin targets)
++                focusPath = ((net.minecraft.client.gui.components.events.AbstractContainerEventHandler) this).nextFocusPath(navigationEvent);
              }
  
              if (focusPath != null) {
@@ -33,8 +33,8 @@
          if (this.minecraft.getLastInputType().isKeyboard()) {
              FocusNavigationEvent.TabNavigation forwardTabEvent = new FocusNavigationEvent.TabNavigation(true);
 -            ComponentPath focusPath = super.nextFocusPath(forwardTabEvent);
-+            // Neo: Allow subclasses to override nextFocusPath (vanilla doesn't have any screens that override the default implementation so the super call is unnecessary)
-+            ComponentPath focusPath = this.nextFocusPath(forwardTabEvent);
++            // Neo: Allow subclasses to override nextFocusPath; call through the supertype so the invokevirtual owner stays AbstractContainerEventHandler (Mixin targets)
++            ComponentPath focusPath = ((net.minecraft.client.gui.components.events.AbstractContainerEventHandler) this).nextFocusPath(forwardTabEvent);
              if (focusPath != null) {
                  this.changeFocus(focusPath);
              }
