@@ -1,30 +1,16 @@
 package net.neoforged.fabricbridge.transform;
 
-import net.neoforged.fabricbridge.config.BridgeOptions;
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.lib.classtweaker.api.ClassTweaker;
 import net.neoforged.fml.jarcontents.JarContents;
-import net.neoforged.fabricbridge.FabricBridge;
-import net.neoforged.fabricbridge.compbridlnk.PolymerCompat;
-import net.neoforged.fabricbridge.compbridlnk.SodiumCompat;
 import net.neoforged.fabricbridge.discovery.FabricJarRegistry;
-import net.neoforged.neoforgespi.transformation.ClassProcessor;
-import net.neoforged.neoforgespi.transformation.ClassProcessorIds;
-import net.neoforged.neoforgespi.transformation.ProcessorName;
 
 /** Applies Fabric access-widener rules and transitive injected interfaces to game classes. */
 final class FabricClassTweakerRules {

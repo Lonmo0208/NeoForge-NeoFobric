@@ -1,44 +1,10 @@
 package net.neoforged.fabricbridge.discovery;
 
-import net.neoforged.fabricbridge.reflect.Reflect;
 import net.neoforged.fabricbridge.config.BridgeOptions;
-import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipOutputStream;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.AbstractInsnNode;
-import org.objectweb.asm.tree.AnnotationNode;
-import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.FrameNode;
-import org.objectweb.asm.tree.IincInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
-import org.objectweb.asm.tree.LabelNode;
-import org.objectweb.asm.tree.LocalVariableNode;
-import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.TypeInsnNode;
-import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import net.neoforged.fml.jarcontents.CompositeJarContents;
-import net.neoforged.fml.jarcontents.JarContents;
-import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.fabricbridge.transform.MixinHandlerDescriptorFixer;
-import net.neoforged.fabricbridge.transform.NeoFobricClassTweakerProcessor;
 
 /** Computes patch-cache stamps and reads/writes the realigned-jar cache entries. */
 final class PatchCache {

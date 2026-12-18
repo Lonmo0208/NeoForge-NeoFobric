@@ -4,8 +4,6 @@ import net.neoforged.fabricbridge.reflect.Reflect;
 import static net.neoforged.fabricbridge.reflect.Reflect.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import net.fabricmc.loader.impl.FabricLoaderImpl;
-import net.fabricmc.loader.impl.game.minecraft.Hooks;
 
 /** Bridges Fabric fluid-behaviour declarations onto NeoForge fluid types and movement. */
 final class FabricFluidHooks {

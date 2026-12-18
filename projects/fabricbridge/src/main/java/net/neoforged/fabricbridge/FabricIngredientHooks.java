@@ -2,11 +2,8 @@ package net.neoforged.fabricbridge;
 
 import net.neoforged.fabricbridge.reflect.Reflect;
 import static net.neoforged.fabricbridge.reflect.Reflect.*;
-import net.neoforged.fabricbridge.config.BridgeOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import net.fabricmc.loader.impl.FabricLoaderImpl;
-import net.fabricmc.loader.impl.game.minecraft.Hooks;
 
 /** Decodes and encodes Fabric custom ingredients for the platform recipe codec. */
 final class FabricIngredientHooks {
