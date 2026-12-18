@@ -47,13 +47,13 @@ class MixinJarPatcherTest {
     @Test
     void renamesTheMemberOnEitherSpelling() {
         // A bare selector and a call target that carries its owner both resolve - the tail match.
-        assertTrue(MixinJarPatcher.renamedMember(RENAMED_OLD).startsWith("addEntitiesToWorld("));
-        assertTrue(MixinJarPatcher.renamedMember(
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.renamedMember(RENAMED_OLD).startsWith("addEntitiesToWorld("));
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.renamedMember(
                         "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate;" + RENAMED_OLD)
                 .startsWith("Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate;"
                         + "addEntitiesToWorld("));
         // Everything else falls through to the parameter-list table.
-        assertNull(MixinJarPatcher.renamedMember("tick()V"));
+        assertNull(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.renamedMember("tick()V"));
     }
 
     @Test
@@ -64,17 +64,17 @@ class MixinJarPatcherTest {
                 "run(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;"
                         + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;"
                         + "Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/resources/ResourceKey;)V",
-                MixinJarPatcher.replacementFor(old, Map.of()));
+                net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.replacementFor(old, Map.of()));
         // A rename is honoured through the same entry point.
-        assertTrue(MixinJarPatcher.replacementFor(RENAMED_OLD, Map.of()).startsWith("addEntitiesToWorld("));
+        assertTrue(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.replacementFor(RENAMED_OLD, Map.of()).startsWith("addEntitiesToWorld("));
         // A scoped table is consulted for the same parameter list, and the caller's map wins when both know
         // the shape.
         var params = "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;"
                 + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)";
-        assertEquals("run(IX)V", MixinJarPatcher.replacementFor("run" + params + "V", Map.of(params, "(IX)")));
+        assertEquals("run(IX)V", net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.replacementFor("run" + params + "V", Map.of(params, "(IX)")));
         // Unknown shapes stay untouched.
-        assertNull(MixinJarPatcher.replacementFor("tick()V", Map.of()));
-        assertNull(MixinJarPatcher.replacementFor("tick", Map.of()));
+        assertNull(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.replacementFor("tick()V", Map.of()));
+        assertNull(net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass.replacementFor("tick", Map.of()));
     }
 
     @Test
