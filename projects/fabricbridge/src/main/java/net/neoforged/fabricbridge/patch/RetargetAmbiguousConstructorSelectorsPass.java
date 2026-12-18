@@ -35,6 +35,11 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
 
     private RetargetAmbiguousConstructorSelectorsPass() {}
 
+    /** { whether the constructor-selector repair runs on this class} */
+    public static boolean appliesTo(String entryName) {
+        return entryName != null && entryName.contains("client/model/loading");
+    }
+
     @Override
     public String id() {
         return "retarget-ambiguous-constructor-selectors";
@@ -55,7 +60,7 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
     }
 
     private static byte[] retargetAmbiguousConstructorSelectorsUnchecked(byte[] classBytes, String entryName,
-            java.util.function.Function<String, byte[]> resolver) {
+            Function<String, byte[]> resolver) {
         ClassNode node;
         try {
             node = new ClassNode();
@@ -88,7 +93,7 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
             try {
                 var targetNode = new ClassNode();
                 new ClassReader(targetBytes).accept(targetNode, 0);
-                var constructors = new java.util.ArrayList<MethodNode>();
+                var constructors = new ArrayList<MethodNode>();
                 for (var method : targetNode.methods) {
                     if (method.name.equals("<init>")) {
                         constructors.add(method);
@@ -121,13 +126,13 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
         // sound: BlockEntityType's mutable-block support and Sodium's baked-quad caches died exactly that way
         // (363 and 2,003,552 runs fell to zero). Only handlers that carry no target arguments of their own -
         // just the CallbackInfo - leave the choice to Mixin, land on the delegating shell and need the repair.
-        var rewritten = new java.util.ArrayList<String>();
-        var pinned = new java.util.ArrayList<String>();
+        var rewritten = new ArrayList<String>();
+        var pinned = new ArrayList<String>();
         for (var method : node.methods) {
             var pinsByArguments = handlerPinsConstructorByArguments(method);
             var rewroteThis = false;
             // List.of rejects nulls, and most methods carry only one of the two annotation lists.
-            var annotationsHere = new java.util.ArrayList<AnnotationNode>(2);
+            var annotationsHere = new ArrayList<AnnotationNode>(2);
             if (method.visibleAnnotations != null) {
                 annotationsHere.addAll(method.visibleAnnotations);
             }
@@ -151,7 +156,7 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
                                 annotation.values.set(i, fullDescriptor);
                                 rewroteThis = true;
                             }
-                        } else if (value instanceof java.util.List<?> list) {
+                        } else if (value instanceof List<?> list) {
                             // A raw list whose elements were already read as strings compares fine here.
                             for (var j = 0; j < list.size(); j++) {
                                 if (list.get(j) instanceof String text && text.equals("<init>")) {
@@ -159,7 +164,7 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
                                         pinned.add(method.name);
                                     } else {
                                         @SuppressWarnings("unchecked")
-                                        var raw = (java.util.List<Object>) list;
+                                        var raw = (List<Object>) list;
                                         raw.set(j, fullDescriptor);
                                         rewroteThis = true;
                                     }
