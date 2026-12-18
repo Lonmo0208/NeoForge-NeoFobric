@@ -5,8 +5,6 @@ import static net.neoforged.fabricbridge.reflect.Reflect.*;
 import net.neoforged.fabricbridge.config.BridgeOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import net.fabricmc.loader.impl.FabricLoaderImpl;
-import net.fabricmc.loader.impl.game.minecraft.Hooks;
 
 /** Replays Fabric component-serialization registrations that Mixin cannot apply to ComponentSerialization. */
 final class FabricComponentReplay {

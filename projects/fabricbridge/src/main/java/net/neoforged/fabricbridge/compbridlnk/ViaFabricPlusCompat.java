@@ -54,8 +54,13 @@ public final class ViaFabricPlusCompat {
             return null;
         }
 
-        var oldCallArgs = "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)V";
-        var newCallArgs = "(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/resources/ResourceKey;)V";
+        var oldCallArgs = "(Lnet/minecraft/client/player/LocalPlayer;"
+                + "Lnet/minecraft/client/multiplayer/ClientLevel;"
+                + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;)V";
+        var newCallArgs = "(Lnet/minecraft/client/player/LocalPlayer;"
+                + "Lnet/minecraft/client/multiplayer/ClientLevel;"
+                + "Lnet/minecraft/client/gui/screens/LevelLoadingScreen$Reason;"
+                + "Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/resources/ResourceKey;)V";
         var resourceKeyDesc = "Lnet/minecraft/resources/ResourceKey;";
 
         var changed = false;
@@ -109,7 +114,9 @@ public final class ViaFabricPlusCompat {
             }
             method.signature = null;
             changed = true;
-            LOGGER.info("[NeoFobric] Repointed {}#{} at the five-argument startWaitingForNewLevel overload and widened the handler by the explicit dimension keys", node.name.replace('/', '.'), method.name);
+            LOGGER.info("[NeoFobric] Repointed {}#{} at the five-argument startWaitingForNewLevel overload"
+                          + " and widened the handler by the explicit dimension keys",
+                    node.name.replace('/', '.'), method.name);
         }
 
         if (!changed) {

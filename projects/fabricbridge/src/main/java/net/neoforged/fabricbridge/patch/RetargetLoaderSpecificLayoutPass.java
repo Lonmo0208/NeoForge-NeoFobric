@@ -2,15 +2,7 @@ package net.neoforged.fabricbridge.patch;
 
 import static net.neoforged.fabricbridge.patch.MixinAsmSupport.*;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Function;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.AnnotationNode;
-import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
