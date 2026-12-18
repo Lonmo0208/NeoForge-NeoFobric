@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import static net.neoforged.fabricbridge.reflect.Reflect.findField;
 
 import net.neoforged.fabricbridge.config.BridgeOptions;
@@ -128,7 +130,7 @@ public final class FabricBridge {
      */
     private static void installFabricChannelDecodeHook() {
         try {
-            var hooks = Class.forName(
+            var hooks = Reflect.loadInitialized(
                     "net.neoforged.neoforge.network.registration.FabricChannelDecodeHooks");
             hooks.getMethod("setFabricChannelTest", java.util.function.Predicate.class)
                     .invoke(null, (java.util.function.Predicate<Object>) FabricBridgeHooks::letFabricDecode);
@@ -140,7 +142,7 @@ public final class FabricBridge {
     /** Hands the bridge's Fabric payload encoder to the platform, so Fabric channels encode with Fabric's codec. */
     private static void installFabricPayloadEncodeHook() {
         try {
-            var hooks = Class.forName(
+            var hooks = Reflect.loadInitialized(
                     "net.neoforged.neoforge.network.registration.FabricChannelDecodeHooks");
             hooks.getMethod("setFabricPayloadEncoder", java.util.function.BiPredicate.class)
                     .invoke(null, (java.util.function.BiPredicate<Object, Object>) FabricBridgeHooks::encodeFabricPayload);
@@ -157,7 +159,7 @@ public final class FabricBridge {
      */
     private static void installFabricRegistrySyncHook() {
         try {
-            var hooks = Class.forName(
+            var hooks = Reflect.loadInitialized(
                     "net.neoforged.neoforge.network.registration.FabricRegistrySyncHooks");
             hooks.getMethod("setFabricNamespaceTest", java.util.function.Predicate.class)
                     .invoke(null, (java.util.function.Predicate<String>) FabricBridgeHooks::isFabricModNamespace);

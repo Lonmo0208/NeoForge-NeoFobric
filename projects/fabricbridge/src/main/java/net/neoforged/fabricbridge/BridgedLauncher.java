@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -94,7 +96,7 @@ final class BridgedLauncher implements FabricLauncher {
     @Override
     public boolean isClassLoaded(String name) {
         try {
-            Class.forName(name, false, targetClassLoader());
+            Reflect.load(name, targetClassLoader());
             return true;
         } catch (ClassNotFoundException | LinkageError e) {
             return false;
@@ -103,7 +105,7 @@ final class BridgedLauncher implements FabricLauncher {
 
     @Override
     public Class<?> loadIntoTarget(String name) throws ClassNotFoundException {
-        return Class.forName(name, true, targetClassLoader());
+        return Reflect.loadInitialized(name, targetClassLoader());
     }
 
     @Override
