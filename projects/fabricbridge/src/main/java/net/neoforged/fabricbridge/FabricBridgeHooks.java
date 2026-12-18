@@ -5,6 +5,8 @@
 
 package net.neoforged.fabricbridge;
 
+import net.neoforged.fabricbridge.reflect.Reflect;
+
 import static net.neoforged.fabricbridge.reflect.Reflect.*;
 
 import net.neoforged.fabricbridge.config.BridgeOptions;
@@ -62,12 +64,8 @@ public final class FabricBridgeHooks {
                         try {
                             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                                     .getTargetClassLoader();
-                            var buttonClass = Class.forName(
-                                    "net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$CreativeModeTabButton",
-                                    false, loader);
-                            var typeClass = Class.forName(
-                                    "net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$Type",
-                                    false, loader);
+                            var buttonClass = Reflect.load("net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$CreativeModeTabButton", loader);
+                            var typeClass = Reflect.load("net.fabricmc.fabric.impl.client.creativetab.FabricCreativeGuiComponents$Type", loader);
                             @SuppressWarnings({"unchecked", "rawtypes"})
                             var previous = Enum.valueOf((Class) typeClass, "PREVIOUS");
                             @SuppressWarnings({"unchecked", "rawtypes"})
@@ -126,8 +124,7 @@ public final class FabricBridgeHooks {
                             if (loader == null) {
                                 loader = FabricBridgeHooks.class.getClassLoader();
                             }
-                            Class<?> fabricFluid = Class.forName(
-                                    "net.fabricmc.fabric.api.block.v1.fluid.FabricFluid", false, loader);
+                            Class<?> fabricFluid = Reflect.load("net.fabricmc.fabric.api.block.v1.fluid.FabricFluid", loader);
                             for (java.lang.reflect.Method candidate : fabricFluid.getMethods()) {
                                 if (candidate.getName().equals("canEntityDrownInFluid")
                                         && candidate.getParameterCount() == 1) {
@@ -269,11 +266,9 @@ public final class FabricBridgeHooks {
             try {
                 var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                         .getTargetClassLoader();
-                var holderClass = Class.forName("net.fabricmc.fabric.api.event.registry.RegistryAttributeHolder",
-                        true, gameLoader);
-                var attributeClass = Class.forName("net.fabricmc.fabric.api.event.registry.RegistryAttribute",
-                        true, gameLoader);
-                var resourceKeyClass = Class.forName("net.minecraft.resources.ResourceKey", true, gameLoader);
+                var holderClass = Reflect.loadInitialized("net.fabricmc.fabric.api.event.registry.RegistryAttributeHolder", gameLoader);
+                var attributeClass = Reflect.loadInitialized("net.fabricmc.fabric.api.event.registry.RegistryAttribute", gameLoader);
+                var resourceKeyClass = Reflect.loadInitialized("net.minecraft.resources.ResourceKey", gameLoader);
                 var synced = java.lang.Enum.valueOf(attributeClass.asSubclass(java.lang.Enum.class), "SYNCED");
                 fabricRegistryAttributes = new FabricRegistryAttributes(
                         holderClass.getMethod("get", resourceKeyClass),
@@ -330,9 +325,9 @@ public final class FabricBridgeHooks {
     private static void reopenRootRegistryForEntrypoints() {
         try {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var builtInRegistries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
+            var builtInRegistries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", loader);
             var root = builtInRegistries.getField("REGISTRY").get(null);
-            var mappedRegistry = Class.forName("net.minecraft.core.MappedRegistry", false, loader);
+            var mappedRegistry = Reflect.load("net.minecraft.core.MappedRegistry", loader);
             if (!mappedRegistry.isInstance(root)) {
                 return;
             }
@@ -404,22 +399,19 @@ public final class FabricBridgeHooks {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                     .getTargetClassLoader();
-            var registryClass = Class.forName(
-                    "net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", true, gameLoader);
+            var registryClass = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", gameLoader);
             var configuration = registryClass.getField("CLIENTBOUND_CONFIGURATION").get(null);
             var packetTypesField = registryClass.getDeclaredField("packetTypes");
             packetTypesField.setAccessible(true);
             var packetTypes = (java.util.Map<?, ?>) packetTypesField.get(configuration);
-            var identifier = Class.forName("net.minecraft.resources.Identifier", false, gameLoader);
+            var identifier = Reflect.load("net.minecraft.resources.Identifier", gameLoader);
             var registerType = identifier.getMethod("parse", String.class).invoke(null, "minecraft:fabric_register");
             if (packetTypes.containsKey(registerType)) {
                 return;
             }
-            var networking = Class.forName(
-                    "net.fabricmc.fabric.impl.networking.NetworkingImpl", true, gameLoader);
+            var networking = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.NetworkingImpl", gameLoader);
             networking.getMethod("init").invoke(null);
-            var commonPackets = Class.forName(
-                    "net.fabricmc.fabric.impl.networking.CommonPacketsImpl", true, gameLoader);
+            var commonPackets = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.CommonPacketsImpl", gameLoader);
             commonPackets.getMethod("init").invoke(null);
             LOGGER.info("[NeoFobric] Fabric networking's payload types were not registered; ran its initializers");
         } catch (Throwable t) {
@@ -436,15 +428,14 @@ public final class FabricBridgeHooks {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                     .getTargetClassLoader();
-            var loaderClass = Class.forName("net.minecraft.resources.RegistryDataLoader", false, gameLoader);
+            var loaderClass = Reflect.load("net.minecraft.resources.RegistryDataLoader", gameLoader);
             var synced = (java.util.List<?>) loaderClass.getField("SYNCHRONIZED_REGISTRIES").get(null);
             for (var data : synced) {
                 if (data != null && data.toString().contains("fabric:biome_modifier")) {
                     return;
                 }
             }
-            var impl = Class.forName(
-                    "net.fabricmc.fabric.impl.biome.modification.data.BiomeModifiersImpl", true, gameLoader);
+            var impl = Reflect.loadInitialized("net.fabricmc.fabric.impl.biome.modification.data.BiomeModifiersImpl", gameLoader);
             impl.getMethod("onInitialize").invoke(impl.getConstructor().newInstance());
             LOGGER.info("[NeoFobric] fabric:biome_modifier was not registered; ran the biome API's initializer");
         } catch (Throwable t) {
@@ -483,8 +474,7 @@ public final class FabricBridgeHooks {
             try {
                 var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                         .getTargetClassLoader();
-                var init = Class.forName(
-                        "net.fabricmc.fabric.impl.recipe.ingredient.CustomIngredientInit", true, gameLoader);
+                var init = Reflect.loadInitialized("net.fabricmc.fabric.impl.recipe.ingredient.CustomIngredientInit", gameLoader);
                 init.getMethod("onInitialize").invoke(init.getConstructor().newInstance());
                 LOGGER.info("[NeoFobric] The custom ingredient serializers had not been registered; ran the "
                         + "recipe API's initializer so Fabric-shaped ingredients parse");
@@ -503,15 +493,13 @@ public final class FabricBridgeHooks {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                     .getTargetClassLoader();
-            var identifier = Class.forName("net.minecraft.resources.Identifier", false, gameLoader);
-            var conditions = Class.forName(
-                    "net.fabricmc.fabric.api.resource.conditions.v1.ResourceConditions", false, gameLoader);
+            var identifier = Reflect.load("net.minecraft.resources.Identifier", gameLoader);
+            var conditions = Reflect.load("net.fabricmc.fabric.api.resource.conditions.v1.ResourceConditions", gameLoader);
             var probe = identifier.getMethod("parse", String.class).invoke(null, "fabric:all_mods_loaded");
             if (conditions.getMethod("getConditionType", identifier).invoke(null, probe) != null) {
                 return;
             }
-            var impl = Class.forName(
-                    "net.fabricmc.fabric.impl.resource.conditions.ResourceConditionsImpl", true, gameLoader);
+            var impl = Reflect.loadInitialized("net.fabricmc.fabric.impl.resource.conditions.ResourceConditionsImpl", gameLoader);
             impl.getMethod("onInitialize").invoke(impl.getConstructor().newInstance());
             LOGGER.info("[NeoFobric] The resource-conditions module had not registered its built-in condition "
                     + "types; ran its initializer so conditioned data files parse");
@@ -565,9 +553,8 @@ public final class FabricBridgeHooks {
         blockStateCachesEnsured = true;
         try {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var builtInRegistries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
-            var blockStates = Class.forName(
-                    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase", false, loader);
+            var builtInRegistries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", loader);
+            var blockStates = Reflect.load("net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase", loader);
             var initCache = blockStates.getMethod("initCache");
             java.lang.reflect.Field faceShapes = null;
             try {
@@ -618,12 +605,12 @@ public final class FabricBridgeHooks {
 
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var fabricLoader = Class.forName("net.fabricmc.loader.api.FabricLoader", false, modsLoader);
+            var fabricLoader = Reflect.load("net.fabricmc.loader.api.FabricLoader", modsLoader);
             var getInstance = fabricLoader.getMethod("getInstance").invoke(null);
             var optionalContainer = fabricLoader.getMethod("getModContainer", String.class).invoke(getInstance, "minecraft");
             var modContainer = optionalContainer.getClass().getMethod("orElseThrow").invoke(optionalContainer);
-            var getRootPaths = Class.forName("net.fabricmc.loader.api.ModContainer", false, modsLoader).getMethod("getRootPaths");
-            var findPath = Class.forName("net.fabricmc.loader.api.ModContainer", false, modsLoader).getMethod("findPath", String.class);
+            var getRootPaths = Reflect.load("net.fabricmc.loader.api.ModContainer", modsLoader).getMethod("getRootPaths");
+            var findPath = Reflect.load("net.fabricmc.loader.api.ModContainer", modsLoader).getMethod("findPath", String.class);
             LOGGER.info("[NeoFobric] minecraft mod content roots: {}", getRootPaths.invoke(modContainer));
             LOGGER.info("[NeoFobric] minecraft mod content roots (walked now): {}", BridgedGameProvider.minecraftPaths());
             for (var file : new String[] {
@@ -655,7 +642,7 @@ public final class FabricBridgeHooks {
     private static void runHooksTheGameReachesTooEarly() {
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var registry = Class.forName("net.fabricmc.fabric.impl.object.builder.FabricDefaultAttributeRegistryImpl", false, modsLoader);
+            var registry = Reflect.load("net.fabricmc.fabric.impl.object.builder.FabricDefaultAttributeRegistryImpl", modsLoader);
             registry.getMethod("invokeModify").invoke(null);
         } catch (ClassNotFoundException e) {
             // fabric-object-builder-api-v1 is not in this mod set
@@ -719,10 +706,10 @@ public final class FabricBridgeHooks {
         try {
             // Minecraft lives in the game layer, not in this class's own loader.
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader)
+            var registries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader)
                     .getField("REGISTRY")
                     .get(null);
-            var registryClass = Class.forName("net.minecraft.core.Registry", false, gameLoader);
+            var registryClass = Reflect.load("net.minecraft.core.Registry", gameLoader);
             var dropped = new java.util.ArrayList<String>();
             for (var registry : (Iterable<?>) (registries instanceof Iterable<?> iterable ? iterable : java.util.List.of())) {
                 if (!registryClass.isInstance(registry)) {
@@ -766,10 +753,10 @@ public final class FabricBridgeHooks {
     public static void registerFabricBlockStateModelType(Object id, Object codec) {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var api = Class.forName("net.fabricmc.fabric.api.client.model.loading.v1.CustomUnbakedBlockStateModel", false, gameLoader);
+            var api = Reflect.load("net.fabricmc.fabric.api.client.model.loading.v1.CustomUnbakedBlockStateModel", gameLoader);
             var register = api.getMethod("register",
-                    Class.forName("net.minecraft.resources.Identifier", false, gameLoader),
-                    Class.forName("com.mojang.serialization.MapCodec", false, gameLoader));
+                    Reflect.load("net.minecraft.resources.Identifier", gameLoader),
+                    Reflect.load("com.mojang.serialization.MapCodec", gameLoader));
             register.invoke(null, id, codec);
         } catch (Throwable t) {
             LOGGER.debug("[NeoFobric] Could not register the blockstate model type {} with Fabric API", id, t);
@@ -789,7 +776,7 @@ public final class FabricBridgeHooks {
     public static void registerParticleProvider(Object resources, Object type, Object provider) {
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var builtIn = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, gameLoader);
+            var builtIn = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", gameLoader);
             var particleTypes = builtIn.getField("PARTICLE_TYPE").get(null);
             var key = particleTypes.getClass().getMethod("getKey", Object.class).invoke(particleTypes, type);
             var providers = resources.getClass().getMethod("getProviders").invoke(resources);
@@ -822,10 +809,10 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var events = Class.forName("net.fabricmc.fabric.api.event.player.ItemEvents", false, gameLoader);
-            var event = Class.forName("net.fabricmc.fabric.api.event.Event", false, gameLoader);
-            var callback = Class.forName("net.fabricmc.fabric.api.event.player.ItemEvents$UseOnCallback", false, gameLoader);
-            var useOn = callback.getMethod("useOn", Class.forName("net.minecraft.world.item.context.UseOnContext", false, gameLoader));
+            var events = Reflect.load("net.fabricmc.fabric.api.event.player.ItemEvents", gameLoader);
+            var event = Reflect.load("net.fabricmc.fabric.api.event.Event", gameLoader);
+            var callback = Reflect.load("net.fabricmc.fabric.api.event.player.ItemEvents$UseOnCallback", gameLoader);
+            var useOn = callback.getMethod("useOn", Reflect.load("net.minecraft.world.item.context.UseOnContext", gameLoader));
             useOn.setAccessible(true);
             var invoker = event.getMethod("invoker").invoke(events.getField("USE_ON").get(null));
             return useOn.invoke(invoker, useOnContext);
@@ -855,13 +842,13 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var events = Class.forName("net.fabricmc.fabric.api.event.player.PlayerPickItemEvents", false, gameLoader);
-            var event = Class.forName("net.fabricmc.fabric.api.event.Event", false, gameLoader);
-            var callback = Class.forName("net.fabricmc.fabric.api.event.player.PlayerPickItemEvents$PickItemFromBlock", false, gameLoader);
+            var events = Reflect.load("net.fabricmc.fabric.api.event.player.PlayerPickItemEvents", gameLoader);
+            var event = Reflect.load("net.fabricmc.fabric.api.event.Event", gameLoader);
+            var callback = Reflect.load("net.fabricmc.fabric.api.event.player.PlayerPickItemEvents$PickItemFromBlock", gameLoader);
             var pick = callback.getMethod("onPickItemFromBlock",
-                    Class.forName("net.minecraft.server.level.ServerPlayer", false, gameLoader),
-                    Class.forName("net.minecraft.core.BlockPos", false, gameLoader),
-                    Class.forName("net.minecraft.world.level.block.state.BlockState", false, gameLoader),
+                    Reflect.load("net.minecraft.server.level.ServerPlayer", gameLoader),
+                    Reflect.load("net.minecraft.core.BlockPos", gameLoader),
+                    Reflect.load("net.minecraft.world.level.block.state.BlockState", gameLoader),
                     boolean.class);
             pick.setAccessible(true);
             var invoker = event.getMethod("invoker").invoke(events.getField("BLOCK").get(null));
@@ -871,7 +858,7 @@ public final class FabricBridgeHooks {
             }
             // This class compiles without Minecraft on its own classpath, so "empty means keep vanilla" is
             // asked of the stack itself rather than spelled as an ItemStack call.
-            var stackClass = Class.forName("net.minecraft.world.item.ItemStack", false, gameLoader);
+            var stackClass = Reflect.load("net.minecraft.world.item.ItemStack", gameLoader);
             if (Boolean.TRUE.equals(stackClass.getMethod("isEmpty").invoke(result))) {
                 return vanilla;
             }
@@ -901,15 +888,15 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var modelInterface = Class.forName("net.fabricmc.fabric.api.client.renderer.v1.model.FabricBlockStateModel", false, gameLoader);
+            var modelInterface = Reflect.load("net.fabricmc.fabric.api.client.renderer.v1.model.FabricBlockStateModel", gameLoader);
             if (!modelInterface.isInstance(model)) {
                 return vanilla;
             }
             var method = model.getClass().getMethod("hasMaterialFlag",
-                    Class.forName("net.minecraft.client.renderer.block.BlockAndTintGetter", false, gameLoader),
-                    Class.forName("net.minecraft.core.BlockPos", false, gameLoader),
-                    Class.forName("net.minecraft.world.level.block.state.BlockState", false, gameLoader),
-                    Class.forName("net.minecraft.util.RandomSource", false, gameLoader),
+                    Reflect.load("net.minecraft.client.renderer.block.BlockAndTintGetter", gameLoader),
+                    Reflect.load("net.minecraft.core.BlockPos", gameLoader),
+                    Reflect.load("net.minecraft.world.level.block.state.BlockState", gameLoader),
+                    Reflect.load("net.minecraft.util.RandomSource", gameLoader),
                     int.class);
             if (method.getDeclaringClass() == modelInterface) {
                 // Not overridden: the interface's default is the platform's own answer.
@@ -946,7 +933,7 @@ public final class FabricBridgeHooks {
                 return vanilla;
             }
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var identifier = Class.forName("net.minecraft.resources.Identifier", false, gameLoader);
+            var identifier = Reflect.load("net.minecraft.resources.Identifier", gameLoader);
             var path = name.substring(colon + 1);
             if (path.endsWith(".png")) {
                 path = path.substring(0, path.length() - ".png".length());
@@ -980,13 +967,13 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var events = Class.forName("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents", false, gameLoader);
-            var event = Class.forName("net.fabricmc.fabric.api.event.Event", false, gameLoader);
-            var callback = Class.forName("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents$ModifySleepingDirection", false, gameLoader);
+            var events = Reflect.load("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents", gameLoader);
+            var event = Reflect.load("net.fabricmc.fabric.api.event.Event", gameLoader);
+            var callback = Reflect.load("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents$ModifySleepingDirection", gameLoader);
             var modify = callback.getMethod("modifySleepDirection",
-                    Class.forName("net.minecraft.world.entity.LivingEntity", false, gameLoader),
-                    Class.forName("net.minecraft.core.BlockPos", false, gameLoader),
-                    Class.forName("net.minecraft.core.Direction", false, gameLoader));
+                    Reflect.load("net.minecraft.world.entity.LivingEntity", gameLoader),
+                    Reflect.load("net.minecraft.core.BlockPos", gameLoader),
+                    Reflect.load("net.minecraft.core.Direction", gameLoader));
             modify.setAccessible(true);
             var invoker = event.getMethod("invoker").invoke(events.getField("MODIFY_SLEEPING_DIRECTION").get(null));
             return modify.invoke(invoker, entity, sleepingPos, sleepingDirection);
@@ -1015,13 +1002,13 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var events = Class.forName("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents", false, gameLoader);
-            var event = Class.forName("net.fabricmc.fabric.api.event.Event", false, gameLoader);
-            var callback = Class.forName("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents$SetBedOccupationState", false, gameLoader);
+            var events = Reflect.load("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents", gameLoader);
+            var event = Reflect.load("net.fabricmc.fabric.api.event.Event", gameLoader);
+            var callback = Reflect.load("net.fabricmc.fabric.api.event.entity.v1.EntitySleepEvents$SetBedOccupationState", gameLoader);
             var setOccupied = callback.getMethod("setBedOccupationState",
-                    Class.forName("net.minecraft.world.entity.LivingEntity", false, gameLoader),
-                    Class.forName("net.minecraft.core.BlockPos", false, gameLoader),
-                    Class.forName("net.minecraft.world.level.block.state.BlockState", false, gameLoader),
+                    Reflect.load("net.minecraft.world.entity.LivingEntity", gameLoader),
+                    Reflect.load("net.minecraft.core.BlockPos", gameLoader),
+                    Reflect.load("net.minecraft.world.level.block.state.BlockState", gameLoader),
                     boolean.class);
             setOccupied.setAccessible(true);
             var invoker = event.getMethod("invoker").invoke(events.getField("SET_BED_OCCUPATION_STATE").get(null));
@@ -1207,8 +1194,8 @@ public final class FabricBridgeHooks {
         var tests = new java.util.ArrayList<java.util.function.Predicate<String>>(FABRIC_PAYLOAD_TYPE_REGISTRIES.length);
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var payloadTypeRegistry = Class.forName("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", false, modsLoader);
-            var identifier = Class.forName("net.minecraft.resources.Identifier", false, modsLoader);
+            var payloadTypeRegistry = Reflect.load("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", modsLoader);
+            var identifier = Reflect.load("net.minecraft.resources.Identifier", modsLoader);
             var parseIdentifier = identifier.getMethod("tryParse", String.class);
             var get = payloadTypeRegistry.getMethod("get", identifier);
 
@@ -1403,7 +1390,7 @@ public final class FabricBridgeHooks {
     private static void bindBootstrappedTagsToEmpty() {
         try {
             var loader = Thread.currentThread().getContextClassLoader();
-            var registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader);
+            var registries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", loader);
             var rootRegistry = registries.getField("REGISTRY").get(null);
             if (!(rootRegistry instanceof Iterable<?> values)) {
                 return;
@@ -1412,7 +1399,7 @@ public final class FabricBridgeHooks {
             for (var ownerName : BIND_BOOTSTRAPPED_TAGS_OWNERS) {
                 Class<?> owner;
                 try {
-                    owner = Class.forName(ownerName, false, loader);
+                    owner = Reflect.load(ownerName, loader);
                 } catch (ClassNotFoundException notOnThisVersion) {
                     continue;
                 }
@@ -1434,7 +1421,7 @@ public final class FabricBridgeHooks {
                 }
                 return;
             }
-            var mappedRegistry = Class.forName("net.minecraft.core.MappedRegistry", false, loader);
+            var mappedRegistry = Reflect.load("net.minecraft.core.MappedRegistry", loader);
             var bindAllTags = findMethod(mappedRegistry, "bindAllTagsToEmpty");
             if (bindAllTags == null) {
                 return;
@@ -1506,12 +1493,12 @@ public final class FabricBridgeHooks {
         }
         try {
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, loader)
+            var registries = Reflect.load("net.minecraft.core.registries.BuiltInRegistries", loader)
                     .getField("REGISTRY")
                     .get(null);
-            var registryClass = Class.forName("net.minecraft.core.Registry", false, loader);
-            var holder = Class.forName("net.fabricmc.fabric.api.event.registry.RegistryAttributeHolder", false, loader);
-            var attribute = Class.forName("net.fabricmc.fabric.api.event.registry.RegistryAttribute", false, loader);
+            var registryClass = Reflect.load("net.minecraft.core.Registry", loader);
+            var holder = Reflect.load("net.fabricmc.fabric.api.event.registry.RegistryAttributeHolder", loader);
+            var attribute = Reflect.load("net.fabricmc.fabric.api.event.registry.RegistryAttribute", loader);
             var synced = attribute.getField("SYNCED").get(null);
             var getHolder = holder.getMethod("get", registryClass);
             var hasAttribute = holder.getMethod("hasAttribute", attribute);
@@ -1607,11 +1594,11 @@ public final class FabricBridgeHooks {
 
     private static Object lookupNeoForgeCodec(Object id, Object protocol, Object flow) {
         try {
-            return Class.forName("net.neoforged.neoforge.network.registration.NetworkRegistry")
+            return Reflect.loadInitialized("net.neoforged.neoforge.network.registration.NetworkRegistry")
                     .getMethod("getCodec",
-                            Class.forName("net.minecraft.resources.Identifier"),
-                            Class.forName("net.minecraft.network.ConnectionProtocol"),
-                            Class.forName("net.minecraft.network.protocol.PacketFlow"))
+                            Reflect.loadInitialized("net.minecraft.resources.Identifier"),
+                            Reflect.loadInitialized("net.minecraft.network.ConnectionProtocol"),
+                            Reflect.loadInitialized("net.minecraft.network.protocol.PacketFlow"))
                     .invoke(null, id, protocol, flow);
         } catch (Throwable t) {
             return null;
@@ -1619,7 +1606,7 @@ public final class FabricBridgeHooks {
     }
 
     private static Object lookupFabricCodec(Object id, Object protocol, Object flow) throws Exception {
-        var registries = Class.forName("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl");
+        var registries = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl");
         var protocolName = String.valueOf(protocol);
         var flowName = String.valueOf(flow);
 
@@ -1634,7 +1621,7 @@ public final class FabricBridgeHooks {
 
         var registry = registries.getField(field).get(null);
         var typeAndCodec = registry.getClass()
-                .getMethod("get", Class.forName("net.minecraft.resources.Identifier"))
+                .getMethod("get", Reflect.loadInitialized("net.minecraft.resources.Identifier"))
                 .invoke(registry, id);
         if (typeAndCodec == null) {
             return null;
@@ -1660,8 +1647,8 @@ public final class FabricBridgeHooks {
     public static Object strippedStateFromFabric(Object state) {
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var registry = Class.forName("net.fabricmc.fabric.impl.content.registry.StrippableBlockRegistryImpl", false, modsLoader);
-            var blockState = Class.forName("net.minecraft.world.level.block.state.BlockState", false, modsLoader);
+            var registry = Reflect.load("net.fabricmc.fabric.impl.content.registry.StrippableBlockRegistryImpl", modsLoader);
+            var blockState = Reflect.load("net.minecraft.world.level.block.state.BlockState", modsLoader);
             return registry.getMethod("getStrippedBlockState", blockState).invoke(null, state);
         } catch (ClassNotFoundException e) {
             // fabric-content-registries-v0 is not in this mod set
@@ -1688,17 +1675,17 @@ public final class FabricBridgeHooks {
     public static void applyFabricFuelEvents(Object builder, Object registries, Object features, int baseSmeltTime) {
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var events = Class.forName("net.fabricmc.fabric.api.registry.FuelValueEvents", false, modsLoader);
-            var context = Class.forName("net.fabricmc.fabric.impl.content.registry.FuelRegistryEventsContextImpl", false, modsLoader)
+            var events = Reflect.load("net.fabricmc.fabric.api.registry.FuelValueEvents", modsLoader);
+            var context = Reflect.load("net.fabricmc.fabric.impl.content.registry.FuelRegistryEventsContextImpl", modsLoader)
                     .getConstructor(
-                            Class.forName("net.minecraft.core.HolderLookup$Provider", false, modsLoader),
-                            Class.forName("net.minecraft.world.flag.FeatureFlagSet", false, modsLoader),
+                            Reflect.load("net.minecraft.core.HolderLookup$Provider", modsLoader),
+                            Reflect.load("net.minecraft.world.flag.FeatureFlagSet", modsLoader),
                             int.class)
                     .newInstance(registries, features, baseSmeltTime);
 
             callEvent(events.getField("BUILD").get(null), "build", builder, context);
-            builder.getClass().getMethod("remove", Class.forName("net.minecraft.tags.TagKey", false, modsLoader))
-                    .invoke(builder, Class.forName("net.minecraft.tags.ItemTags", false, modsLoader)
+            builder.getClass().getMethod("remove", Reflect.load("net.minecraft.tags.TagKey", modsLoader))
+                    .invoke(builder, Reflect.load("net.minecraft.tags.ItemTags", modsLoader)
                             .getField("NON_FLAMMABLE_WOOD").get(null));
             callEvent(events.getField("EXCLUSIONS").get(null), "buildExclusions", builder, context);
         } catch (ClassNotFoundException e) {
@@ -1742,7 +1729,7 @@ public final class FabricBridgeHooks {
      * keyed by identity, so a freshly parsed identifier finds nothing.
      */
     private static Object fabricElementId(String id, ClassLoader modsLoader, Class<?> identifierType) throws ReflectiveOperationException {
-        var constants = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements", false, modsLoader);
+        var constants = Reflect.load("net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements", modsLoader);
         for (var field : constants.getFields()) {
             var value = field.get(null);
             if (value != null && identifierType.isInstance(value) && value.toString().equals(id)) {
@@ -1769,10 +1756,10 @@ public final class FabricBridgeHooks {
     public static FabricHudElements fabricHudElements(String fabricElementId, HudRenderCallback vanilla) {
         try {
             var modsLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var identifierType = Class.forName("net.minecraft.resources.Identifier", false, modsLoader);
-            var elementType = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement", false, modsLoader);
-            var layerType = Class.forName("net.fabricmc.fabric.impl.client.rendering.hud.HudLayer", false, modsLoader);
-            var registry = Class.forName("net.fabricmc.fabric.impl.client.rendering.hud.HudElementRegistryImpl", false, modsLoader);
+            var identifierType = Reflect.load("net.minecraft.resources.Identifier", modsLoader);
+            var elementType = Reflect.load("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement", modsLoader);
+            var layerType = Reflect.load("net.fabricmc.fabric.impl.client.rendering.hud.HudLayer", modsLoader);
+            var registry = Reflect.load("net.fabricmc.fabric.impl.client.rendering.hud.HudElementRegistryImpl", modsLoader);
             var id = fabricElementId(fabricElementId, modsLoader, identifierType);
             if (id == null) {
                 return null;
@@ -1807,12 +1794,12 @@ public final class FabricBridgeHooks {
                 }
             }
 
-            var graphicsType = Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, modsLoader);
+            var graphicsType = Reflect.load("net.minecraft.client.gui.GuiGraphicsExtractor", modsLoader);
             java.lang.reflect.Method extractRenderState;
             boolean takesDeltaTracker;
             try {
                 extractRenderState = root.getClass().getMethod("extractRenderState", graphicsType,
-                        Class.forName("net.minecraft.client.DeltaTracker", false, modsLoader), elementType);
+                        Reflect.load("net.minecraft.client.DeltaTracker", modsLoader), elementType);
                 takesDeltaTracker = true;
             } catch (NoSuchMethodException movedToAnUpdatePass) {
                 extractRenderState = root.getClass().getMethod("extractRenderState", graphicsType, elementType);
@@ -1859,7 +1846,7 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var entityClass = Class.forName("net.minecraft.world.entity.Entity", false, gameLoader);
+            var entityClass = Reflect.load("net.minecraft.world.entity.Entity", gameLoader);
             for (var type = entity.getClass(); type != null; type = type.getSuperclass()) {
                 try {
                     var method = type.getDeclaredMethod("getParts");
@@ -1920,7 +1907,7 @@ public final class FabricBridgeHooks {
                 return null;
             }
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var shaderKeys = Class.forName("net.irisshaders.iris.pipeline.programs.ShaderKey", true, loader);
+            var shaderKeys = Reflect.loadInitialized("net.irisshaders.iris.pipeline.programs.ShaderKey", loader);
             return shaderKeys.getField(keyName).get(null);
         } catch (Throwable t) {
             LOGGER.debug("[NeoFobric] Could not map the Iris pipeline {}", pipeline, t);
@@ -1975,7 +1962,7 @@ public final class FabricBridgeHooks {
                 return;
             }
             var loader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var callbackInfo = Class.forName("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", false, loader);
+            var callbackInfo = Reflect.load("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", loader);
             for (var handler : handlers) {
                 try {
                     // A fresh CallbackInfo per handler, carrying the @Inject cancellable flag: a shared
@@ -2095,8 +2082,8 @@ public final class FabricBridgeHooks {
         }
         try {
             var defined = defineInReplayLoader(mixinBytes, node.name, classPath, modsLoader);
-            var mapperType = Class.forName("net.minecraft.util.ExtraCodecs$LateBoundIdMapper", false, modsLoader);
-            var callbackType = Class.forName("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", false, modsLoader);
+            var mapperType = Reflect.load("net.minecraft.util.ExtraCodecs$LateBoundIdMapper", modsLoader);
+            var callbackType = Reflect.load("org.spongepowered.asm.mixin.injection.callback.CallbackInfo", modsLoader);
             for (var method : handlers) {
                 // Create's handler is the shape Mixin requires for an injection into a static method: the
                 // target's own parameters followed by the CallbackInfo. Matched on the exact signature -
@@ -2535,15 +2522,13 @@ public final class FabricBridgeHooks {
             }
             try {
                 var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-                var impl = Class.forName("net.fabricmc.fabric.impl.recipe.ingredient.CustomIngredientImpl", true, gameLoader);
-                var customIngredient = Class.forName(
-                        "net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredient", true, gameLoader);
-                var serializer = Class.forName(
-                        "net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredientSerializer", true, gameLoader);
-                var identifier = Class.forName("net.minecraft.resources.Identifier", true, gameLoader);
-                var mapCodec = Class.forName("com.mojang.serialization.MapCodec", false, gameLoader);
-                var dataResult = Class.forName("com.mojang.serialization.DataResult", false, gameLoader);
-                var dynamicOps = Class.forName("com.mojang.serialization.DynamicOps", false, gameLoader);
+                var impl = Reflect.loadInitialized("net.fabricmc.fabric.impl.recipe.ingredient.CustomIngredientImpl", gameLoader);
+                var customIngredient = Reflect.loadInitialized("net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredient", gameLoader);
+                var serializer = Reflect.loadInitialized("net.fabricmc.fabric.api.recipe.v1.ingredient.CustomIngredientSerializer", gameLoader);
+                var identifier = Reflect.loadInitialized("net.minecraft.resources.Identifier", gameLoader);
+                var mapCodec = Reflect.load("com.mojang.serialization.MapCodec", gameLoader);
+                var dataResult = Reflect.load("com.mojang.serialization.DataResult", gameLoader);
+                var dynamicOps = Reflect.load("com.mojang.serialization.DynamicOps", gameLoader);
                 fabricIngredientClasses = new FabricIngredientClasses(
                         impl,
                         impl.getConstructor(customIngredient),
@@ -2636,8 +2621,7 @@ public final class FabricBridgeHooks {
             try {
                 var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher()
                         .getTargetClassLoader();
-                var registryClass = Class.forName(
-                        "net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", true, gameLoader);
+                var registryClass = Reflect.loadInitialized("net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl", gameLoader);
                 var packetTypes = registryClass.getDeclaredField("packetTypes");
                 packetTypes.setAccessible(true);
                 var registries = new java.util.ArrayList<Object>(4);
@@ -2680,11 +2664,11 @@ public final class FabricBridgeHooks {
         }
         try {
             var gameLoader = net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher().getTargetClassLoader();
-            var codecClass = Class.forName("com.mojang.serialization.Codec", false, gameLoader);
-            var opsClass = Class.forName("com.mojang.serialization.DynamicOps", false, gameLoader);
+            var codecClass = Reflect.load("com.mojang.serialization.Codec", gameLoader);
+            var opsClass = Reflect.load("com.mojang.serialization.DynamicOps", gameLoader);
             var parsed = codecClass.getMethod("parse", opsClass, Object.class)
                     .invoke(fabricConditionCodec, fabricConditionJsonOps, element);
-            var result = (java.util.Optional<?>) Class.forName("com.mojang.serialization.DataResult", false, gameLoader)
+            var result = (java.util.Optional<?>) Reflect.load("com.mojang.serialization.DataResult", gameLoader)
                     .getMethod("result").invoke(parsed);
             if (result.isEmpty()) {
                 // An unregistered condition type (its mod is not installed): Fabric keeps the file and
@@ -2707,7 +2691,7 @@ public final class FabricBridgeHooks {
             return null;
         }
         try {
-            var registryOps = Class.forName("net.minecraft.resources.RegistryOps", false, gameLoader);
+            var registryOps = Reflect.load("net.minecraft.resources.RegistryOps", gameLoader);
             return registryOps.isInstance(ops) ? registryOps.getField("lookupProvider").get(ops) : null;
         } catch (Throwable t) {
             return null;
@@ -2730,11 +2714,11 @@ public final class FabricBridgeHooks {
                 // module's initializer, register the built-in types first - the codec cannot resolve
                 // `fabric:all_mods_loaded` without them.
                 ensureBuiltInResourceConditionTypes();
-                var condition = Class.forName("net.fabricmc.fabric.api.resource.conditions.v1.ResourceCondition", false, gameLoader);
+                var condition = Reflect.load("net.fabricmc.fabric.api.resource.conditions.v1.ResourceCondition", gameLoader);
                 fabricConditionCodec = condition.getField("CONDITION_CODEC").get(null);
                 fabricConditionTest = condition.getMethod("test",
-                        Class.forName("net.minecraft.resources.RegistryOps$RegistryInfoLookup", false, gameLoader));
-                fabricConditionJsonOps = Class.forName("com.mojang.serialization.JsonOps", false, gameLoader)
+                        Reflect.load("net.minecraft.resources.RegistryOps$RegistryInfoLookup", gameLoader));
+                fabricConditionJsonOps = Reflect.load("com.mojang.serialization.JsonOps", gameLoader)
                         .getField("INSTANCE").get(null);
                 fabricConditionState = 1;
                 LOGGER.info("[NeoFobric] fabric:load_conditions are evaluated for NeoForge's data loaders too"
