@@ -1143,44 +1143,6 @@ public final class MixinJarPatcher {
     }
 
 
-    private static byte[] mergeRegistryListSwap(byte[] classBytes, String entryName) {
-        if (!entryName.endsWith(".class")) {
-            return null;
-        }
-        var internalName = entryName.substring(0, entryName.length() - ".class".length());
-        if (!"net/fabricmc/fabric/mixin/registry/sync/WorldLoaderMixin".equals(internalName)) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        for (var method : node.methods) {
-            if (!"modifyLoadedEntries".equals(method.name) || !"(Ljava/util/List;)Ljava/util/List;".equals(method.desc)) {
-                continue;
-            }
-            method.instructions.clear();
-            method.tryCatchBlocks.clear();
-            method.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
-            method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                    "net/fabricmc/fabric/api/event/registry/DynamicRegistries", "getBootstrappingRegistries",
-                    "()Ljava/util/List;", false));
-            method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                    "net/neoforged/fabricbridge/RegistryListBridge", "merge",
-                    "(Ljava/util/List;Ljava/util/List;)Ljava/util/List;", false));
-            method.instructions.add(new InsnNode(Opcodes.ARETURN));
-            method.maxStack = 2;
-            method.maxLocals = 1;
-            LOGGER.info("[NeoFobric] Turned the datapack registry list swap in {} into a merge, so NeoForge's own datapack registries survive",
-                    internalName.replace('/', '.'));
-            return writeClass(node);
-        }
-        return null;
-    }
 
     /**
 
@@ -1234,59 +1196,6 @@ public final class MixinJarPatcher {
 
 
 
-    /**
-     * Points Fabric API's tooltip injections at the method NeoForge split them out of.
-     *
-     * <p>{@code ItemStack#addDetailsToTooltip} was the vanilla tooltip body, and every injection in Fabric's
-     * {@code ItemStackMixin} anchors somewhere inside it: the attributes, the component entries, the advanced
-     * check. NeoForge turned the public method into a wrapper around registry hooks and moved the body into
-     * the private {@code addDetailsToTooltipComponents}, with the registry-name line moved on into
-     * {@code addDetailsToTooltipTail}. The injections then found no target at all - "InvalidInjectionException:
-     * Callback method postTooltipsNonAdvanced ..." - and Fabric's tooltip events stopped firing for every mod
-     * that uses them.
-     *
-     * <p>Each injection is pointed at the method its own anchor moved to, which is why this cannot go through
-     * the plain annotation realignment table.
-     *
-     * @return the class bytes with the injections retargeted, or the original when nothing needed to change
-     */
-    private static byte[] retargetItemStackTooltipInjections(byte[] classBytes, String entryName) {
-        if (!"net/fabricmc/fabric/mixin/item/ItemStackMixin".equals(entryName.replace(".class", ""))) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            for (var annotation : allAnnotationsOf(method)) {
-                var target = readStringValue(annotation, "method");
-                if (!"addDetailsToTooltip".equals(target)) {
-                    continue;
-                }
-                var at = readAnnotationValue(annotation, "at");
-                var anchor = at == null ? null : readStringValue(at, "target");
-                var movedTo = anchor != null && anchor.contains("DefaultedRegistry;getKey")
-                        ? "addDetailsToTooltipTail"
-                        : "addDetailsToTooltipComponents";
-                writeStringValue(annotation, "method", movedTo);
-                changed = true;
-            }
-        }
-
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed Fabric's tooltip injections at the methods NeoForge split them into");
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
 
 
@@ -3897,7 +3806,7 @@ public final class MixinJarPatcher {
                     versionMoved = blockStateModelTypesRedirected;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var tooltipInjectionsRetargeted = retargetItemStackTooltipInjections(versionMoved, entry.getName());
+                var tooltipInjectionsRetargeted = net.neoforged.fabricbridge.patch.RetargetItemStackTooltipInjectionsPass.INSTANCE.apply(versionMoved, entry.getName(), resolver);
                 if (tooltipInjectionsRetargeted != null) {
                     versionMoved = tooltipInjectionsRetargeted;
                     patched.put(entry.getName(), versionMoved);
@@ -4023,7 +3932,7 @@ public final class MixinJarPatcher {
                     source = retargeted;
                 }
                 noteFabricEnumExtensions(source, entry.getName(), resolver);
-                var mergedList = mergeRegistryListSwap(source, entry.getName());
+                var mergedList = net.neoforged.fabricbridge.patch.MergeRegistryListSwapPass.INSTANCE.apply(source, entry.getName());
                 if (mergedList != null) {
                     source = mergedList;
                 }
