@@ -1,24 +1,9 @@
 package net.neoforged.fabricbridge.discovery;
 
-import net.neoforged.fabricbridge.config.BridgeOptions;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.net.URI;
 import java.util.Map;
-import net.neoforged.fml.jarcontents.CompositeJarContents;
-import net.neoforged.fml.jarcontents.JarContents;
-import net.neoforged.fml.jarmoduleinfo.JarModuleInfo;
-import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.fml.loading.moddiscovery.readers.JarModsDotTomlModFileReader;
-import net.neoforged.neoforgespi.locating.IDiscoveryPipeline;
-import net.neoforged.neoforgespi.locating.IModFile;
-import net.neoforged.neoforgespi.locating.IModFileCandidateLocator;
-import net.neoforged.neoforgespi.locating.IncompatibleFileReporting;
-import net.neoforged.neoforgespi.ILaunchContext;
-import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,7 +29,7 @@ final class BridgeTomlSupport {
             if (entry == null) {
                 return mods;
             }
-            var text = new String(BridgeFabricModLocator.readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
+            var text = new String(net.neoforged.fabricbridge.patch.MixinAsmSupport.readEntry(zip, entry), java.nio.charset.StandardCharsets.UTF_8);
             mods.addAll(parseForgeModsDotToml(text));
         } catch (Exception e) {
             LOGGER.debug("[NeoFobric] Could not read neoforge.mods.toml of {}", jarPath, e);
@@ -52,7 +37,8 @@ final class BridgeTomlSupport {
         return mods;
     }
 
-    static java.util.List<String[]> parseForgeModsDotToml(String text) {        var mods = new ArrayList<String[]>();
+    static java.util.List<String[]> parseForgeModsDotToml(String text) {
+        var mods = new ArrayList<String[]>();
         String id = null;
         String version = "";
         String displayName = "";

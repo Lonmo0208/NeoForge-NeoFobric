@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -35,7 +34,7 @@ public final class RetargetAmbiguousConstructorSelectorsPass implements TargetAw
 
     private RetargetAmbiguousConstructorSelectorsPass() {}
 
-    /** { whether the constructor-selector repair runs on this class} */
+    /** {@return whether the constructor-selector repair runs on this class} */
     public static boolean appliesTo(String entryName) {
         return entryName != null && entryName.contains("client/model/loading");
     }
