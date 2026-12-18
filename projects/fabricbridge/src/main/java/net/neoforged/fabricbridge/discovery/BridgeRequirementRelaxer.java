@@ -50,8 +50,8 @@ final class BridgeRequirementRelaxer {
                 if (!Files.isRegularFile(jarPath) || !fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
                     continue;
                 }
-                if (BridgeFabricModLocator.sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
-                    var copy = BridgeFabricModLocator.writeSodiumEmitterGateCopy(modsDir, jarPath);
+                if (SodiumEmitterGate.sodiumRunsItsFrapiEmitter(jarPath, loadedFabricIds)) {
+                    var copy = SodiumEmitterGate.writeSodiumEmitterGateCopy(modsDir, jarPath);
                     if (copy != null) {
                         context.addLocated(jarPath);
                         pipeline.addPath(copy, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
