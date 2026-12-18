@@ -422,10 +422,8 @@ public final class MixinJarPatcher {
     }
 
     /** {@code name -> descriptor} of the constants the new owner declares, resolved once. */
-    private static volatile java.util.Map<String, String> entityTypeConstants;
-
     private static boolean movedEntityTypeConstant(String name, String desc, TargetResolver resolver) {
-        var constants = entityTypeConstants;
+        var constants = resolver.entityTypeConstants;
         if (constants == null) {
             var map = new java.util.HashMap<String, String>();
             var bytes = resolver.apply(ENTITY_TYPES_OWNER);
@@ -440,7 +438,7 @@ public final class MixinJarPatcher {
                     LOGGER.warn("[NeoFobric] Could not read the entity type constants from the game classes", t);
                 }
             }
-            entityTypeConstants = map;
+            resolver.entityTypeConstants = map;
             constants = map;
         }
         return desc.equals(constants.get(name));
@@ -657,8 +655,8 @@ public final class MixinJarPatcher {
         for (var name : candidates) {
             if (name.startsWith("java/") || name.startsWith("javax/") || name.startsWith("jdk/")
                     || name.startsWith("sun/") || name.startsWith("com/sun/")
-                    || resolver.apply(name) != null || allModJarClassNames().contains(name)
-                    || fmlLayerClassNames().contains(name)) {
+                    || resolver.apply(name) != null || allModJarClassNames(resolver).contains(name)
+                    || fmlLayerClassNames(resolver).contains(name)) {
                 continue;
             }
             // NeoFobric: a type the platform always provides (MixinExtras, the NeoForge/FML namespaces)
@@ -713,12 +711,8 @@ public final class MixinJarPatcher {
         return writer.toByteArray();
     }
 
-    /** Class names of every mod jar on disk, for the "exists nowhere" check; built once, lazily. */
-    private static final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> MOD_JAR_CLASS_NAMES =
-            new java.util.concurrent.atomic.AtomicReference<>();
-
-    private static java.util.Set<String> allModJarClassNames() {
-        var cached = MOD_JAR_CLASS_NAMES.get();
+    private static java.util.Set<String> allModJarClassNames(TargetResolver resolver) {
+        var cached = resolver.modJarClassNames.get();
         if (cached != null) {
             return cached;
         }
@@ -731,8 +725,8 @@ public final class MixinJarPatcher {
         } catch (Throwable t) {
             LOGGER.debug("[NeoFobric] Could not scan the mod jars for the frame type check", t);
         }
-        MOD_JAR_CLASS_NAMES.compareAndSet(null, names);
-        return MOD_JAR_CLASS_NAMES.get();
+        resolver.modJarClassNames.compareAndSet(null, names);
+        return resolver.modJarClassNames.get();
     }
 
     private static void collectJarClassNames(Path jarPath, java.util.Set<String> names, int nestedDepth) {
@@ -765,10 +759,6 @@ public final class MixinJarPatcher {
         }
     }
 
-    /** Class names carried by the FML/NeoForge layer of the install, for the frame-stub check. */
-    private static final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> FML_LAYER_CLASS_NAMES =
-            new java.util.concurrent.atomic.AtomicReference<>();
-
     /**
      * {@return the class names FML's own layer provides, so a frame type they define is never stubbed}
      *
@@ -788,8 +778,8 @@ public final class MixinJarPatcher {
      * jars are followed one level, which is where mixinextras lives. The development launch has no
      * libraries directory; the jars on the JVM class/module path are read as a fallback there.
      */
-    private static java.util.Set<String> fmlLayerClassNames() {
-        var cached = FML_LAYER_CLASS_NAMES.get();
+    private static java.util.Set<String> fmlLayerClassNames(TargetResolver resolver) {
+        var cached = resolver.fmlLayerClassNames.get();
         if (cached != null) {
             return cached;
         }
@@ -869,8 +859,8 @@ public final class MixinJarPatcher {
         } catch (Throwable t) {
             LOGGER.debug("[NeoFobric] Could not scan the class/module path for the FML layer check", t);
         }
-        FML_LAYER_CLASS_NAMES.compareAndSet(null, names);
-        return FML_LAYER_CLASS_NAMES.get();
+        resolver.fmlLayerClassNames.compareAndSet(null, names);
+        return resolver.fmlLayerClassNames.get();
     }
 
     /** {@return whether {@code fileName} names a jar the FML/NeoForge layer contributes} */
@@ -3420,7 +3410,7 @@ public final class MixinJarPatcher {
             // (stripForeignEnvironmentMembers), so a client-patched jar must never be served to a server,
             // and a shared mods directory would otherwise hand out whichever side patched first.
             return "v1/" + Files.size(jarPath) + ":" + Files.getLastModifiedTime(jarPath).toMillis()
-                    + "/" + resolver.stamp() + "/" + bridgeStamp() + "/" + modSetStamp + "/" + currentEnvironmentName()
+                    + "/" + resolver.stamp() + "/" + bridgeStamp() + "/" + resolver.modSetStamp() + "/" + currentEnvironmentName()
                     + "/" + diagnosticSwitchStamp();
         } catch (Throwable t) {
             return null;
@@ -3461,34 +3451,6 @@ public final class MixinJarPatcher {
             stamp.append(name).append('=').append(System.getProperty(name, "")).append(';');
         }
         return stamp.toString();
-    }
-
-    /**
-     * A key for the whole set of mod jars this pass is running over.
-     *
-     * <p>Needed because one jar's patched copy does not depend on that jar alone: the accessor-collision plan
-     * is computed across all of them, so adding or removing a mod can change how the others are patched. The
-     * planner runs before the jars are patched and stores the result here.
-     */
-    private static volatile String modSetStamp = "none";
-
-    /** Records the jar set the next patching pass works on, for {@link #patchCacheStamp}. */
-    public static void noteModSet(java.util.Collection<Path> jars) {
-        var builder = new StringBuilder();
-        var names = new java.util.ArrayList<>(jars);
-        names.sort(java.util.Comparator.comparing(Path::toString));
-        for (var jar : names) {
-            try {
-                // The modification time belongs in the key: the accessor-collision plan is global, so
-                // replacing another jar with a same-sized build changes how this one is patched. Size
-                // alone left the cached copy from the previous build in place.
-                builder.append(jar.getFileName()).append(':').append(Files.size(jar)).append(':')
-                        .append(Files.getLastModifiedTime(jar).toMillis()).append(';');
-            } catch (Throwable t) {
-                builder.append(jar.getFileName()).append(":?;");
-            }
-        }
-        modSetStamp = builder.toString();
     }
 
     private static String bridgeStamp() {
@@ -3594,6 +3556,15 @@ public final class MixinJarPatcher {
         private final java.util.Map<String, byte[]> memo = new java.util.concurrent.ConcurrentHashMap<>();
         private final java.util.concurrent.atomic.AtomicLong memoBytes = new java.util.concurrent.atomic.AtomicLong();
         private volatile java.util.Map<String, Path> extraIndex;
+        /** {@code name -> descriptor} of EntityTypes constants, cached for this pass. */
+        private volatile java.util.Map<String, String> entityTypeConstants;
+        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> modJarClassNames =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> fmlLayerClassNames =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        /** Target class to overwritten method names, read from the FML side's jars once per pass. */
+        private volatile java.util.Map<String, java.util.Set<String>> platformOverwrites;
+        private volatile String modSetStampCache;
 
         /**
          * @param gameContent classpath entries (directories or jars) that expose the Minecraft classes
@@ -3619,6 +3590,30 @@ public final class MixinJarPatcher {
                 memo.put(internalName, bytes);
             }
             return bytes;
+        }
+
+        /** {@return a key for the whole set of mod jars this pass is running over} */
+        String modSetStamp() {
+            var cached = modSetStampCache;
+            if (cached != null) {
+                return cached;
+            }
+            var builder = new StringBuilder();
+            var names = new java.util.ArrayList<>(extraJars);
+            names.sort(java.util.Comparator.comparing(Path::toString));
+            for (var jar : names) {
+                try {
+                    // The modification time belongs in the key: the accessor-collision plan is global, so
+                    // replacing another jar with a same-sized build changes how this one is patched. Size
+                    // alone left the cached copy from the previous build in place.
+                    builder.append(jar.getFileName()).append(':').append(Files.size(jar)).append(':')
+                            .append(Files.getLastModifiedTime(jar).toMillis()).append(';');
+                } catch (Throwable t) {
+                    builder.append(jar.getFileName()).append(":?;");
+                }
+            }
+            modSetStampCache = builder.toString();
+            return modSetStampCache;
         }
 
         /**
@@ -4056,9 +4051,6 @@ public final class MixinJarPatcher {
      * @return the jar the game layer should load: the original when nothing changed, otherwise a
      *         realigned copy next to it
      */
-    /** target class to overwritten method names, read from the FML side's jars once per run. */
-    private static volatile java.util.Map<String, java.util.Set<String>> platformOverwritesCache;
-
     /**
      * {@return the members the <em>platform</em> side's mixins overwrite, keyed by target class}
      *
@@ -4067,8 +4059,8 @@ public final class MixinJarPatcher {
      * refused ("cannot reduce visibility"). The bridge never reads those jars for anything else, so their mixin
      * classes are collected here, once, from the mods folder next to the Fabric jars.
      */
-    private static java.util.Map<String, java.util.Set<String>> platformOverwrites(java.nio.file.Path jarPath) {
-        var cached = platformOverwritesCache;
+    private static java.util.Map<String, java.util.Set<String>> platformOverwrites(java.nio.file.Path jarPath, TargetResolver resolver) {
+        var cached = resolver.platformOverwrites;
         if (cached != null) {
             return cached;
         }
@@ -4124,7 +4116,7 @@ public final class MixinJarPatcher {
         if (jars > 0) {
             // Only a real answer is cached: an empty listing (a jar whose parent is not the mods folder) must
             // be retried, or the first nested jar would decide for the whole run.
-            platformOverwritesCache = result;
+            resolver.platformOverwrites = result;
         }
         return result;
     }
@@ -4622,7 +4614,7 @@ public final class MixinJarPatcher {
         // worst case is that a gap is reported later, at runtime, as before.
         try {
             var found = net.neoforged.fabricbridge.transform.MixinAccessScanner.findPrivateMembers(allClasses, resolver,
-                    platformOverwrites(jarPath));
+                    platformOverwrites(jarPath, resolver));
             var members = found.values().stream().mapToInt(java.util.Set::size).sum();
             LOGGER.info("[NeoFobric] Access scan of {}: {} classes ({}, mixins), {} class(es)/{} member(s) to widen",
                     jarPath.getFileName(), allClasses.size(), mixinClasses.size(), found.size(), members);
