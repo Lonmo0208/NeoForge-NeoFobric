@@ -21,6 +21,11 @@ final class BridgeModsMenuWriter {
      * gates the file read on, so a launch with the bridge disabled never shows a stale list.
      */
     static void writeModsMenuFile(Map<Path, FabricModInfo> fabricJars, Map<Path, Path> realignedJars) {
+        writeModsMenuFile(FMLPaths.GAMEDIR.get(), fabricJars, realignedJars);
+    }
+
+    static void writeModsMenuFile(Path gameDir, Map<Path, FabricModInfo> fabricJars,
+            Map<Path, Path> realignedJars) {
         System.setProperty("neofobric.active", "true");
         if (!fabricJars.isEmpty()) {
             // Fabric mods routinely add synced data to vanilla entities through a mixin; NeoForge's
@@ -29,8 +34,7 @@ final class BridgeModsMenuWriter {
             // same Fabric mod set.
             System.setProperty("neofobric.allowForeignEntityData", "true");
         }
-        var file = FMLPaths.GAMEDIR.get()
-                .resolve(".neofobric").resolve("mods-menu.json");
+        var file = gameDir.resolve(".neofobric").resolve("mods-menu.json");
         try {
             Files.createDirectories(file.getParent());
             var out = new StringBuilder(4096);

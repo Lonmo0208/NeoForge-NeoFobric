@@ -87,23 +87,7 @@ final class BridgeShellModWriter {
             }
             var shell = cacheDir.resolve(jarPath.getFileName().toString() + SHELL_SUFFIX);
             try {
-                Files.createDirectories(cacheDir);
-                var toml = ("modLoader=\"" + shellLoader + "\"\n"
-                        + "loaderVersion=\"[1,)\"\n"
-                        + "license=\"See the Fabric build of this mod\"\n"
-                        + "\n"
-                        + "[[mods]]\n"
-                        + "modId=\"" + shellId + "\"\n"
-                        + "version=\"" + fmlShellVersion(info.version()) + "\"\n"
-                        + "displayName=\"" + displayName.replace("\"", "'") + " (Fabric, bridged)\"\n")
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(shell,
-                        java.nio.file.StandardOpenOption.CREATE,
-                        java.nio.file.StandardOpenOption.TRUNCATE_EXISTING))) {
-                    out.putNextEntry(new java.util.zip.ZipEntry("META-INF/neoforge.mods.toml"));
-                    out.write(toml);
-                    out.closeEntry();
-                }
+                writeShellJar(shell, shellId, displayName, info.version(), shellLoader);
             } catch (IOException e) {
                 LOGGER.error("[NeoFobric] Could not write the shell mod copy for {}", jarPath, e);
                 continue;
@@ -234,7 +218,30 @@ final class BridgeShellModWriter {
      * the version so mod lists and dependency ranges see something sensible, so the first numeric
      * group is used and {@code 1.0.0} stands in when there is none.
      */
+    static Path writeShellJar(Path shell, String shellId, String displayName, String version,
+            String shellLoader) throws IOException {
+        Files.createDirectories(shell.getParent());
+        var toml = ("modLoader=\"" + shellLoader + "\"\n"
+                + "loaderVersion=\"[1,)\"\n"
+                + "license=\"See the Fabric build of this mod\"\n"
+                + "\n"
+                + "[[mods]]\n"
+                + "modId=\"" + shellId + "\"\n"
+                + "version=\"" + fmlShellVersion(version) + "\"\n"
+                + "displayName=\"" + displayName.replace("\"", "'") + " (Fabric, bridged)\"\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(shell,
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.TRUNCATE_EXISTING))) {
+            out.putNextEntry(new java.util.zip.ZipEntry("META-INF/neoforge.mods.toml"));
+            out.write(toml);
+            out.closeEntry();
+        }
+        return shell;
+    }
+
     static String fmlShellVersion(String fabricVersion) {
+
         if (fabricVersion == null) {
             return "1.0.0";
         }
