@@ -23,6 +23,7 @@ import net.neoforged.fabricbridge.patch.KeepClientsRejectedByRegistrySyncPass;
 import net.neoforged.fabricbridge.patch.LowerOptionalInjectorPrioritiesPass;
 import net.neoforged.fabricbridge.patch.MergeRegistryListSwapPass;
 import net.neoforged.fabricbridge.patch.MixinAnnotationRealignPass;
+import net.neoforged.fabricbridge.patch.NoteFabricEnumExtensionsPass;
 import net.neoforged.fabricbridge.patch.NeutraliseUnknownAddonThrowPass;
 import net.neoforged.fabricbridge.patch.NeutralizeProvidedAccessorsPass;
 import net.neoforged.fabricbridge.patch.PassContext;
@@ -82,7 +83,7 @@ final class MixinPassPlan {
                 ClassPass.bytecode(AddContextAwareWrapperCollectPartsPass.INSTANCE),
                 ClassPass.targetAware(RetargetLoaderSpecificLayoutPass.INSTANCE),
                 ClassPass.of("retarget-ambiguous-constructor-selectors", (bytes, ctx) ->
-                        MixinJarPatcher.retargetCtorSelectorEnabled(ctx.entryName())
+                        RetargetAmbiguousConstructorSelectorsPass.appliesTo(ctx.entryName())
                                 ? RetargetAmbiguousConstructorSelectorsPass.INSTANCE.apply(bytes, ctx.entryName(), ctx.targets())
                                 : null),
                 ClassPass.bytecode(TooltipOrderScanPass.INSTANCE),
@@ -141,10 +142,7 @@ final class MixinPassPlan {
                 ClassPass.bytecode(MixinAnnotationRealignPass.INSTANCE),
                 ClassPass.bytecode(LowerOptionalInjectorPrioritiesPass.INSTANCE),
                 ClassPass.targetAware(RetargetStaleReturnOrdinalsPass.INSTANCE),
-                ClassPass.of("note-fabric-enum-extensions", (bytes, ctx) -> {
-                    MixinJarPatcher.noteFabricEnumExtensions(bytes, ctx.entryName(), ctx.targets());
-                    return null;
-                }),
+                NoteFabricEnumExtensionsPass.INSTANCE,
                 ClassPass.bytecode(MergeRegistryListSwapPass.INSTANCE),
                 ClassPass.targetAware(StripCollidingDuckMembersPass.INSTANCE),
                 ClassPass.bytecode(StripListedInjectorHandlersPass.INSTANCE),

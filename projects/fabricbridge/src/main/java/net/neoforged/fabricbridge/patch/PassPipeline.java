@@ -44,12 +44,16 @@ public final class PassPipeline {
         return passes.stream().map(ClassPass::id).toList();
     }
 
+    /**
+     * Runs every pass in order until one moves the entry. A pass reports no change by returning
+     * { null} or the exact input array; such passes are skipped and not listed in { Result#applied()}.
+     */
     public Result apply(byte[] classBytes, PassContext context) {
         Objects.requireNonNull(context, "context");
         var current = classBytes;
         var applied = new ArrayList<String>();
         for (var pass : passes) {
-            if (context.entryAborted()) {
+            if (context.entryMoved()) {
                 break;
             }
             var next = pass.apply(current, context);
