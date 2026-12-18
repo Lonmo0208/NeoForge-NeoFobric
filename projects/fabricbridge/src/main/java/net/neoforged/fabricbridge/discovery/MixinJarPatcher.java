@@ -1183,102 +1183,8 @@ public final class MixinJarPatcher {
     }
 
     /** Prefix of the names colliding accessor members are moved to. */
-    static final String ACCESSOR_RENAME_PREFIX = "neofobric$";
 
-    /**
-     * Finds accessor/invoker members whose target class already declares a method with the same name and
-     * descriptor, and plans a rename for each.
-     *
-     * <p>Mixin generates an {@code @Accessor} member in the target class and refuses the merge when the
-     * target already declares one with that name and descriptor - NeoForge adds methods pure Fabric
-     * Minecraft does not have ({@code ServerCommonPacketListenerImpl#getConnection()}), so
-     * fabric-networking-api-v1's and fabric-recipe-api-v1's accessors failed with "cannot overwrite
-     * method ... because @Overwrite is required" and the interface Fabric casts to was never applied.
-     *
-     * <p>The rename is Sinytra Connector's answer to the same collision (its
-     * {@code AccessorRedirectTransformer}): the member is moved to a unique name so Mixin can generate
-     * it, and every call site is moved with it, so both sides keep working. Deleting the annotation
-     * instead was tried here and is not an option: Mixin only lets a mixin class be loaded directly
-     * while its SubType is ACCESSOR, and Fabric's API code casts to these interfaces.
-     *
-     * <p>Run before any jar is patched: a call site can live in a different jar than the accessor.
-     *
-     * @return mixin class internal name to (original {@code name+descriptor} to new name)
-     */
-    public static java.util.Map<String, java.util.Map<String, String>> scanAccessorCollisions(
-            java.util.Collection<Path> fabricJars, TargetResolver resolver) {
-        if (BridgeOptions.system().enabled(BridgeOptions.Option.NO_ACCESSOR_RENAMES)) {
-            return java.util.Map.of();
-        }
-        var renames = new HashMap<String, java.util.Map<String, String>>();
-        for (var jarPath : fabricJars) {
-            try (var zip = new ZipFile(jarPath.toFile())) {
-                var it = zip.entries();
-                while (it.hasMoreElements()) {
-                    var entry = it.nextElement();
-                    if (entry.isDirectory() || !entry.getName().endsWith(".class")
-                            || !looksLikeMixinClass(entry.getName())) {
-                        continue;
-                    }
-                    ClassNode node;
-                    try {
-                        node = new ClassNode();
-                        new ClassReader(readEntry(zip, entry)).accept(node, 0);
-                    } catch (Throwable t) {
-                        continue;
-                    }
-                    if ((node.access & org.objectweb.asm.Opcodes.ACC_INTERFACE) == 0) {
-                        continue;
-                    }
-                    var plan = planAccessorRenames(node, resolver);
-                    if (!plan.isEmpty()) {
-                        renames.put(node.name, plan);
-                    }
-                }
-            } catch (IOException e) {
-                LOGGER.warn("[NeoFobric] Failed to scan {} for colliding accessors", jarPath, e);
-            }
-        }
-        if (!renames.isEmpty()) {
-            LOGGER.info("[NeoFobric] Will rename {} colliding accessor member(s) across {} mixin class(es)",
-                    renames.values().stream().mapToInt(java.util.Map::size).sum(), renames.size());
-        }
-        return renames;
-    }
 
-    /**
-     * {@return the renames needed for one accessor mixin: {@code name+descriptor} to a unique name}
-     */
-    private static java.util.Map<String, String> planAccessorRenames(ClassNode mixin, TargetResolver resolver) {
-        var plan = new HashMap<String, String>();
-        var targets = readMixinTargets(mixin);
-        if (targets.isEmpty()) {
-            return plan;
-        }
-        for (var method : mixin.methods) {
-            if (!isAccessorMember(method)) {
-                continue;
-            }
-            for (var target : targets) {
-                var targetBytes = resolver.apply(target);
-                if (targetBytes == null) {
-                    continue;
-                }
-                ClassNode targetNode;
-                try {
-                    targetNode = new ClassNode();
-                    new ClassReader(targetBytes).accept(targetNode, ClassReader.SKIP_CODE | ClassReader.SKIP_FRAMES);
-                } catch (Throwable t) {
-                    continue;
-                }
-                if (targetDeclaresMethod(targetNode, method)) {
-                    plan.put(method.name + method.desc, ACCESSOR_RENAME_PREFIX + method.name);
-                    break;
-                }
-            }
-        }
-        return plan;
-    }
 
 
 
@@ -2002,20 +1908,6 @@ public final class MixinJarPatcher {
     }
 
 
-    /**
-     * Scoped to fabric-loader's mixin packages: this pass runs while the game layer is built, so
-     * Minecraft and library classes must be skipped without touching them.
-     */
-    private static boolean looksLikeMixinClass(String path) {
-        if (!path.endsWith(".class")) {
-            return false;
-        }
-        // Deliberately not restricted to net/fabricmc: third-party Fabric mods ship their mixins under
-        // their own packages (sodium uses net/caffeinemc/...), and those need the same handling - both
-        // the handler realignment and the access scan, which is how members like
-        // SectionBufferBuilderPool#<init> get discovered at all.
-        return path.contains("/mixin/") || path.contains("/mixin.");
-    }
 
     /**
      * Removes {@code @Accessor}/{@code @Invoker} members from an accessor mixin when the target class
@@ -2090,14 +1982,6 @@ public final class MixinJarPatcher {
 
 
 
-    /** Reads one zip entry, closing the inflater stream; {@code readAllBytes} alone leaks it. */
-    private static byte[] readEntry(java.util.zip.ZipFile zip, java.util.zip.ZipEntry entry) {
-        try (var in = zip.getInputStream(entry)) {
-            return in.readAllBytes();
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
-    }
 
     private static void deleteQuietly(Path path) {
         try {
