@@ -555,9 +555,6 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
                 // Colliding accessor members are planned before any jar is written: a call site can live
                 // in a different jar than the accessor it calls.
                 var accessorRenames = MixinJarPatcher.scanAccessorCollisions(fabricPaths, resolver);
-                // The patched copy of a jar depends on this whole set (the accessor plan is global), so the
-                // set is part of every jar's patch-cache key.
-                MixinJarPatcher.noteModSet(fabricPaths);
                 var patchingStarted = System.nanoTime();
                 var patchedJars = new java.util.concurrent.ConcurrentHashMap<Path, Path>();
                 // A jar whose patch failed must not be loaded in its original shape: the handlers that
