@@ -252,26 +252,6 @@ public final class MixinJarPatcher {
         return false;
     }
 
-    private static byte[] remapPlatformNamespaceReferences(byte[] classBytes, java.util.Map<String, String> shading) {
-        if (shading.isEmpty()) {
-            return null;
-        }
-        try {
-            var reader = new ClassReader(classBytes);
-            var writer = new ClassWriter(0);
-            reader.accept(new org.objectweb.asm.commons.ClassRemapper(writer, new org.objectweb.asm.commons.Remapper() {
-                @Override
-                public String map(String internalName) {
-                    var shaded = shading.get(internalName);
-                    return shaded != null ? shaded : internalName;
-                }
-            }), 0);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Failed to shade the platform-namespace classes of a Fabric jar", t);
-            return null;
-        }
-    }
 
     /**
      * @param bytes the class bytes
@@ -1439,93 +1419,6 @@ public final class MixinJarPatcher {
 
 
 
-    /**
-     * Makes a Fabric mod's resource lookups see the jar it was loaded from.
-     *
-     * <p>Mods scan their own package through {@code ClassLoader.getResources} - Twilight Forest's bean
-     * context looks for its {@code @Component} classes that way. The loader in this environment answers for
-     * class files but returns nothing for package directories, so such a scan comes up empty (Twilight
-     * Forest logs "Found 0 @Component classes" and then dies on the null its entrypoint got back).
-     *
-     * <p>Others read their data files through a <em>platform</em> class, which is the same problem with the
-     * sides swapped: WorldWeaver asks {@code MinecraftServer.class.getResourceAsStream("/data/<mod>/...")},
-     * and while Fabric has the whole game on one class path, here the mod's files are in the Fabric module
-     * and {@code MinecraftServer} is in the platform's, so the lookup finds nothing and the mod carries on
-     * with a null (its city generator then dies on {@code this.structure}). Those calls are pointed at the
-     * matching hook too.
-     *
-     * <p>{@code FabricResourceHooks} asks the original receiver first and only falls back to the caller's
-     * own jar when it had nothing, so nothing that works today changes; the jar path is what the fallback
-     * reads, and the directory URL of the enumeration variant is the entry a scan opens its file system on.
-     *
-     * @param jarPath the jar the patched class comes from, which is what the fallback enumerates
-     * @return the class bytes with the calls redirected, or null when it does not contain any
-     */
-    private static byte[] redirectFabricModResourceLookup(byte[] classBytes, java.nio.file.Path jarPath) {
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-                if (!(insn instanceof org.objectweb.asm.tree.MethodInsnNode call)
-                        || call.getOpcode() != Opcodes.INVOKEVIRTUAL) {
-                    continue;
-                }
-                String hook;
-                String desc;
-                switch (call.owner + "#" + call.name + call.desc) {
-                    case "java/lang/ClassLoader#getResources(Ljava/lang/String;)Ljava/util/Enumeration;" -> {
-                        hook = "fabricModResources";
-                        desc = "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/String;)Ljava/util/Enumeration;";
-                    }
-                    case "java/lang/ClassLoader#getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;" -> {
-                        hook = "fabricModResourceStream";
-                        desc = "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/String;)Ljava/io/InputStream;";
-                    }
-                    case "java/lang/Class#getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;" -> {
-                        hook = "fabricModResourceStream";
-                        desc = "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)Ljava/io/InputStream;";
-                    }
-                    case "java/lang/Class#getResource(Ljava/lang/String;)Ljava/net/URL;" -> {
-                        hook = "fabricModResource";
-                        desc = "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)Ljava/net/URL;";
-                    }
-                    default -> {
-                        continue;
-                    }
-                }
-                // The receiver and the name are already on the stack; the jar path goes on top of them.
-                method.instructions.insertBefore(call, new org.objectweb.asm.tree.LdcInsnNode(jarPath.toString()));
-                call.setOpcode(Opcodes.INVOKESTATIC);
-                call.owner = "net/neoforged/neoforge/common/FabricResourceHooks";
-                call.name = hook;
-                call.desc = desc;
-                call.itf = false;
-                // The rewrite pushes one more reference than the virtual call consumed: at the call the
-                // stack now holds (receiver, name, path) where it held (receiver, name) before, and the
-                // static call replaces all three. maxStack must grow by at least that one slot. Raised
-                // here directly: it is exact, offline, and keeps this pass from relying on the writer's
-                // frame machinery. Raising per rewrite can overshoot when one method rewrites twice; a
-                // larger maxStack than needed is always legal.
-                method.maxStack += 1;
-                changed = true;
-            }
-        }
-
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Pointed the resource lookups in {} at FabricResourceHooks", jarPath.getFileName());
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
 
     /**
      * Points Fabric's custom-fluid travel wrap at the overload that actually contains the lava call.
@@ -2345,50 +2238,6 @@ public final class MixinJarPatcher {
         return methodName;
     }
 
-    /**
-     * Moves call sites of renamed accessor members to their new names.
-     *
-     * <p>A call site is an invocation whose owner is the accessor interface and whose name and
-     * descriptor match the planned rename; both the declaration (in the mixin) and the calls have to
-     * move together, which is what keeps Fabric's own code working.
-     *
-     * @return the rewritten class bytes, or {@code null} when nothing matched
-     */
-    private static byte[] rewriteAccessorCallSites(byte[] classBytes,
-            java.util.Map<String, java.util.Map<String, String>> renames, String entryName) {
-        if (renames.isEmpty()) {
-            return null;
-        }
-        ClassNode node;
-        try {
-            node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-        } catch (Throwable t) {
-            return null;
-        }
-        var changed = false;
-        for (var method : node.methods) {
-            for (var insn : method.instructions) {
-                if (!(insn instanceof MethodInsnNode call)) {
-                    continue;
-                }
-                var plan = renames.get(call.owner);
-                if (plan == null) {
-                    continue;
-                }
-                var newName = plan.get(call.name + call.desc);
-                if (newName != null) {
-                    call.name = newName;
-                    changed = true;
-                }
-            }
-        }
-        if (!changed) {
-            return null;
-        }
-        LOGGER.info("[NeoFobric] Moved the call site(s) of a renamed accessor member in {}", entryName);
-        return writeClass(node);
-    }
 
     /**
      * Renames the colliding accessor members of one mixin class.
@@ -2632,7 +2481,7 @@ public final class MixinJarPatcher {
                 }
                 var bytes = readEntry(zip, entry);
                 if (!platformShading.isEmpty()) {
-                    var shadedBytes = remapPlatformNamespaceReferences(bytes, platformShading);
+                    var shadedBytes = net.neoforged.fabricbridge.patch.PlatformNamespaceRemapPass.apply(bytes, platformShading);
                     if (shadedBytes != null) {
                         var entryInternalName = entry.getName().substring(0, entry.getName().length() - ".class".length());
                         var shadedName = platformShading.get(entryInternalName);
@@ -2756,7 +2605,7 @@ public final class MixinJarPatcher {
                     versionMoved = configRegistrationRedirected;
                     patched.put(entry.getName(), versionMoved);
                 }
-                var resourceLookupRedirected = redirectFabricModResourceLookup(versionMoved, jarPath);
+                var resourceLookupRedirected = net.neoforged.fabricbridge.patch.RedirectFabricModResourceLookupPass.apply(versionMoved, jarPath);
                 if (resourceLookupRedirected != null) {
                     versionMoved = resourceLookupRedirected;
                     patched.put(entry.getName(), versionMoved);
@@ -2871,7 +2720,7 @@ public final class MixinJarPatcher {
                         }
                     }
                     if (!accessorRenames.isEmpty()) {
-                        var withCalls = rewriteAccessorCallSites(plain, accessorRenames, entry.getName());
+                        var withCalls = net.neoforged.fabricbridge.patch.RewriteAccessorCallSitesPass.apply(plain, accessorRenames, entry.getName());
                         if (withCalls != null) {
                             patched.put(entry.getName(), withCalls);
                         }
@@ -2933,7 +2782,7 @@ public final class MixinJarPatcher {
                 if (handlerStripped != null) {
                     source = handlerStripped;
                 }
-                var callSitesMoved = accessorRenames.isEmpty() ? null : rewriteAccessorCallSites(source, accessorRenames, entry.getName());
+                var callSitesMoved = accessorRenames.isEmpty() ? null : net.neoforged.fabricbridge.patch.RewriteAccessorCallSitesPass.apply(source, accessorRenames, entry.getName());
                 if (callSitesMoved != null) {
                     source = callSitesMoved;
                 }
@@ -2976,7 +2825,7 @@ public final class MixinJarPatcher {
                     source = trimmed;
                 }
                 // Last, so the guards wrap the final handler bodies the widening passes produced.
-                var duckGuarded = guardDuckInterfaceCasts(source, entry.getName(), jarInterfaces);
+                var duckGuarded = net.neoforged.fabricbridge.patch.GuardDuckInterfaceCastsPass.apply(source, entry.getName(), jarInterfaces);
                 if (duckGuarded != null) {
                     source = duckGuarded;
                 }
@@ -3153,105 +3002,6 @@ public final class MixinJarPatcher {
         return patchedPath;
     }
 
-    /**
-     * Guards the duck-interface casts inside Fabric mixin handlers so a companion mixin that can never
-     * weave here degrades instead of crashing the client.
-     *
-     * <p>A Fabric mod pairs a handler that casts an object to its own access ("duck") interface with a
-     * companion mixin implementing the interface on the cast's target type. The cast only succeeds when
-     * the companion wove - and on FML that is not a given: the mixin transformer only sees classes in the
-     * TRANSFORMER layer, so a companion whose target lives outside it (authlib is loaded from the plain
-     * application classpath here, unnamed and untransformed) never applies, and the raw handler then dies
-     * with a ClassCastException on a path the game runs for every signed-in account (the legacy profile
-     * key is tracked while the launcher session fetches its key pair; offline/dev sessions never reach
-     * that code, which is why the crash only ever appeared in a production install). When the guard
-     * catches, the handler simply steps out - the exact state the mod would be in if its companion had
-     * failed to apply on real Fabric, which mods written this way already tolerate: the tracked value
-     * stays absent and only the pre-1.19.1 signature-compat feature goes quiet.
-     *
-     * <p>The guard wraps the body of every void handler (the {@code @Inject} shape) containing a
-     * checkcast to an interface declared in the same jar in a try/catch(ClassCastException) whose
-     * handler just returns. A per-cast instanceof branch would need to unwind the operand stack to a
-     * depth that differs from site to site, so the exception route is used instead: the JVM clears the
-     * operand stack before entering the catch handler, which makes the exit correct no matter how deep
-     * the cast sat. Non-void handlers (Redirect, WrapOperation) are left alone - skipping those needs a
-     * return value to invent. Side effects before the failing cast stay applied, matching what a
-     * half-woven companion would have done.
-     */
-    private static byte[] guardDuckInterfaceCasts(byte[] classBytes, String entryName, java.util.Set<String> jarInterfaces) {
-        if (jarInterfaces.isEmpty()) {
-            return null;
-        }
-        try {
-            var node = new ClassNode();
-            new ClassReader(classBytes).accept(node, 0);
-            var guarded = 0;
-            for (var method : node.methods) {
-                if (method.name.startsWith("<") || !Type.getReturnType(method.desc).equals(Type.VOID_TYPE)) {
-                    continue;
-                }
-                // The catch handler has to exit through the method's void return; a handler that always
-                // throws has no valid exit for a skipped invocation. ASM keeps labels and line numbers
-                // after the return, so the real instruction is found by skipping those.
-                AbstractInsnNode lastReal = null;
-                for (var cursor = method.instructions.getLast(); cursor != null; cursor = cursor.getPrevious()) {
-                    if (cursor instanceof LabelNode || cursor instanceof FrameNode
-                            || cursor instanceof org.objectweb.asm.tree.LineNumberNode) {
-                        continue;
-                    }
-                    lastReal = cursor;
-                    break;
-                }
-                if (!(lastReal instanceof InsnNode last) || last.getOpcode() != Opcodes.RETURN) {
-                    continue;
-                }
-                var hasDuckCast = false;
-                for (var insn : method.instructions) {
-                    if (insn instanceof TypeInsnNode cast && cast.getOpcode() == Opcodes.CHECKCAST
-                            && jarInterfaces.contains(cast.desc)) {
-                        hasDuckCast = true;
-                        break;
-                    }
-                }
-                if (!hasDuckCast) {
-                    continue;
-                }
-                var bodyStart = new LabelNode();
-                var bodyEnd = new LabelNode();
-                var catchEntry = new LabelNode();
-                method.instructions.insertBefore(method.instructions.getFirst(), bodyStart);
-                method.instructions.insertBefore(last, bodyEnd);
-                var catchPath = new InsnList();
-                catchPath.add(catchEntry);
-                // The handler is entered with the caught exception as the only stack operand.
-                catchPath.add(new InsnNode(Opcodes.POP));
-                catchPath.add(new InsnNode(Opcodes.RETURN));
-                method.instructions.insert(last, catchPath);
-                method.tryCatchBlocks.add(new org.objectweb.asm.tree.TryCatchBlockNode(
-                        bodyStart, bodyEnd, catchEntry, "java/lang/ClassCastException"));
-                guarded++;
-            }
-            if (guarded == 0) {
-                return null;
-            }
-            var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
-                @Override
-                protected String getCommonSuperClass(String type1, String type2) {
-                    if (type1.equals(type2)) {
-                        return type1;
-                    }
-                    // Never load classes here: this runs on the bootstrap layer, outside the game layer.
-                    return "java/lang/Object";
-                }
-            };
-            node.accept(writer);
-            LOGGER.info("[NeoFobric] Gave {} handler(s) in {} a ClassCastException exit for companions that cannot weave", guarded, entryName);
-            return writer.toByteArray();
-        } catch (Throwable t) {
-            LOGGER.warn("[NeoFobric] Could not guard the duck-interface casts in {}", entryName, t);
-            return null;
-        }
-    }
 
     /**
      * Scoped to fabric-loader's mixin packages: this pass runs while the game layer is built, so
