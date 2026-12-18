@@ -554,7 +554,7 @@ public final class BridgeFabricModLocator implements IModFileCandidateLocator {
             try (var resolver = new MixinJarPatcher.TargetResolver(gameContent, fabricPaths)) {
                 // Colliding accessor members are planned before any jar is written: a call site can live
                 // in a different jar than the accessor it calls.
-                var accessorRenames = MixinJarPatcher.scanAccessorCollisions(fabricPaths, resolver);
+                var accessorRenames = net.neoforged.fabricbridge.patch.AccessorCollisionPlanner.scan(fabricPaths, resolver);
                 var patchingStarted = System.nanoTime();
                 var patchedJars = new java.util.concurrent.ConcurrentHashMap<Path, Path>();
                 // A jar whose patch failed must not be loaded in its original shape: the handlers that
